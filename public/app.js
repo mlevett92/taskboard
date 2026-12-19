@@ -1,0 +1,1665 @@
+(() => {
+"use strict";
+
+const CFG = window.APP_CONFIG || {};
+const COLS = [["backlog","Backlog"],["todo","To do"],["doing","In progress"],["review","Review"],["done","Done"]];
+const PRI = ["Urgent","High","Medium","Low"];
+// On phones the columns stack, so what's in progress comes first, and worded
+// buttons replace the arrows.
+const PHONE_ORDER = ["doing","review","todo","backlog","done"];
+const NEXT_STEP = { backlog: "Plan it", todo: "Start", doing: "Send to review", review: "Finish" };
+const phone = window.matchMedia("(max-width:600px)");
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const key = t => "TKT-" + String(t.num).padStart(3, "0");
+const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
+const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
+const statusOf = t => COLS.some(c => c[0] === t.status) ? t.status : "backlog";
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const fmtDate = iso => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+const money = pence => "£" + (pence / 100).toFixed(2);
+const COLOURS = ["green", "teal", "blue", "purple", "pink", "red", "orange", "grey"];
+const TAB_ROUTE = /^#\/account(?:\/(profile|team|plan|data))?$/;
+const isoDay = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+const dayFromNow = n => { const d = new Date(); d.setDate(d.getDate() + n); return isoDay(d); };
+const isLate = t => !!t.due_date && statusOf(t) !== "done" && t.due_date < dayFromNow(0);
+// "Overdue, 12 Dec". Finished tickets and those without a date get nothing.
+function dueText(t) {
+  if (!t.due_date || statusOf(t) === "done") return "";
+  if (t.due_date === dayFromNow(0)) return "Due today";
+  if (t.due_date === dayFromNow(1)) return "Due tomorrow";
+  const [y, m, d] = t.due_date.split("-").map(Number), other = y !== new Date().getFullYear();
+  const date = new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(other && { year: "numeric" }) });
+  return (isLate(t) ? "Overdue, " : "Due ") + date;
+}
+const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
+const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+))?$/i;   // a board, or one ticket on it
+
+function ago(iso) {
+  if (!iso) return "";
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return plural(mins, "minute") + " ago";
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return plural(hrs, "hour") + " ago";
+  const days = Math.round(hrs / 24);
+  if (days < 31) return plural(days, "day") + " ago";
+  return "on " + fmtDate(iso);
+}
+
+let sb = null;
+let session = null;
+let inAs = null;                       // who the app is open for
+let boards = [];                       // summaries for the homepage
+let boardsLoaded = false;
+let doing = null;                      // in-progress tickets on every board, or null if not loaded
+let board = null;                      // the board open right now
+let tickets = [];                      // tickets on that board
+let access = {};                       // the team, its plan and what this person may do (my_access)
+let members = [], invites = [];        // people in the team, and invitations not used yet
+let picked = null;                     // the picture in the profile dialog, or null for initials
+let plans = [];                        // loaded the first time they're needed
+// People arriving from an invitation email have no password yet. Read this now,
+// because the Supabase library clears the address when it starts.
+let needPassword = /[#&]type=invite(&|$)/.test(location.hash);
+let editing = null, boardArmed = false, dragId = null, loaded = false;
+let boardMode = "new";                 // "new" or "edit" in the board dialog
+let mode = "in";                       // "in" or "up" on the sign-in form
+let navSeq = 0;
+let carryNote = "";                    // message to keep across a redirect
+const queue = {};
+let writing = 0, writes = 0;           // saves under way, and how many there have been
+let stale = false;                     // something changed while we couldn't redraw
+let live = null, liveTeam = null, refreshTimer = 0;
+let peopleAt;                          // when the people we have last changed
+
+// ------------------------------------------------------------------ helpers
+function say(node, text, bad) {
+  node.textContent = text || "";
+  node.hidden = !text;
+  node.classList.toggle("bad", !!bad);
+}
+const note = t => say($("notice"), t);
+function show(view) {
+  $("boot").hidden = view !== "boot";
+  $("auth").hidden = view !== "auth";
+  $("setup").hidden = view !== "setup";
+  $("app").hidden = view !== "app";
+}
+function legalLinks(node) {
+  node.replaceChildren();
+  const bits = [];
+  if (CFG.PRIVACY_URL) bits.push(["Privacy policy", CFG.PRIVACY_URL]);
+  if (CFG.TERMS_URL) bits.push(["Terms", CFG.TERMS_URL]);
+  if (CFG.SUPPORT_EMAIL) bits.push(["Contact", "mailto:" + CFG.SUPPORT_EMAIL]);
+  bits.forEach(([label, href], i) => {
+    if (i) node.append(" · ");
+    const a = el("a", null, label); a.href = href; node.append(a);
+  });
+}
+const niceError = e => {
+  const m = (e && e.message) || "";
+  if (/invalid login/i.test(m)) return "That email and password don't match.";
+  if (/already registered|already been registered/i.test(m)) return "There's already an account with that email. Try signing in.";
+  if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox for the link.";
+  if (/rate limit|too many/i.test(m)) return "Too many attempts. Wait a few minutes and try again.";
+  if (/password/i.test(m) && /(least|short|weak)/i.test(m)) return "Choose a password of at least 8 characters.";
+  return m || "Something went wrong. Please try again.";
+};
+
+const tint = thing => "p-" + (COLOURS.includes(thing.colour) ? thing.colour : "grey");
+function colourChoices(box, name, onchange) {
+  COLOURS.forEach(c => {
+    const pick = el("input"), label = el("label", "p-" + c);
+    pick.type = "radio"; pick.name = name; pick.value = c; pick.onchange = onchange;
+    label.title = c[0].toUpperCase() + c.slice(1); pick.setAttribute("aria-label", label.title);
+    label.append(pick); box.append(label);
+  });
+}
+const pickColour = (name, c) => { document.querySelector(`input[name=${name}][value="${COLOURS.includes(c) ? c : "grey"}"]`).checked = true; };
+const pickedColour = name => document.querySelector(`input[name=${name}]:checked`).value;
+
+// -------------------------------------------------------------------- start
+async function start() {
+  legalLinks($("legal-auth")); legalLinks($("legal-app"));
+  PRI.forEach(p => { $("filter").add(new Option(p, p)); $("priority").add(new Option(p, p)); });
+  COLS.forEach(([v, l]) => {
+    const pick = el("input"), label = el("label", null, l);
+    pick.type = "radio"; pick.name = "status"; pick.value = v;
+    label.prepend(pick); $("status").append(label);
+  });
+  colourChoices($("colours"), "colour", paintLook);
+  colourChoices($("bcolours"), "bcolour", null);
+
+  if (!window.supabase || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("YOUR-PROJECT")) {
+    show("boot");
+    $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js.";
+    return;
+  }
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+
+  sb.auth.onAuthStateChange((event, s) => {
+    session = s;
+    if (event === "PASSWORD_RECOVERY") { showNewPassword(); return; }
+    // The library reports the same sign-in several times: as it starts, and again
+    // when someone comes back to the tab. Only the first one opens the app.
+    if (event === "USER_UPDATED" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION") return;
+    // Defer: calling Supabase inside this callback can deadlock the client.
+    setTimeout(() => { if (!session || inAs !== session.user.id) route(event); }, 0);
+  });
+  const { data } = await sb.auth.getSession();
+  session = data.session;
+  if (!session || inAs !== session.user.id) await route("INITIAL_SESSION");
+}
+
+async function route(event) {
+  // Keep the "choose a new password" form on screen while the recovery session is active.
+  if (!$("newpw-form").hidden && session) return;
+  if (session && needPassword) { showNewPassword(); return; }
+  if (!session) {
+    inAs = null;
+    access = {}; members = []; invites = [];
+    $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
+    document.querySelectorAll("dialog[open]").forEach(d => d.close());
+    $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); access = {}; goLive();
+    boards = []; boardsLoaded = false; doing = null; board = null; tickets = []; loaded = false;
+    $("newpw-form").hidden = true; $("auth-form").hidden = false;
+    show("auth"); return;
+  }
+  $("who").textContent = session.user.email || "";
+  inAs = session.user.id;
+  await enter();
+  if (access.team_id) clearStrays();
+  const q = new URLSearchParams(location.search).get("checkout");
+  if (q) { history.replaceState(null, "", location.pathname + location.hash); if (q === "success") waitForSubscription(); }
+}
+
+// Opens the app, or the team step for someone who isn't in a team. If their team
+// can't be checked the app opens anyway and shows why its data didn't load.
+async function enter() {
+  const ok = await loadAccess();
+  if (!session) return;
+  goLive();
+  if (ok && !access.team_id) { await openSetup(); return; }
+  show("app");
+  await Promise.all([showRoute(), loadPeople()]);
+}
+
+window.addEventListener("hashchange", () => {
+  if (!session || $("app").hidden) return;
+  const keep = carryNote; carryNote = "";
+  note(keep); showRoute();
+});
+
+// ------------------------------------------------------------------ routing
+async function showRoute() {
+  const m = location.hash.match(BOARD_ROUTE);
+  if (m) await openBoard(m[1], m[2]);
+  else if (TAB_ROUTE.test(location.hash)) await openAccount(location.hash.match(TAB_ROUTE)[1] || "profile");
+  else if (location.hash === "#/mine") await openMine();
+  else await openHome();
+}
+
+const showPage = id => ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; });
+async function openHome() {
+  const seq = ++navSeq;
+  board = null; tickets = [];
+  showPage("home");
+  document.title = "Kanbarn";
+  renderHome();
+  await Promise.all([loadBoards(), loadDoing(), loadAccess(), loadBin()]);
+  if (seq !== navSeq) return;
+  renderHome();
+}
+
+async function openMine() {
+  const seq = ++navSeq;
+  board = null; tickets = [];
+  showPage("mine");
+  document.title = "My tickets · Kanbarn";
+  $("mine-summary").textContent = ""; $("group").hidden = true;
+  $("mine-list").replaceChildren(el("p", "hint", "Loading…"));
+  const [, list] = await Promise.all([loadBoards(), fetchMine()]);
+  if (seq !== navSeq) return;
+  if (!list) { $("mine-list").replaceChildren(el("p", "hint", "Your tickets couldn't be loaded. Reload the page to try again.")); return; }
+  renderMine(list);
+}
+async function fetchMine() {
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,priority,due_date")
+    .eq("assignee_id", session.user.id).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true }));
+  if (error) offline(error);            // logs the details
+  return error ? null : data;
+}
+let mineShown = "", mineList = [];
+// How My tickets is grouped, remembered on this device.
+function groupBy(choice) {
+  try {
+    if (choice) localStorage.setItem("group-by", choice);
+    return localStorage.getItem("group-by") === "board" ? "board" : "due";
+  } catch (_) { return choice || "due"; }   // storage can be switched off
+}
+const byDue = (a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999") || byPriority(a, b);
+const boardName = t => (boards.find(b => b.id === t.board_id) || { name: "" }).name;
+function renderMine(list, by = groupBy()) {
+  mineList = list; mineShown = JSON.stringify([list, boards.map(b => b.name)]);
+  const late = list.filter(isLate), soon = dayFromNow(7), all = [...list].sort(byDue);
+  $("mine-summary").textContent = list.length ? `${list.length} open ${list.length === 1 ? "ticket" : "tickets"}` + (late.length ? `, ${late.length} overdue` : "") : "";
+  $("group").hidden = !list.length;
+  document.getElementsByName("group").forEach(r => { r.checked = r.value === by; });
+  if (!list.length) return $("mine-list").replaceChildren(el("p", "hint", "Nothing is assigned to you. Tickets you're given will appear here."));
+  const groups = by === "board"
+    ? [...new Set(all.map(t => t.board_id))].map(id => all.filter(t => t.board_id === id))
+        .map(some => [boardName(some[0]), some]).sort((a, b) => a[0].localeCompare(b[0]))
+    : [
+      ["Overdue", all.filter(isLate)],
+      ["Due in the next 7 days", all.filter(t => t.due_date && !isLate(t) && t.due_date <= soon)],
+      ["Due later", all.filter(t => t.due_date && t.due_date > soon)],
+      ["No due date", all.filter(t => !t.due_date)],
+    ].filter(g => g[1].length);
+  const table = el("table", "tlist by-" + by), head = el("thead"), names = el("tr");
+  const titles = ["Ticket", "Title", ...(by === "board" ? [] : ["Board"]), "Status", "Priority", "Due date"];
+  names.append(...titles.map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Link")));
+  head.append(names);
+  table.append(head, ...groups.map(([name, some]) => {
+    const body = el("tbody"), row = el("tr", "group"), title = part("rowheader", "th", "", name);
+    title.colSpan = titles.length + 1; title.append(" ", el("span", "count", String(some.length)));
+    row.append(title);
+    body.append(row, ...some.map(t => ticketRow(t, [
+      ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", COLS.find(c => c[0] === statusOf(t))[1]]])));
+    return body;
+  }));
+  // Roles are written out because phones lay the table out as blocks.
+  table.setAttribute("role", "table"); table.setAttribute("aria-label", "My tickets");
+  table.querySelectorAll("thead,tbody").forEach(x => x.setAttribute("role", "rowgroup"));
+  table.querySelectorAll("tr").forEach(x => x.setAttribute("role", "row"));
+  $("mine-list").replaceChildren(table);
+}
+document.getElementsByName("group").forEach(r => { r.onchange = () => renderMine(mineList, groupBy(r.value)); });
+function part(role, tag, cls, what) {
+  const cell = el(tag, cls); cell.setAttribute("role", role); cell.append(what);
+  return cell;
+}
+// A row in a list of tickets. `extra` is the cells that differ between lists: [class, content].
+function ticketRow(t, extra, onOpen) {
+  const row = el("tr"), open = el("a", "open", "Open");
+  row.setAttribute("role", "row");
+  open.href = `#/b/${t.board_id}/${t.num}`;
+  open.append(el("span", "sr", ` ${key(t)}: ${t.title}`));
+  if (onOpen) open.onclick = onOpen;
+  row.append(...[["key", key(t)], ["ntext", t.title], ...extra, ["pri " + priOf(t), t.priority],
+    ["when" + (isLate(t) ? " late" : ""), dueText(t) || "No date"], ["go", open]].map(([cls, what]) => part("cell", "td", cls, what)));
+  return row;
+}
+
+async function openBoard(id, num) {
+  const seq = ++navSeq;
+  showPage("board-view");
+  // Coming back to the same board, such as from another tab, keeps the search.
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; }
+  paintBoardName();
+  render();
+  const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
+  if (seq !== navSeq) return;
+  if (found === null) return;
+  if (!found) { carryNote = "That board has been deleted."; note(carryNote); location.hash = "#/"; return; }
+  render();
+  if (!num || !loaded) return;
+  // Open the ticket once. The address goes back to the board's, so closing the
+  // ticket and reloading or switching tabs doesn't open it again.
+  history.replaceState(null, "", "#/b/" + id);
+  const t = tickets.find(x => x.num === Number(num));
+  if (t) return openEditor(t);
+  const { data } = await sb.from("tickets").select("id").eq("board_id", id).eq("num", Number(num)).eq("archived", true);
+  if (seq !== navSeq) return;
+  if (data && data.length) { await openArchive(); say($("amsg"), "That ticket has been archived. Put it back to open it."); }
+  else note("That ticket doesn't exist any more.");
+}
+
+async function openAccount(tab) {
+  const seq = ++navSeq;
+  board = null; tickets = [];
+  showPage("account");
+  document.querySelectorAll("[data-panel]").forEach(p => { p.hidden = p.dataset.panel !== tab; });
+  document.querySelectorAll("#tabs a").forEach(a => {
+    if (a.dataset.tab !== tab) return a.removeAttribute("aria-current");
+    a.setAttribute("aria-current", "page"); document.title = a.textContent + " · Account settings · Kanbarn";
+  });
+  say($("invite-msg"), "");
+  renderAccess(); renderTeam();
+  const [, ok] = await Promise.all([loadAccess(), loadPeople()]);
+  if (seq !== navSeq) return;
+  if (!ok) note("Your team couldn't be loaded. Reload the page to try again.");
+  renderTeam();
+  if (tab === "plan") await Promise.all([loadInvoices(seq), showStorage()]);
+}
+// Invoices live in Stripe, so only ask once the team has been through payment.
+async function loadInvoices(seq) {
+  if (!access.is_owner) return;
+  const tell = text => { $("invoice-msg").textContent = text; $("invoice-msg").hidden = !text; };
+  if (!access.status) { $("invoices").hidden = true; return tell("No invoices yet. They'll appear here once your team has a paid plan."); }
+  if ($("invoices").hidden) tell("Loading your invoices…");
+  let list;
+  try { list = (await callFunction("list-invoices")).invoices; }
+  catch (err) { if (seq === navSeq) { $("invoices").hidden = true; tell(err.message); } return; }
+  if (seq !== navSeq) return;
+  tell(list.length ? "" : "No invoices yet.");
+  $("invoices").hidden = !list.length;
+  $("invoices").replaceChildren(...list.map(v => {
+    const li = el("li", "member"), id = el("div", "id"), date = fmtDate(v.date);
+    const amount = new Intl.NumberFormat("en-GB", { style: "currency", currency: v.currency }).format(v.total / 100);
+    id.append(el("strong", null, date), el("span", "hint", v.number || ""));
+    li.append(id, el("span", null, amount), el("span", "hint", INVOICE_STATUS[v.status] || ""));
+    [["View", v.view_url], ["Download PDF", v.pdf_url]].forEach(([text, url]) => {
+      if (!/^https:\/\//.test(url || "")) return;
+      const a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.append(el("span", "sr", ` invoice for ${date}, opens in a new tab`)); li.append(a);
+    });
+    return li;
+  }));
+}
+const INVOICE_STATUS = { paid: "Paid", open: "Not paid yet", uncollectible: "Not paid", void: "Cancelled" };
+
+// --------------------------------------------------------------- team setup
+const typed = id => $(id).value.trim();
+
+async function openSetup() {
+  const meta = session.user.user_metadata || {};
+  const { data, error } = await sb.rpc("my_invites");
+  if (!session) return;
+  const asked = error ? [] : data;
+  // Someone who typed a team name when signing up goes straight in. An invitation
+  // comes first, so they can choose.
+  if (!error && !asked.length && meta.team_name && meta.person_name && await createTeam(meta.team_name, meta.person_name)) return;
+  if (!typed("setup-name")) $("setup-name").value = meta.person_name || "";
+  if (!typed("setup-team")) $("setup-team").value = meta.team_name || "";
+  $("setup-lede").textContent = asked.length ? "Join the team you've been invited to, or start your own."
+    : "Create a team to get started. If you're expecting an invitation, ask the team's owner to send it to " + session.user.email + ".";
+  $("setup-invites").replaceChildren(...asked.map(i => {
+    const box = el("div", "ask"), join = el("button", "primary", "Join " + i.team_name);
+    join.type = "button";
+    join.onclick = () => joinTeam(i.id, join);
+    box.append(el("p", null, `${i.invited_by} invited you to ${i.team_name}.`), join);
+    return box;
+  }));
+  $("setup-create").classList.toggle("primary", !asked.length);
+  if (error) say($("setup-msg"), teamError(error), true);
+  show("setup");
+}
+// Messages raised on purpose by the database (P0001) are written for people.
+function teamError(e) {
+  if (e && e.code === "P0001") return e.message;
+  return offline(e) ? "That didn't work. Check your connection and try again." : "That didn't work" + OUR_SIDE;
+}
+// Forget the name typed at sign-up, so someone who later leaves a team isn't
+// put into a new one without asking.
+async function settled() {
+  say($("setup-msg"), ""); $("setup-name").value = $("setup-team").value = "";
+  const meta = session.user.user_metadata || {};
+  if (meta.team_name) { meta.team_name = null; sb.auth.updateUser({ data: { team_name: null } }); }
+  await enter();
+}
+async function createTeam(team, person) {
+  const { error } = await sb.rpc("create_team", { team_name: team, person_name: person });
+  // Another tab may have just created it, in which case there's nothing to fix.
+  if (error && !(await loadAccess() && access.team_id)) { say($("setup-msg"), teamError(error), true); return false; }
+  await settled(); return true;
+}
+async function joinTeam(id, button) {
+  const name = typed("setup-name");
+  if (!name) { say($("setup-msg"), "Enter your name.", true); $("setup-name").focus(); return; }
+  button.disabled = true;
+  const { error } = await sb.rpc("accept_invite", { invite: id, person_name: name });
+  button.disabled = false;
+  if (error) return say($("setup-msg"), teamError(error), true);
+  await settled();
+}
+$("setup-form").onsubmit = async e => {
+  e.preventDefault();
+  if (!typed("setup-name") || !typed("setup-team")) return say($("setup-msg"), "Enter a team name and your name.", true);
+  $("setup-create").disabled = true;
+  await createTeam(typed("setup-team"), typed("setup-name"));
+  $("setup-create").disabled = false;
+};
+$("setup-signout").onclick = () => sb.auth.signOut();
+
+// --------------------------------------------------------------------- auth
+function setMode(m) {
+  mode = m;
+  $("to-up").hidden = m === "up"; $("to-in").hidden = m === "in";
+  $("auth-title").textContent = $("auth-submit").textContent = m === "in" ? "Sign in" : "Create account";
+  $("password").autocomplete = m === "in" ? "current-password" : "new-password";
+  $("auth-hint").hidden = $("email-hint").hidden = $("up-fields").hidden = m === "in";
+  $("forgot").hidden = m === "up";
+  peek(false);
+  say($("auth-msg"), "");
+}
+function peek(on) { $("password").type = on ? "text" : "password"; $("peek").setAttribute("aria-pressed", on); $("peek").firstChild.data = on ? "Hide" : "Show"; }
+$("peek").onclick = () => peek($("password").type === "password");
+$("tab-in").onclick = () => { setMode("in"); $("email").focus(); };
+$("tab-up").onclick = () => { setMode("up"); $("up-name").focus(); };
+
+$("auth-form").onsubmit = async e => {
+  e.preventDefault();
+  const email = $("email").value.trim(), password = $("password").value;
+  if (!email || !password) return say($("auth-msg"), "Enter your email and password.", true);
+  if (mode === "up" && (!typed("up-name") || !typed("up-team"))) return say($("auth-msg"), "Enter your name and a team name.", true);
+  if (mode === "up" && password.length < 8) return say($("auth-msg"), "Choose a password of at least 8 characters.", true);
+  $("auth-submit").disabled = true; peek(false);
+  say($("auth-msg"), "");
+  try {
+    if (mode === "in") {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    } else {
+      const { data, error } = await sb.auth.signUp({ email, password, options: {
+        emailRedirectTo: location.origin + "/", data: { person_name: typed("up-name"), team_name: typed("up-team") } } });
+      if (error) throw error;
+      if (!data.session) say($("auth-msg"), "Almost done. We've emailed you a link to confirm your address.");
+    }
+  } catch (err) {
+    say($("auth-msg"), niceError(err), true);
+  } finally {
+    $("auth-submit").disabled = false;
+  }
+};
+
+$("forgot").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!email) return say($("auth-msg"), "Type your email above first, then choose this again.", true);
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" });
+  if (error) return say($("auth-msg"), niceError(error), true);
+  say($("auth-msg"), "If there's an account for that email, a reset link is on its way.");
+};
+
+function showNewPassword() {
+  show("auth");
+  $("auth-form").hidden = true;
+  $("newpw-form").hidden = false;
+}
+$("newpw-form").onsubmit = async e => {
+  e.preventDefault();
+  const pw = $("newpw").value;
+  if (pw.length < 8) return say($("newpw-msg"), "Choose a password of at least 8 characters.", true);
+  const { error } = await sb.auth.updateUser({ password: pw });
+  if (error) return say($("newpw-msg"), niceError(error), true);
+  needPassword = false;
+  $("newpw-form").hidden = true; $("auth-form").hidden = false; $("newpw").value = "";
+  await route("USER_UPDATED");
+};
+
+$("signout").onclick = async () => {
+  await sb.auth.signOut();
+  location.hash = "#/";                // the next person to sign in here starts at the homepage
+};
+
+// --------------------------------------------------------------------- data
+async function loadAccess() {
+  const { data, error } = await sb.rpc("my_access");
+  if (!error && data) access = data;
+  else if (error) offline(error);       // logs the details
+  renderAccess();
+  return !error && !!data;
+}
+async function loadPeople() {
+  const at = access.people_at;
+  const [m, i] = await Promise.all([
+    sb.from("team_members").select("*").order("joined_at", { ascending: true }),
+    sb.from("team_invites").select("id,email,expires_at").order("created_at", { ascending: true }),
+  ]);
+  if (m.error || i.error) return false;
+  peopleAt = at;
+  const changed = JSON.stringify(members) !== JSON.stringify(m.data);
+  members = m.data; invites = i.data;
+  if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); }
+  renderAccess();
+  const mine = myself();
+  $("me").replaceChildren(...(mine ? [avatar(mine)] : []));
+  $("profile").hidden = !mine;
+  $("account-look").replaceChildren(...(mine ? [avatar(mine, "mid")] : []));
+  $("account-name").textContent = mine ? mine.name : "";
+  if (changed && board && loaded) render();   // tickets show who they're assigned to
+  return true;
+}
+const myself = () => session && members.find(p => p.user_id === session.user.id);
+// Tickets point at a person. The name on the ticket is only used for someone who
+// isn't in the team any more.
+const personOf = t => t.assignee_id && members.find(p => p.user_id === t.assignee_id);
+const nameOf = t => (personOf(t) || { name: t.assignee || "" }).name;
+// The team, plus whoever the ticket already names if they've left, so opening and
+// saving a ticket never changes who it's for.
+const KEEP = "keep";
+function listAssignees(t, pick) {
+  const twins = p => members.some(m => m !== p && m.name === p.name);
+  const list = [new Option("Unassigned", ""), ...members.map(p => new Option(twins(p) ? `${p.name} (${p.email})` : p.name, p.user_id))];
+  const gone = t && !personOf(t) && nameOf(t);
+  if (gone) list.push(new Option(gone + (members.length ? " (not in your team)" : ""), KEEP));
+  $("assignee").replaceChildren(...list);
+  $("assignee").value = pick != null ? pick : gone ? KEEP : t && t.assignee_id || "";
+}
+// Decoration only: the person's name is always written next to it.
+function avatar(p, size) {
+  const a = el("span", `avatar ${tint(p)}${size ? " " + size : ""}`);
+  a.setAttribute("aria-hidden", "true");
+  if (p.picture) { const i = el("img"); i.alt = ""; i.src = p.picture; a.append(i); }
+  else {
+    const words = p.name.trim().split(/\s+/), first = w => [...w][0] || "";
+    a.textContent = (first(words[0]) + (words.length > 1 ? first(words[words.length - 1]) : "")).toUpperCase();
+  }
+  return a;
+}
+// Loads the homepage summaries. When an id is given, returns the matching board,
+// undefined if there isn't one, or null if the list couldn't be loaded.
+async function loadBoards(id) {
+  const { data, error } = await sb.rpc("my_boards");
+  if (error) { note(offline(error) ? "Your boards couldn't be loaded. Check your connection and reload the page." : "Your boards couldn't be loaded" + OUR_SIDE); return null; }
+  boards = data; boardsLoaded = true;
+  if (id) {
+    const found = boards.find(b => b.id === id);
+    if (found && board && board.id === id) { board = found; paintBoardName(); }
+    return found;
+  }
+}
+// What's in progress, for the homepage. If it can't be loaded the homepage falls
+// back to the counts, so there's no separate message.
+async function loadDoing() {
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,priority,assignee,assignee_id,due_date")
+    .eq("status", "doing").order("num", { ascending: true }).order("id", { ascending: true }));
+  doing = error ? null : data;
+}
+async function loadTickets(boardId) {
+  const { data, error } = await boardTickets(boardId);
+  if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE); return; }
+  tickets = data; loaded = true; seenAt = newest(data);
+}
+const canWrite = () => !board || board.can_edit !== false;
+const canAddBoard = () => access.can_add_board !== false;
+
+// Tells "couldn't reach the server" apart from "the server said no", so people
+// aren't told to check a connection that is fine. Details go to the console for
+// whoever runs the site.
+function offline(err) {
+  if (!navigator.onLine || (err && !err.code && /fetch|network|load failed/i.test(err.message || ""))) return true;
+  console.warn("Supabase error:", err && err.code, err && err.message);
+  if (err && /^(PGRST20[25]|42P01|42883)$/.test(err.code || ""))
+    console.warn("Part of the database is missing. Run supabase/schema.sql (new project) or the newest file in supabase/migrations (existing project) in the Supabase SQL Editor.");
+  return false;
+}
+const OUR_SIDE = " because of a problem on our side. Please try again later.";
+
+function whyNot(err) {
+  if (err && (err.code === "42501" || /row-level security|permission denied/i.test(err.message || "")))
+    return "That change wasn't saved because your team's plan doesn't allow it.";
+  if (err && /board limit/i.test(err.message || ""))
+    return access.max_boards ? `That board wasn't added. Your team's plan allows ${plural(access.max_boards, "board")}.` : "That board wasn't added. Your team has reached its limit.";
+  return offline(err) ? "That change wasn't saved. Check your connection and try again." : "That change wasn't saved" + OUR_SIDE;
+}
+function failed(err) {
+  if (err && err.code === "42501") loadAccess().then(render);
+  note(whyNot(err));
+  return showRoute();
+}
+// One write at a time per item so quick drags and edits land in order.
+function serial(id, fn) {
+  return attempt(id, fn).then(err => { if (err) return failed(err); });
+}
+// The same, but returns the error, for forms that stay open until they're saved.
+function attempt(id, fn) {
+  writing++; writes++;
+  const run = (queue[id] || Promise.resolve()).then(fn).then(() => null, err => err || new Error("Not saved"));
+  queue[id] = run.finally(() => { writing--; if (stale) refreshSoon(); });
+  return queue[id];
+}
+function move(id, status) {
+  const t = tickets.find(x => x.id === id);
+  if (!t || !canWrite() || statusOf(t) === status) return;
+  t.status = status; render();
+  $("moved").textContent = `${key(t)} moved to ${COLS.find(c => c[0] === status)[1]}`;
+  serial(id, async () => {
+    const { error } = await sb.from("tickets").update({ status }).eq("id", id);
+    if (error) throw error;
+  });
+}
+
+// ------------------------------------------------------------------ homepage
+const doingOn = id => (doing || []).filter(t => t.board_id === id).sort(byPriority);
+function nowOn(b) {
+  const box = el("div", "now"), n = doing ? doingOn(b.id).length : b.doing;
+  if (!b.total) box.append(el("p", null, b.archived ? "No open tickets" : "Open it to add your first ticket"));
+  else if (!n) box.append(el("p", null, "Nothing in progress." + (b.todo ? ` ${plural(b.todo, "ticket")} ready to start.` : "")));
+  else if (!doing) box.append(el("p", null, `${n} in progress`));   // the list couldn't be loaded
+  else {
+    const open = el("button", null, `${n} in progress`); open.type = "button";
+    open.append(el("span", "sr", " on " + b.name));
+    open.onclick = () => showDoing(b);
+    box.append(open);
+  }
+  return box;
+}
+function showDoing(b) {
+  $("ntitle").textContent = "In progress on " + b.name;
+  $("nlist").replaceChildren(...doingOn(b.id).map(t => {
+    const who = el("span", "person"), person = personOf(t);
+    if (person) who.append(avatar(person));
+    who.append(el("span", null, nameOf(t) || "Unassigned"));
+    return ticketRow(t, [["whose", who]], () => $("ndlg").close());
+  }));
+  $("ndlg").showModal();
+}
+$("nclose").onclick = () => $("ndlg").close();
+function renderHome() {
+  $("new-board").disabled = $("first-board").disabled = !canAddBoard();
+  $("home-empty").hidden = boards.length > 0 || !boardsLoaded;
+
+  $("home-title").textContent = "Your boards";
+  const open = boards.reduce((n, b) => n + b.total - b.done, 0);
+  const done = boards.reduce((n, b) => n + b.done, 0);
+  $("home-summary").textContent = boards.length
+    ? `${plural(boards.length, "board")} · ${open} open ${open === 1 ? "ticket" : "tickets"} · ${done} done`
+    : "";
+
+  $("boards").replaceChildren(...boards.map(b => {
+    // The whole card opens the board (the link is stretched over it), except the
+    // button, which sits on top.
+    const a = el("article", "bcard"), name = el("h2"), link = el("a", null, b.name);
+    link.href = "#/b/" + b.id; name.append(link);
+    const parts = COLS.filter(([k]) => b[k] > 0).map(([k, label]) => `${b[k]} ${label.toLowerCase()}`);
+    const bar = el("div", "bar");
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", parts.length ? parts.join(", ") : "No tickets");
+    COLS.forEach(([k]) => { if (b[k] > 0) { const s = el("span", "seg s-" + k); s.style.flexGrow = b[k]; bar.append(s); } });
+    const info = el("div", "binfo");
+    info.append(
+      name,
+      el("p", "hint", b.total ? `${plural(b.total, "ticket")}, ${b.done} done` : b.archived ? "All tickets archived" : "No tickets yet"),
+      bar,
+      el("p", "hint", "Updated " + ago(b.last_activity)),
+    );
+    a.append(el("div", "strip " + tint(b)), info, nowOn(b));
+    return a;
+  }));
+}
+
+// ------------------------------------------------------------ deleted boards
+let bin = [];
+// If it can't be loaded the link stays away, so there's no message.
+async function loadBin() {
+  const { data, error } = await sb.rpc("my_bin");
+  bin = error ? [] : data;
+  $("bin-open").hidden = !bin.length;
+  $("bin-open").textContent = `Deleted boards (${bin.length})`;
+  return !error;
+}
+function renderBin() {
+  $("rlist").hidden = !bin.length;
+  $("rlist").replaceChildren(...bin.map(b => {
+    const li = el("li", "member"), text = el("div", "id"), back = el("button", null, "Put back"), acts = el("div", "acts");
+    const when = `${plural(b.tickets, "ticket")}. Deleted ${b.deleted_by ? "by " + b.deleted_by + " " : ""}${ago(b.deleted_at)}, kept until ${fmtDate(b.ends_at)}`;
+    text.append(el("strong", null, b.name), el("span", "hint", when));
+    back.type = "button"; back.append(el("span", "sr", " " + b.name));
+    back.onclick = async () => { back.disabled = true; await binAction("restore_board", b, `${b.name} is back on your homepage.`); back.disabled = false; };
+    acts.append(back);
+    if (access.is_owner) {
+      const go = el("button", "danger", "Delete for good"); go.type = "button"; go.append(el("span", "sr", " " + b.name));
+      twoStep(go, "Confirm: can't be undone", async () => { await binAction("purge_board", b, `${b.name} has been deleted for good.`); clearStrays(); });
+      acts.append(go);
+    }
+    li.append(text, acts);
+    return li;
+  }));
+}
+async function binAction(name, b, done) {
+  writes++;
+  const { error } = await sb.rpc(name, { board: b.id });
+  if (error) return say($("rmsg"), teamError(error), true);
+  await Promise.all([loadBin(), loadBoards(), loadDoing(), loadAccess()]);
+  if (!$("home").hidden) renderHome();
+  renderBin(); say($("rmsg"), done); $("rtitle").focus();
+}
+$("bin-open").onclick = () => { say($("rmsg"), ""); renderBin(); $("rdlg").showModal(); };
+$("rclose").onclick = () => $("rdlg").close();
+
+// -------------------------------------------------------------------- board
+// Supabase returns at most 1,000 rows at a time. `query` builds the same request
+// for each page, and must put the rows in an order that never ties.
+async function allRows(query) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await query().range(rows.length, rows.length + 999);
+    if (error) return { data: null, error };
+    rows.push(...data);
+    if (data.length < 1000) return { data: rows, error: null };
+  }
+}
+// A board's tickets, each with how many files it has.
+const ticketsOn = id => sb.from("tickets").select("*,ticket_attachments(count)").eq("board_id", id)
+  .eq("ticket_attachments.ready", true).order("num", { ascending: true });
+const boardTickets = id => allRows(() => ticketsOn(id).eq("archived", false));
+
+// After the first load, only tickets changed since then are fetched. `seenAt` is the
+// newest change we have. Looking back 20 seconds further catches a save that started
+// earlier but finished later.
+let seenAt = "";
+const newest = (rows, from = "") => rows.reduce((at, t) => t.updated_at > at ? t.updated_at : at, from);
+// Returns { sums, list, seen }, or null if it couldn't be fetched.
+async function catchUp(id) {
+  const part = loaded && seenAt, since = part && new Date(Date.parse(seenAt) - 20000).toISOString();
+  const [sums, rows] = await Promise.all([sb.rpc("my_boards"),
+    part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id)]);
+  if (sums.error || rows.error) return null;
+  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : "") };
+  if (!part || !found) return done;
+  const all = new Map(tickets.map(t => [t.id, t]));
+  rows.data.forEach(t => { if (t.archived) all.delete(t.id); else all.set(t.id, t); });
+  done.list = [...all.values()];
+  if (all.size === found.total) return done;
+  // The totals differ, so something was deleted. Ask for just the IDs to see what.
+  const ids = await allRows(() => sb.from("tickets").select("id").eq("board_id", id).eq("archived", false).order("num", { ascending: true }));
+  if (ids.error) return null;
+  if (ids.data.every(t => all.has(t.id))) { done.list = ids.data.map(t => all.get(t.id)); return done; }
+  const full = await boardTickets(id);
+  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen) };
+}
+const fileCount = t => t.ticket_attachments && t.ticket_attachments[0] ? t.ticket_attachments[0].count : 0;
+function render() {
+  const q = $("search").value.trim().toLowerCase(), f = $("filter").value;
+  const writable = canWrite();
+  $("new").disabled = !writable;
+  const shown = tickets.filter(t => (!f || t.priority === f) &&
+    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)}`.toLowerCase().includes(q)));
+
+  const spot = focusSpot();
+  const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]);
+  $("board").replaceChildren(...order.map(k => {
+    const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
+    const c = el("section", "col col-" + k), h = el("h2", null, label);
+    const list = shown.filter(t => statusOf(t) === k).sort(byPriority);
+    h.append(el("span", "count", String(list.length))); c.append(h);
+    if (k === "done") { const top = el("div", "ctop"); h.replaceWith(top); top.append(h, doneDots()); }
+    c.ondragover = e => { if (dragId) { e.preventDefault(); c.classList.add("over"); } };
+    c.ondragleave = e => { if (!c.contains(e.relatedTarget)) c.classList.remove("over"); };
+    c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, k); };
+    list.forEach(t => {
+      const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
+      card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
+      card.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
+      const title = el("button", "title", t.title); title.dataset.act = "open"; title.onclick = () => openEditor(t);
+      const foot = el("div", "foot"); const who = el("span", "who", nameOf(t) || "Unassigned"); who.title = who.textContent;
+      const person = personOf(t); if (person) foot.append(avatar(person));
+      foot.append(who);
+      if (phone.matches) {
+        const prev = COLS[i - 1], next = COLS[i + 1];
+        const step = (text, to, cls) => {
+          const b = el("button", "step" + cls, text);
+          b.disabled = !writable; b.append(el("span", "sr", ": " + t.title)); b.onclick = () => move(t.id, to[0]); b.dataset.act = cls ? "next" : "back"; foot.append(b);
+        };
+        if (prev) step(next ? "Put back" : "Reopen", prev, "");
+        if (next) step(NEXT_STEP[k], next, " next");
+      } else [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
+        const b = el("button", "move", s), to = COLS[i + d]; b.dataset.act = d > 0 ? "next" : "back";
+        b.disabled = !to || !writable;
+        if (to) { b.title = "Move to " + to[1]; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to[0]); }
+        foot.append(b);
+      });
+      const meta = el("div", "meta"); meta.append(el("span", "key", key(t)));
+      if (fileCount(t)) {
+        const clip = el("span", "clip", String(fileCount(t))); clip.title = plural(fileCount(t), "file");
+        clip.append(el("span", "sr", fileCount(t) === 1 ? " file" : " files")); meta.append(clip);
+      }
+      meta.append(el("span", "pri " + priOf(t), t.priority));
+      card.append(meta, title);
+      if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", t.description));
+      if (dueText(t)) card.append(dueLine(t));
+      card.append(foot); c.append(card);
+    });
+    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f ? "No matches" : "No tickets"));
+    return c;
+  }));
+  spot();
+}
+// Redrawing the board replaces its buttons, which would send someone using a
+// keyboard back to the top of the page. This remembers the button they were on and
+// returns a function that goes back to it, wherever its ticket is now.
+function focusSpot() {
+  const on = document.activeElement, card = on && on.closest("#board .card");
+  if (!card && (!on || on.id !== "done-dots")) return () => {};
+  const id = card && card.dataset.id, act = on.dataset.act, preventScroll = !on.matches(":focus-visible");
+  return () => {
+    const now = id ? [...document.querySelectorAll("#board .card")].find(c => c.dataset.id === id) : null;
+    const to = id ? now && (now.querySelector(`[data-act="${act}"]:enabled`) || now.querySelector(".title")) : $("done-dots");
+    if (to) to.focus({ preventScroll });
+  };
+}
+
+phone.addEventListener("change", () => { if (board) render(); });
+
+// ----------------------------------------------------------------- archiving
+// The three dots on the Done heading. The menu itself is in the page, not the
+// column, so a live update that redraws the board doesn't close it.
+function doneDots() {
+  const b = el("button", "dots"), dots = el("span", null, "⋯");
+  b.type = "button"; b.id = "done-dots"; b.title = "Done column options";
+  dots.setAttribute("aria-hidden", "true");
+  b.append(dots, el("span", "sr", "Done column options")); b.setAttribute("popovertarget", "done-menu");
+  return b;
+}
+// Three-dot menus. `prepare` sets up the choices each time the menu opens.
+function dotMenu(menuId, dotsId, prepare) {
+  const menu = $(menuId);
+  // Under the dots, or above them near the bottom of the screen. It's held by its
+  // right edge, so it stays lined up when the wording changes.
+  const place = () => {
+    const at = $(dotsId) && $(dotsId).getBoundingClientRect();
+    if (!at || !at.width || at.bottom < 0 || at.top > innerHeight || at.left > innerWidth) return menu.hidePopover();
+    const above = at.bottom + 130 > innerHeight;
+    menu.style.right = Math.max(8, document.documentElement.clientWidth - at.right) + "px";
+    menu.style.top = above ? "auto" : at.bottom + 4 + "px";
+    menu.style.bottom = above ? innerHeight - at.top + 4 + "px" : "auto";
+  };
+  const follow = () => { if (menu.matches(":popover-open")) place(); };
+  menu.addEventListener("beforetoggle", e => {
+    if (e.newState !== "open" || !board) return;
+    place();                             // before it shows, so it never appears elsewhere
+    prepare();
+  });
+  menu.addEventListener("toggle", e => { if ($(dotsId)) $(dotsId).setAttribute("aria-expanded", e.newState === "open"); });
+  window.addEventListener("scroll", follow, true);
+  window.addEventListener("resize", follow);
+  window.addEventListener("hashchange", () => menu.hidePopover());
+}
+dotMenu("done-menu", "done-dots", () => {
+  // It always means every finished ticket, even when a search hides some.
+  const n = tickets.filter(t => statusOf(t) === "done").length, all = $("archive-all");
+  all.textContent = "Archive all"; all.disabled = !n || !canWrite();
+  twoStep(all, `Confirm: archive ${plural(n, "ticket")}`, async () => { $("done-menu").hidePopover(); await archiveDone(); });
+  $("see-archived").textContent = "View archived" + (board.archived ? ` (${board.archived})` : "");
+});
+$("see-archived").onclick = () => { $("done-menu").hidePopover(); openArchive(); };
+function archiveDone() {
+  const id = board.id, saving = Object.values(queue);
+  return serial("archive:" + id, async () => {
+    await Promise.all(saving);           // a ticket just moved to Done should go too
+    const { count, error } = await sb.from("tickets").update({ archived: true }, { count: "exact" })
+      .eq("board_id", id).eq("status", "done").eq("archived", false);
+    if (error) throw error;
+    if (!board || board.id !== id) return;
+    tickets = tickets.filter(t => statusOf(t) !== "done");
+    board.archived = (board.archived || 0) + count;
+    render(); note(`${plural(count, "ticket")} archived.`);
+  });
+}
+async function openArchive() {
+  if (!board) return;
+  $("atitle").textContent = "Archived from " + board.name;
+  $("alist").replaceChildren(); $("alist").hidden = true;
+  say($("amsg"), "Loading…");
+  if (!$("adlg").open) $("adlg").showModal();
+  const id = board.id;
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,num,title,priority,assignee,assignee_id")
+    .eq("board_id", id).eq("archived", true).order("num", { ascending: false }));
+  if (!board || board.id !== id) return;
+  if (error) { offline(error); return say($("amsg"), "The archived tickets couldn't be loaded. Please try again.", true); }
+  say($("amsg"), data.length ? "" : "Nothing is archived on this board.");
+  $("alist").hidden = !data.length;
+  $("alist").replaceChildren(...data.map(t => {
+    const li = el("li", "member"), text = el("div", "id"), back = el("button", null, "Put back");
+    text.append(el("strong", null, t.title), el("span", "hint", `${key(t)} · ${nameOf(t) || "Unassigned"}`));
+    back.type = "button"; back.disabled = !canWrite(); back.append(el("span", "sr", ": " + t.title));
+    back.onclick = async () => {
+      back.disabled = true; writes++;
+      const { error } = await sb.from("tickets").update({ archived: false }).eq("id", t.id);
+      if (error) { offline(error); back.disabled = false; return say($("amsg"), "That ticket couldn't be put back. Please try again.", true); }
+      li.remove(); $("atitle").focus();
+      const left = $("alist").children.length;
+      $("alist").hidden = !left; say($("amsg"), `${key(t)} is back in Done.`);
+      if (!board || board.id !== id) return;
+      board.archived = left;
+      await loadTickets(id); if (board && board.id === id) render();
+    };
+    li.append(text, back);
+    return li;
+  }));
+}
+$("aclose").onclick = () => $("adlg").close();
+
+function renderAccess() {
+  const a = access;
+  const free = a.plan === "free";
+  const live = a.status === "active" || a.status === "trialing" || a.status === "past_due";
+  const banner = $("banner");
+  banner.hidden = true;
+  $("manage").hidden = !(a.is_owner && a.billing_enabled && a.status && a.status !== "incomplete");
+  $("plan").textContent = "";
+  $("invoice-box").hidden = !a.is_owner;
+  $("account-plan").hidden = !a.is_owner || !a.billing_enabled;
+  $("account-plan").textContent = free ? "See plans" : "Change plan";
+
+  if (!a.team_id) return;
+  if (!a.billing_enabled) { $("plan").textContent = "Free while we're in testing."; return; }
+  if (live) {
+    $("plan").textContent = a.cancel_at_period_end
+      ? `Plan for up to ${plural(a.seats, "account")}. Ends on ` + fmtDate(a.current_period_end) + "."
+      : `Plan for up to ${plural(a.seats, "account")}. Renews on ` + fmtDate(a.current_period_end) + ".";
+    if (a.status === "past_due") {
+      banner.hidden = false; $("subscribe").hidden = true;
+      $("banner-text").textContent = a.is_owner
+        ? "Your last payment didn't go through. Open Account, then the Plan tab, and choose Manage subscription to update your card."
+        : "Your team's last payment didn't go through. Ask the team owner to update the card.";
+    }
+    return;
+  }
+  if (!free) return;
+  $("plan").textContent = "Free plan: 1 account and 1 board.";
+  $("subscribe").hidden = !a.is_owner;
+  if (!a.is_owner) {
+    banner.hidden = false;
+    $("banner-text").textContent = "Your team is on the free plan, so you can read its boards but not change them. Ask the team owner to choose a plan.";
+  } else if (boards.length > 1 || members.length > 1) {
+    banner.hidden = false;
+    $("banner-text").textContent = "Your team is on the free plan, so only you can make changes, and only on your oldest board. Nothing has been deleted.";
+  } else if (!board) {
+    banner.hidden = false;
+    $("banner-text").textContent = "You're on the free plan: 1 account and 1 board. Choose a plan to add people and more boards.";
+  }
+}
+
+// --------------------------------------------------- team, on the account page
+// Asks for a second click before doing something that's hard to undo.
+function twoStep(button, ask, act) {
+  let sure = false;
+  button.onclick = async () => {
+    if (!sure) { sure = true; button.textContent = ask; return; }
+    button.disabled = true; await act(); button.disabled = false;
+  };
+}
+// Runs a team action, then shows the result.
+async function teamAction(name, args, done) {
+  const { error } = await sb.rpc(name, args);
+  note(error ? teamError(error) : done);
+  if (await loadAccess() && !access.team_id) return openSetup();
+  await loadPeople(); renderTeam();
+}
+// People plus invitations that still work: both count towards the plan.
+const isOwner = p => p.user_id === (access.owner_id || (members[0] || {}).user_id);
+const usedSeats = () => members.length + invites.filter(i => new Date(i.expires_at) > Date.now()).length;
+function renderTeam() {
+  const owner = !!access.is_owner, used = usedSeats();
+  $("team-name").textContent = access.team_name || "Team";
+  $("team-summary").textContent = access.seats && members.length ? `${used} of ${plural(access.seats, "account")} used` : "";
+  $("team").hidden = !owner;
+  $("member-of").hidden = owner || !access.team_id;
+  $("member-text").textContent = `You're a member of ${access.team_name || "this team"}` + (members.length ? `, owned by ${(members.find(isOwner) || members[0]).name}.` : ".");
+  $("leave").textContent = "Leave team"; $("leave").disabled = false;
+  twoStep($("leave"), "Confirm: leave team", () => teamAction("leave_team", {}, ""));
+
+  const me = session && session.user.id;
+  const rows = members.map(p => {
+    const li = el("li", "member"), id = el("div", "id");
+    const role = isOwner(p) ? "Owner" : "Member";
+    id.append(el("strong", null, p.name + (p.user_id === me ? " (you)" : "")), el("span", "hint", p.email));
+    li.append(avatar(p, "mid"), id, el("span", "hint", role));
+    if (owner && p.user_id !== me) {
+      const b = el("button", "danger", "Remove"); b.type = "button"; b.append(el("span", "sr", " " + p.name));
+      const up = el("button", null, "Make owner"); up.type = "button"; up.append(el("span", "sr", ": " + p.name));
+      twoStep(up, `Confirm: make ${p.name} the owner`, async () => {
+        const paid = isLive();
+        await teamAction("make_owner", { member: p.user_id }, `${p.name} now owns this team and you're a member.` + (paid ? " The plan keeps using the same card until they change it." : ""));
+        sendEmails();
+      });
+      li.append(up);
+      twoStep(b, "Confirm: remove " + p.name, () => teamAction("remove_member", { member: p.user_id }, `${p.name} has been removed. Their boards and tickets are still here.`));
+      li.append(b);
+    }
+    return li;
+  });
+  const waiting = invites.map(i => {
+    const li = el("li", "member waiting"), id = el("div", "id"), ended = new Date(i.expires_at) < Date.now();
+    id.append(el("strong", null, i.email), el("span", "hint", ended ? "Invitation ended" : "Invited. Can join until " + fmtDate(i.expires_at)));
+    const again = el("button", null, "Send again"), stop = el("button", "danger", "Cancel invitation");
+    again.type = stop.type = "button";
+    again.append(el("span", "sr", " to " + i.email)); stop.append(el("span", "sr", " for " + i.email));
+    again.onclick = async () => { again.disabled = true; await sendInvite(i.email); };
+    stop.onclick = async () => { stop.disabled = true; await teamAction("cancel_invite", { invite: i.id }, ""); };
+    li.append(id, again, stop);
+    return li;
+  });
+  $("members").replaceChildren(...rows, ...waiting);
+}
+// ------------------------------------------------------------------ profile
+function paintLook() {
+  $("look").replaceChildren(avatar({ name: typed("pname") || myself().name, colour: pickedColour("colour"), picture: picked }, "big"));
+  $("pic-pick").textContent = picked ? "Change picture" : "Choose picture";
+  $("pic-clear").hidden = !picked;
+}
+function openProfile() {
+  const p = myself();
+  if (!p) return;
+  picked = p.picture; $("pic").value = "";
+  $("pname").value = p.name; $("pemail").checked = p.email_me !== false;
+  pickColour("colour", p.colour);
+  say($("pmsg"), ""); $("psave").disabled = false; paintLook(); $("pdlg").showModal();
+}
+// Crops to a square and shrinks it, so any photo becomes a few kilobytes. Redrawing
+// also drops hidden details such as where the photo was taken.
+async function shrink(file, size = 192, most = 40000) {
+  const img = await createImageBitmap(file), side = Math.min(img.width, img.height);
+  const c = el("canvas"); c.width = c.height = size;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, size, size);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  img.close();
+  // The database limits how long it can be: 40,000 characters, or 8,000 for a preview.
+  for (const q of [.85, .7, .5, .3]) { const out = c.toDataURL("image/jpeg", q); if (out.length <= most) return out; }
+  throw new Error("Picture too detailed to shrink");
+}
+$("profile").onclick = openProfile;
+$("pname").oninput = paintLook;
+$("pic-pick").onclick = () => $("pic").click();
+$("pic").onchange = async () => {
+  const file = $("pic").files[0];
+  $("pic").value = "";                  // so choosing the same file again still works
+  if (!file) return;
+  $("psave").disabled = true; say($("pmsg"), "");
+  try { picked = await shrink(file); paintLook(); }
+  catch (e) { say($("pmsg"), "That file couldn't be used. Choose a photo saved as JPG or PNG.", true); }
+  $("psave").disabled = false;
+};
+$("pic-clear").onclick = () => { picked = null; say($("pmsg"), ""); paintLook(); $("pic-pick").focus(); };
+$("pcancel").onclick = () => $("pdlg").close();
+$("pform").onsubmit = async e => {
+  e.preventDefault();
+  if (!typed("pname")) return say($("pmsg"), "Enter your name.", true);
+  $("psave").disabled = true; say($("pmsg"), "Saving…");
+  const { error } = await sb.rpc("save_profile", { new_name: typed("pname"), new_email_me: $("pemail").checked, new_colour: pickedColour("colour"), new_picture: picked });
+  $("psave").disabled = false;
+  if (error) return say($("pmsg"), teamError(error), true);
+  $("pdlg").close();
+  await loadPeople(); renderTeam();
+};
+
+async function sendInvite(email) {
+  let text, bad = false;
+  try {
+    const r = await callFunction("invite-member", { email });
+    text = r && r.emailed ? `Invitation sent to ${email}.`
+      : `${email} has been added, but the email couldn't be sent. Ask them to create an account with that address and they'll see your invitation.`;
+    $("invite-email").value = "";
+  } catch (err) { text = err.message; bad = true; }
+  await Promise.all([loadAccess(), loadPeople()]);
+  renderTeam(); say($("invite-msg"), text, bad);
+}
+$("invite-form").onsubmit = async e => {
+  e.preventDefault();
+  const email = typed("invite-email").toLowerCase();
+  if (!email || !$("invite-email").checkValidity()) return say($("invite-msg"), "Enter a valid email address.", true);
+  $("invite-send").disabled = true; say($("invite-msg"), "Sending…");
+  await sendInvite(email);
+  $("invite-send").disabled = false;
+};
+$("team-rename").onclick = () => { $("tname").value = access.team_name || ""; $("tdlg").showModal(); };
+$("tcancel").onclick = () => $("tdlg").close();
+$("tform").onsubmit = e => {
+  e.preventDefault();
+  const name = typed("tname");
+  if (!name) { $("tname").value = ""; $("tname").reportValidity(); return; }
+  $("tdlg").close();
+  teamAction("rename_team", { new_name: name }, "");
+};
+
+// ------------------------------------------------------------- board dialog
+function paintBoardName() { $("board-name").textContent = board.name; $("board-colour").className = tint(board); }
+function openBoardDialog(m) {
+  boardMode = m; boardArmed = false;
+  $("bdtitle").textContent = m === "new" ? "New board" : "Board settings";
+  $("bname").value = m === "new" ? "" : board.name;
+  pickColour("bcolour", m === "new" ? "grey" : board.colour);
+  $("bdel").hidden = m === "new" || board.can_delete === false; $("bdel").textContent = "Delete board";
+  $("bsave").disabled = m === "new" ? !canAddBoard() : !canWrite();
+  $("bdlg").showModal();
+}
+$("new-board").onclick = $("first-board").onclick = () => openBoardDialog("new");
+$("board-settings").onclick = () => { if (board) openBoardDialog("edit"); };
+$("bcancel").onclick = () => $("bdlg").close();
+$("bdel").onclick = () => {
+  if (!boardArmed) {
+    boardArmed = true;
+    const n = tickets.length + (board.archived || 0);
+    $("bdel").textContent = n ? `Confirm: delete board and ${plural(n, "ticket")}` : "Confirm delete";
+    return;
+  }
+  const { id, name } = board; $("bdlg").close();
+  serial("board:" + id, async () => {
+    const { error } = await sb.rpc("delete_board", { board: id });
+    if (error) throw error;
+    carryNote = `${name} has been deleted. You can put it back for 30 days, from Deleted boards below.`;
+    boards = boards.filter(b => b.id !== id); board = null;
+    location.hash = "#/";
+    if (!$("home").hidden) renderHome();
+  });
+};
+$("bform").onsubmit = e => {
+  e.preventDefault();
+  const name = $("bname").value.trim(), colour = pickedColour("bcolour");
+  if (!name) { $("bname").value = ""; $("bname").reportValidity(); return; }
+  if (boardMode === "new" ? !canAddBoard() : !canWrite()) return;
+  $("bdlg").close();
+  if (boardMode === "new") {
+    serial("board:new", async () => {
+      const { data, error } = await sb.from("boards").insert({ name, ...(colour !== "grey" && { colour }) }).select().single();
+      if (error) throw error;
+      location.hash = "#/b/" + data.id;     // opens the new board
+    });
+  } else {
+    const id = board.id;
+    // Only send what changed, so a team-mate's edit to the other isn't undone.
+    const changed = { ...(name !== board.name && { name }), ...(colour !== (board.colour || "grey") && { colour }) };
+    if (!Object.keys(changed).length) return;
+    Object.assign(board, changed); paintBoardName(); document.title = name + " · Kanbarn";
+    serial("board:" + id, async () => {
+      const { error } = await sb.from("boards").update(changed).eq("id", id);
+      if (error) throw error;
+    });
+  }
+};
+
+// ------------------------------------------------------------ ticket dialog
+function fitTitle() {                  // grow the title box so long titles show in full
+  const n = $("title");
+  n.style.height = "auto"; n.style.height = n.scrollHeight + 2 + "px";
+}
+$("title").oninput = fitTitle;
+$("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
+
+function openEditor(t) {
+  editing = t ? t.id : null;
+  $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
+  $("dhead").textContent = t ? key(t) : "New ticket";
+  $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
+  const at = t ? statusOf(t) : "todo";
+  document.getElementsByName("status").forEach(r => { r.checked = r.value === at; });
+  $("priority").value = t ? priOf(t) : "Medium";
+  listAssignees(t);
+  $("due").value = t && t.due_date || "";
+  $("comments").hidden = !t; $("cform").hidden = !canWrite();
+  $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
+  if (t) loadComments();
+  $("files").hidden = !t; $("fadd").hidden = $("fhint").hidden = !canWrite();
+  $("flist").replaceChildren(); $("flist").dataset.shown = ""; say($("fmsg"), "");
+  if (t) loadFiles();
+  $("ticket-dots").hidden = !t;
+  $("save").disabled = !canWrite();
+  // The heading takes focus (autofocus in the HTML), so opening a ticket doesn't start
+  // editing its title. A new ticket goes straight to the title.
+  say($("tmsg"), "");
+  $("dlg").showModal(); fitTitle();
+  if (!t) $("title").focus();
+  opened = formNow();
+}
+$("new").onclick = () => openEditor(null);
+// What's in the form, to tell whether anything has been changed.
+let opened = "";
+const formNow = () => JSON.stringify([$("title").value, $("desc").value, document.querySelector("input[name=status]:checked").value, $("priority").value, $("assignee").value, $("due").value]);
+const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext"));
+function leaveTicket() {
+  if (saving) return;                  // it closes by itself once it's saved
+  if (unsaved()) { if (!$("sure").open) $("sure").showModal(); } else $("dlg").close();
+}
+$("cancel").onclick = leaveTicket;
+$("sure-stay").onclick = () => $("sure").close();
+$("sure-go").onclick = () => { $("sure").close(); $("dlg").close(); };
+// Browsers let a second Escape close a dialog whatever the page says, so catch the
+// key itself. An open menu closes first, and `cancel` is the phone's back gesture.
+$("dlg").addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.isComposing || $("ticket-menu").matches(":popover-open")) return;
+  e.preventDefault(); leaveTicket();
+});
+$("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
+$("search").oninput = $("filter").onchange = render;
+dotMenu("ticket-menu", "ticket-dots", () => {
+  const done = document.querySelector("input[name=status]:checked").value === "done";
+  $("archive-one").disabled = !done || !canWrite();
+  $("archive-why").hidden = done;
+  $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
+  twoStep($("del"), "Confirm: delete ticket", deleteTicket);
+});
+$("dlg").addEventListener("close", () => $("ticket-menu").hidePopover());
+function deleteTicket() {
+  const id = editing; $("dlg").close();
+  tickets = tickets.filter(t => t.id !== id); render();
+  serial(id, async () => { const { error } = await sb.from("tickets").delete().eq("id", id); if (error) throw error; clearStrays(); });
+}
+// Archiving saves the ticket first, so nothing just typed is lost.
+let archiving = false;
+$("archive-one").onclick = () => {
+  $("ticket-menu").hidePopover();
+  if (!$("form").reportValidity()) return;
+  archiving = true; $("form").requestSubmit($("save"));
+};
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const archive = archiving; archiving = false;
+  if (saving) return;
+  const title = $("title").value.replace(/\s+/g, " ").trim();
+  if (!title) { $("title").value = ""; $("title").reportValidity(); return; }
+  if (!canWrite() || !board) return;
+  saving = true; $("save").disabled = true; say($("tmsg"), "Saving…");
+  let problem = "";
+  try { problem = await saveTicket(title, archive); }
+  catch (err) { problem = whyNot(err); }
+  saving = false; $("save").disabled = !canWrite();
+  say($("tmsg"), problem, true);
+  if (problem) $("tmsg").scrollIntoView({ block: "nearest" });
+};
+// Saves what's in the form, then closes it. The form stays open with everything in
+// it until the database has the change. Returns what went wrong, if anything.
+let saving = false;
+async function saveTicket(title, archive) {
+  const id = editing, boardId = board.id;
+  // A comment that was typed but not added yet is saved too.
+  if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
+  const data = { title, description: $("desc").value.trim(), status: document.querySelector("input[name=status]:checked").value, priority: $("priority").value, due_date: $("due").value || null };
+  const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
+  if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
+  const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
+  if (!id) {
+    const filled = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null));
+    let row;
+    const err = await attempt("new", async () => {
+      const { data, error } = await sb.from("tickets").insert({ ...filled, board_id: boardId }).select().single();
+      if (error) throw error;
+      row = data;
+    });
+    if (err) return whyNot(err);
+    close();
+    if (here() && !tickets.some(t => t.id === row.id)) { tickets.push(row); render(); }
+    if (given) sendEmails();
+    return "";
+  }
+  const t = tickets.find(x => x.id === id), gone = "This ticket has been deleted, or you can't change it any more. Copy anything you want to keep.";
+  if (!t) return gone;
+  // Only send what changed, so a team-mate's edit to another field isn't undone.
+  const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== (k === "status" ? statusOf(t) : t[k] || (v === null ? null : ""))));
+  if (archive && data.status === "done") changed.archived = true;
+  if (!Object.keys(changed).length) { close(); return ""; }
+  let found = true;
+  const err = await attempt(id, async () => {
+    const { data, error } = await sb.from("tickets").update(changed).eq("id", id).select("id");
+    if (error) throw error;
+    found = data.length > 0;
+  });
+  if (err) return whyNot(err);
+  if (!found) return gone;
+  close();
+  if (given && changed.assignee_id) sendEmails();
+  if (!here()) return "";
+  Object.assign(tickets.find(x => x.id === id) || t, changed);
+  if (changed.archived) {
+    tickets = tickets.filter(x => x.id !== id); board.archived = (board.archived || 0) + 1;
+    note(key(t) + " archived. You can put it back from the three dots on the Done column.");
+  }
+  render();
+  return "";
+}
+
+// ----------------------------------------------------------------- comments
+async function loadComments() {
+  const id = editing;
+  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at")
+    .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
+  if (editing !== id || !$("dlg").open) return;
+  if (error) { offline(error); return say($("cmsg"), "The comments couldn't be loaded.", true); }
+  const shown = JSON.stringify(data);
+  if ($("clist").dataset.shown === id + shown && $("clist").children.length === data.length) return;
+  $("clist").dataset.shown = id + shown;
+  $("clist").replaceChildren(...data.map(c => {
+    const p = members.find(m => m.user_id === c.author_id), name = p ? p.name : c.author_name || "Someone who left";
+    const li = el("li"), said = el("div", "said"), top = el("div");
+    top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at)));
+    said.append(top, el("p", null, c.body));
+    li.append(avatar(p || { name, colour: "grey" }), said);
+    if (c.author_id === session.user.id || access.is_owner) {
+      const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " comment by " + name));
+      twoStep(b, "Confirm delete", async () => {
+        const { error } = await sb.from("ticket_comments").delete().eq("id", c.id);
+        if (error) { offline(error); say($("cmsg"), "That comment couldn't be deleted. Please try again.", true); }
+        await loadComments();
+      });
+      li.append(b);
+    }
+    return li;
+  }));
+}
+// Returns whether it worked. If not, the words stay in the box.
+async function addComment() {
+  const body = typed("ctext"), id = editing;
+  if (!body || !id) return false;
+  $("cadd").disabled = true; say($("cmsg"), "");
+  const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body });
+  $("cadd").disabled = false;
+  if (error) { say($("cmsg"), offline(error) ? "Your comment wasn't added. Check your connection and try again." : "Your comment wasn't added. Please try again.", true); return false; }
+  $("ctext").value = "";
+  sendEmails(); loadComments();
+  return true;
+}
+$("cform").onsubmit = e => { e.preventDefault(); addComment(); };
+
+// -------------------------------------------------------------- attachments
+// A row is added first, so the database can check the limits. The file then goes
+// to private storage, and the row is marked ready for the team to see.
+const MB = 1048576, MAX_FILE = 10 * MB;
+const PICTURES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const extOf = name => (/\.([^.]+)$/.exec(name) || ["", ""])[1].toLowerCase();
+const fmtSize = n => {
+  const [v, unit] = n >= 1024 * MB ? [n / MB / 1024, "GB"] : n >= MB ? [n / MB, "MB"] : [n / 1024, "KB"];
+  return (unit === "KB" ? Math.max(1, Math.round(v)) : Math.round(v * 10) / 10) + " " + unit;
+};
+const addedBy = f => (members.find(m => m.user_id === f.uploaded_by) || { name: f.uploader_name || "Someone who left" }).name;
+const store = () => sb.storage.from("attachments");
+const pathOf = f => f.team_id + "/" + f.id;
+const onTicket = id => $("dlg").open && editing === id;
+
+async function loadFiles() {
+  const id = editing;
+  const { data, error } = await sb.from("ticket_attachments").select("id,team_id,uploaded_by,uploader_name,name,size,created_at,preview")
+    .eq("ticket_id", id).eq("ready", true).order("created_at", { ascending: true });
+  if (!onTicket(id)) return;
+  if (error) { offline(error); return say($("fmsg"), "The attachments couldn't be loaded.", true); }
+  const shown = id + JSON.stringify(data);
+  if ($("flist").dataset.shown === shown) return;
+  $("flist").dataset.shown = shown;
+  $("flist").replaceChildren(...data.map(fileRow));
+}
+function fileRow(f) {
+  const li = el("li"), about = el("div", "said"), box = el("span", "thumb", (extOf(f.name) || "file").slice(0, 4));
+  box.setAttribute("aria-hidden", "true");
+  if (f.preview) { const img = el("img"); img.alt = ""; img.src = f.preview; box.replaceChildren(img); }
+  about.append(el("strong", "by", f.name), el("div", "hint", `${fmtSize(f.size)}, added by ${addedBy(f)} ${ago(f.created_at)}`));
+  const get = el("button", null, "Download"), acts = el("div", "acts"); get.type = "button"; get.append(el("span", "sr", " " + f.name));
+  get.onclick = () => download(f, get);
+  acts.append(get); li.append(box, about, acts);
+  if (f.uploaded_by === session.user.id || access.is_owner) {
+    const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " " + f.name));
+    twoStep(b, "Confirm delete", async () => {
+      const { error } = await sb.from("ticket_attachments").delete().eq("id", f.id);
+      if (error) { offline(error); say($("fmsg"), "That file couldn't be deleted. Please try again.", true); }
+      else { say($("fmsg"), ""); stale = true; clearStrays(); }
+      await loadFiles();
+    });
+    acts.append(b);
+  }
+  return li;
+}
+async function download(f, button) {
+  button.disabled = true;
+  const { data, error } = await store().download(pathOf(f));
+  button.disabled = false;
+  if (error) { if ($("dlg").open) say($("fmsg"), offline(error) ? `${f.name} wasn't downloaded. Check your connection and try again.` : `${f.name} couldn't be downloaded. Please try again.`, true); return; }
+  saveFile(data, f.name);
+}
+function saveFile(blob, name) {
+  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// Files go one at a time, and carry on if the ticket is closed.
+let sending = 0, fileQueue = Promise.resolve();
+function addFiles(list) {
+  const id = editing, files = [...list];
+  if (!id || !canWrite() || !files.length) return;
+  sending++;
+  fileQueue = fileQueue.then(() => sendFiles(id, files)).catch(e => console.warn(e)).finally(() => { sending--; });
+}
+async function sendFiles(id, files) {
+  const t = tickets.find(x => x.id === id), label = t ? key(t) : "the ticket", bad = [];
+  for (const [i, file] of files.entries()) {
+    if (!session) return;
+    if (onTicket(id)) say($("fmsg"), files.length > 1 ? `Adding file ${i + 1} of ${files.length}…` : `Adding ${file.name}…`);
+    const problem = await sendFile(id, file).catch(e => offline(e) ? "wasn't added. Check your connection and try again." : "wasn't added. Please try again.");
+    if (problem) bad.push(file.name + " " + problem);
+    else { stale = true; if (onTicket(id)) await loadFiles(); }
+  }
+  if (onTicket(id)) say($("fmsg"), bad.join(" "), true);
+  else { if (bad.length) note(`On ${label}: ` + bad.join(" ")); refreshSoon(); }
+}
+// Returns what went wrong, or nothing if the file was added.
+async function sendFile(id, file) {
+  if (!file.size) return "is empty, so it wasn't added.";
+  if (file.size > MAX_FILE) return "is bigger than 10 MB, so it wasn't added.";
+  // Keep the ending when shortening, and drop characters that can disguise a name.
+  const clean = file.name.replace(/[\u0000-\u001f\u007f-\u009f/\\\u202a-\u202e\u2066-\u2069]/g, "_").trim() || "file";
+  const end = extOf(clean) && extOf(clean).length < 12 ? "." + extOf(clean) : "";
+  const name = clean.length > 200 ? clean.slice(0, 200 - end.length) + end : clean;
+  // Only pictures keep their type. A browser won't open anything else as a page.
+  const type = PICTURES[extOf(name)] || "application/octet-stream";
+  // A tiny copy to show in the list, so nobody downloads the whole picture for it.
+  const preview = PICTURES[extOf(name)] ? await shrink(file, 88, 8000).catch(() => null) : null;
+  const { data: row, error } = await sb.from("ticket_attachments").insert({ ticket_id: id, name, size: file.size, ...(preview && { preview }) }).select("id,team_id").single();
+  if (error) {
+    if (error.code === "P0001") return "wasn't added. " + error.message;
+    if (error.code === "42501") return "wasn't added. Your team's plan doesn't allow it.";
+    throw error;
+  }
+  const sent = await store().upload(pathOf(row), new Blob([file], { type }), { contentType: type });
+  const done = sent.error ? sent : await sb.rpc("finish_attachment", { attachment: row.id });
+  if (!done.error) return "";
+  await sb.from("ticket_attachments").delete().eq("id", row.id);
+  clearStrays();
+  throw done.error;
+}
+$("fadd").onclick = () => $("fpick").click();
+$("fpick").onchange = () => { addFiles($("fpick").files); $("fpick").value = ""; };
+// Dropping a file anywhere else would make the browser leave the page to open it.
+const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragover", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  const ok = $("dlg").open && editing && canWrite();
+  e.dataTransfer.dropEffect = ok ? "copy" : "none"; $("files").classList.toggle("over", !!ok);
+});
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) $("files").classList.remove("over"); });
+document.addEventListener("drop", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); $("files").classList.remove("over");
+  if ($("dlg").open) addFiles(e.dataTransfer.files);
+});
+window.addEventListener("beforeunload", e => { if (sending || saving || unsaved()) e.preventDefault(); });
+
+// Deletes stored files whose ticket or attachment has gone. If it can't, the next
+// person in the team to open the site does it, so there's no message.
+async function clearStrays() {
+  try {
+    const { data } = await sb.rpc("stray_files");
+    if (data && data.length) await store().remove(data);
+  } catch (_) {}
+}
+async function showStorage() {
+  const { data, error } = await sb.rpc("my_storage");
+  if (error) { offline(error); $("storage").textContent = "This couldn't be loaded."; return; }
+  $("storage").textContent = `${data.used ? fmtSize(data.used) : "None"} of ${fmtSize(data.max)} used by attachments.`;
+}
+
+// The database has already queued any emails; this asks the server to send them.
+// If it can't, nothing is lost for the person here, so there's no message.
+function sendEmails() {
+  if (members.length > 1) sb.functions.invoke("notify", { method: "POST", body: {} }).catch(() => {});
+}
+
+// ------------------------------------------------------------- live updates
+// The database marks the team when anything in it changes. Supabase passes that
+// on, and the page fetches what's new.
+function goLive() {
+  if (liveTeam === (access.team_id || null)) return;
+  if (live) sb.removeChannel(live);
+  let joined = false;
+  live = null; liveTeam = access.team_id || null;
+  if (!liveTeam) return;
+  sb.realtime.setAuth(session.access_token);
+  live = sb.channel("team-" + liveTeam).on("postgres_changes",
+    { event: "UPDATE", schema: "public", table: "teams", filter: "id=eq." + liveTeam },
+    refreshSoon).subscribe(status => {
+      // Joining again after losing the connection, so something may have been missed.
+      if (status === "SUBSCRIBED") { if (joined) refreshSoon(); joined = true; }
+    });
+}
+function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 250); }
+async function refresh() {
+  if (!session || $("app").hidden) return;
+  // Nobody is looking, so wait until they come back to the tab.
+  if (document.hidden) { stale = true; return; }
+  if ($("dlg").open && editing) { loadComments(); loadFiles(); }
+  // Wait while someone is dragging, saving or filling in a form.
+  if (writing || dragId || document.querySelector("dialog[open]")) { stale = true; return; }
+  stale = false;
+  const seq = navSeq, at = writes, was = JSON.stringify([access, members, invites]);
+  if (!await loadAccess()) return;
+  if ((access.team_id || null) !== liveTeam) return enter();   // left, removed or joined another team
+  const onAccount = !$("account").hidden;
+  // People's pictures are large, so only fetch them again if someone has changed.
+  if (onAccount || !access.people_at || access.people_at !== peopleAt) await loadPeople();
+  const b = board, onMine = !$("mine").hidden, onHome = !$("home").hidden;
+  let news = null, mine = null;
+  if (b) news = await catchUp(b.id);
+  else if (onMine || onHome) {
+    const [sums, rows] = await Promise.all([sb.rpc("my_boards"), onMine ? fetchMine() : Promise.all([loadDoing(), loadBin()])]);
+    if (!sums.error) news = { sums: sums.data }; mine = rows;
+  }
+  if (seq !== navSeq || !session) return;
+  // Something was saved meanwhile, so this copy may already be old.
+  if (at !== writes || writing) { stale = true; if (!writing) refreshSoon(); return; }
+  if (onAccount && was !== JSON.stringify([access, members, invites])) renderTeam();
+  if (!news) return;
+  const before = JSON.stringify([boards, tickets]);
+  boards = news.sums; boardsLoaded = true;
+  if (b) {
+    const found = boards.find(x => x.id === b.id);
+    if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
+    board = found; tickets = news.list; seenAt = news.seen; loaded = true;
+    if (before !== JSON.stringify([boards, tickets])) { paintBoardName(); render(); }
+  } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
+  else renderHome();
+}
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => { if (stale) refreshSoon(); }));
+
+// ------------------------------------------------------------------ account
+async function every(table, order) {
+  const { data, error } = await allRows(() => sb.from(table).select("*").order(order, { ascending: true }).order("id", { ascending: true }));
+  if (error) throw error;
+  return data;
+}
+
+$("export").onclick = async () => {
+  let b, t, c, f;
+  try { [b, t, c, f] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at")]); }
+  catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
+  const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
+    name: x.name, created_at: x.created_at,
+    tickets: t.filter(k => k.board_id === x.id).map(k => ({
+      number: key(k), title: k.title, description: k.description, status: k.status,
+      priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
+      comments: c.filter(m => m.ticket_id === k.id).map(m => ({ by: (members.find(p => p.user_id === m.author_id) || { name: m.author_name }).name, body: m.body, created_at: m.created_at })),
+      attachments: f.filter(m => m.ticket_id === k.id && m.ready).map(m => ({ name: m.name, size: m.size, by: addedBy(m), created_at: m.created_at })) })) })) };
+  saveFile(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), "kanbarn-export.json");
+};
+
+async function callFunction(name, body) {
+  const { data, error } = await sb.functions.invoke(name, { method: "POST", body: body || {} });
+  if (error) {
+    let msg = "";
+    try { msg = (await error.context.json()).error; } catch (_) {}
+    throw new Error(msg || "Couldn't reach the server. Please try again.");
+  }
+  return data;
+}
+
+const isLive = () => ["active", "trialing", "past_due"].includes(access.status);
+const chosenPlan = () => { const r = document.querySelector("input[name=plan]:checked"); return r && plans.find(p => p.id === r.value); };
+function describePlan() {
+  const p = chosenPlan(), now = plans.find(x => x.id === access.plan);
+  $("pay-go").disabled = !p;
+  $("pay-go").textContent = isLive() ? "Change plan" : "Continue to payment";
+  $("pay-terms").textContent = !p ? ""
+    : !isLive() ? `${money(p.price_pence)} for the whole team, charged today and again every year.`
+    : now && p.price_pence > now.price_pence ? `${money(p.price_pence)} a year. Today you pay the difference for the rest of this year, using the card we have.`
+    : `${money(p.price_pence)} a year from your next renewal. The smaller team size applies straight away.`;
+}
+async function choosePlan() {
+  if (!plans.length) {
+    const { data, error } = await sb.from("plans").select("id,seats,boards,price_pence,storage_mb").order("price_pence", { ascending: true });
+    if (error) return note(offline(error) ? "The plans couldn't be loaded. Check your connection and try again." : "The plans couldn't be loaded" + OUR_SIDE);
+    plans = data.filter(p => p.price_pence > 0);
+  }
+  await loadPeople();
+  const used = usedSeats();
+  $("plans").replaceChildren(...plans.map(p => {
+    const label = el("label"), pick = el("input"), current = isLive() && p.id === access.plan;
+    pick.type = "radio"; pick.name = "plan"; pick.value = p.id; pick.onchange = describePlan;
+    pick.disabled = current || p.seats < used;
+    label.append(pick, el("span", null, `Up to ${p.seats} accounts, ${fmtSize(p.storage_mb * MB)} of files` + (current ? " (your plan)" : p.seats < used ? " (too small for your team)" : "")), el("span", null, money(p.price_pence) + " a year"));
+    return label;
+  }));
+  const first = $("plans").querySelector("input:enabled");
+  if (first && !isLive()) first.checked = true;
+  say($("pay-msg"), ""); describePlan(); $("pay").showModal();
+}
+$("subscribe").onclick = $("account-plan").onclick = choosePlan;
+$("pay-go").onclick = async () => {
+  const plan = chosenPlan();
+  if (!plan) return;
+  $("pay-go").disabled = true; say($("pay-msg"), isLive() ? "Changing your plan…" : "Taking you to our payment page…");
+  try {
+    const { url } = await callFunction("create-checkout", { plan: plan.id });
+    if (url) { location.href = url; return; }
+    $("pay").close(); await waitForSubscription(plan.id);
+  }
+  catch (err) { say($("pay-msg"), err.message, true); $("pay-go").disabled = false; }
+};
+$("manage").onclick = async () => {
+  try { const { url } = await callFunction("billing-portal"); location.href = url; }
+  catch (err) { note(err.message); }
+};
+
+// After paying, Stripe tells our server in the background. Wait for it briefly.
+async function waitForSubscription(plan) {
+  note(plan ? "Changing your plan…" : "Thanks. Confirming your payment…");
+  for (let i = 0; i < 15; i++) {
+    await loadAccess();
+    if (plan ? access.plan === plan : access.status === "active" || access.status === "trialing") {
+      await showRoute(); note(plan ? "Your plan has changed." : "Your team's plan is ready. Thank you!"); setTimeout(() => note(""), 5000); return;
+    }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  note("Your payment is still being confirmed. Reload this page in a minute.");
+}
+
+$("delete-account").onclick = $("setup-delete").onclick = async () => {
+  say($("gone-msg"), "");
+  if (access.team_id) await loadPeople();
+  const others = access.is_owner && members.length > 1;
+  $("gone-text").textContent = others ? "You own this team, so remove the other people from it first, or make someone else the owner on the Team tab. Deleting your account then deletes the team with all its boards and tickets."
+    : access.is_owner ? "This permanently deletes your login, your team and all its boards and tickets. An active subscription is cancelled straight away. This cannot be undone."
+    : access.team_id ? "This permanently deletes your login. Boards, tickets and comments you made stay with your team. This cannot be undone."
+    : "This permanently deletes your login. This cannot be undone.";
+  $("gone-go").disabled = !!others; $("gone").showModal();
+};
+$("gone-go").onclick = async () => {
+  $("gone-go").disabled = true; say($("gone-msg"), "Deleting…");
+  try {
+    await callFunction("delete-account");
+    $("gone").close();
+    await sb.auth.signOut();
+    location.hash = "";
+    setMode("in"); say($("auth-msg"), "Your account has been deleted.");
+  } catch (err) { say($("gone-msg"), err.message, true); $("gone-go").disabled = false; }
+};
+
+// Refresh when the person comes back to the tab.
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !session || ($("app").hidden && $("setup").hidden)) return;
+  // Fetch what changed while they were away, or everything if it never loaded.
+  const ready = $("setup").hidden && (board ? loaded : boardsLoaded || !$("account").hidden);
+  if (ready || document.querySelector("dialog[open]")) await refresh(); else await enter();
+});
+
+start();
+})();

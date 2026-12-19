@@ -1,0 +1,211 @@
+// Runs the real payment functions against stand-ins for Stripe and Supabase.
+//   deno run -A tests/functions/payments.ts
+// Nothing leaves this computer. Every request the functions make is answered here.
+// To test another copy of the functions, give its folder as an argument.
+
+const root = Deno.args[0] ? `file://${await Deno.realPath(Deno.args[0])}/` : new URL("../../supabase/functions/", import.meta.url).href;
+for (const [k, v] of Object.entries({
+  SUPABASE_URL: "https://db.test", SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_ROLE_KEY: "service",
+  STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: "whsec_x", SITE_URL: "https://site.test",
+})) Deno.env.set(k, v);
+
+// deno-lint-ignore-file no-explicit-any
+type Row = Record<string, any>;
+let db: Record<string, Row[]>, stripeData: Record<"customers" | "sessions" | "subs" | "refunds", Row[]>;
+let n = 0, clock = 0, fail = "", unknown: string[] = [];
+const answers = new Map<string, Row>();   // replies already given, by idempotency key
+const PRICE: Row = { p2: 199, p8: 499 };
+
+function reset() {
+  fail = ""; answers.clear(); clock = Math.floor(Date.now() / 1000) - 60;
+  db = {
+    plans: [{ id: "team2", seats: 2, price_pence: 199, stripe_price_id: "p2" }, { id: "team8", seats: 8, price_pence: 499, stripe_price_id: "p8" }],
+    teams: [{ id: "T", name: "Acme", owner_id: "U" }], team_members: [{ team_id: "T", user_id: "U" }], team_invites: [], subscriptions: [],
+  };
+  stripeData = { customers: [], sessions: [], subs: [], refunds: [] };
+}
+const reply = (body: unknown, status = 200, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+const bad = (code: string, status = 400) => reply({ error: { type: "invalid_request_error", code, message: code } }, status);
+
+function database(url: URL, method: string, body: any, headers: Headers) {
+  if (url.pathname === "/auth/v1/user") return reply({ id: "U", email: "ann@x.com" });
+  if (url.pathname.startsWith("/auth/v1/admin/users/")) { db.teams = []; db.subscriptions = []; return reply({}); }
+  if (url.pathname.startsWith("/storage/")) return reply([]);
+  if (url.pathname.startsWith("/rest/v1/rpc/")) return reply(null, 204);
+  const table = url.pathname.replace("/rest/v1/", ""), rows = db[table];
+  const hits = rows.filter((r) => [...url.searchParams].every(([k, v]) =>
+    v.startsWith("eq.") ? String(r[k]) === v.slice(3) : v === "is.null" ? r[k] == null : true));
+  if (method === "HEAD") return new Response(null, { headers: { "content-range": `*/${hits.length}` } });
+  if (method === "GET") return headers.get("accept")?.includes("object") ? reply(hits[0]) : reply(hits);
+  if (method === "POST") {
+    const old = rows.find((r) => r.team_id === body.team_id);
+    if (!old) rows.push({ stripe_customer_id: null, stripe_subscription_id: null, ...body });
+    else if (!headers.get("prefer")?.includes("ignore-duplicates")) Object.assign(old, body);
+    return reply(null, 201);
+  }
+  if (method === "PATCH") { hits.forEach((r) => Object.assign(r, body)); return reply(hits); }
+  unknown.push(`${method} ${url}`); return reply({}, 500);
+}
+
+function stripeApi(url: URL, method: string, form: URLSearchParams, headers: Headers) {
+  const [, , kind, a, b, c] = url.pathname.split("/"), q = url.searchParams, d = stripeData;
+  const key = headers.get("idempotency-key") ?? "", named = key.startsWith("duplicate-");
+  if (named && answers.has(key)) return reply(answers.get(key));
+  if (fail && `${method} ${url.pathname}`.includes(fail)) return bad("broken");
+  const list = (all: Row[]) => reply({ object: "list", data: all, has_more: false });
+  const mine = (all: Row[]) => all.filter((x) => x.customer === q.get("customer") && (!q.get("status") || q.get("status") === "all" || x.status === q.get("status")));
+  if (kind === "customers" && method === "POST") { const x = { id: `cus_${++n}` }; d.customers.push(x); return reply(x); }
+  if (kind === "customers" && method === "DELETE") { d.customers = d.customers.filter((x) => x.id !== a); return reply({ id: a, deleted: true }); }
+  if (kind === "checkout" && !b && method === "POST") {
+    const x = { id: `cs_${++n}`, created: clock, status: "open", customer: form.get("customer"), price: form.get("line_items[0][price]"), team: form.get("client_reference_id"), url: `https://pay.test/${n}` };
+    d.sessions.push(x); return reply(x);
+  }
+  if (kind === "checkout" && !b) return list(mine(d.sessions));
+  if (kind === "checkout") {
+    const x = d.sessions.find((x) => x.id === b)!;
+    if (c === "expire") { if (x.status !== "open") return bad("not_open"); x.status = "expired"; }
+    return reply(x);
+  }
+  if (kind === "subscriptions" && !a) return list(mine(d.subs));
+  if (kind === "subscriptions") {
+    const x = d.subs.find((x) => x.id === a); if (!x) return bad("resource_missing", 404);
+    if (method === "DELETE") { if (x.status === "canceled") return bad("resource_missing", 404); x.status = "canceled"; }
+    if (method === "POST") x.items.data[0].price = { id: form.get("items[0][price]"), unit_amount: PRICE[form.get("items[0][price]")!] };
+    return reply(x);
+  }
+  if (kind === "invoices") { const x = d.subs.find((x) => x.latest_invoice === a)!; return reply({ id: a, amount_paid: x.paid, payment_intent: `pi_${x.id}` }); }
+  if (kind === "refunds") {
+    const pi = form.get("payment_intent");
+    if (d.refunds.some((x) => x.payment_intent === pi)) return bad("charge_already_refunded");
+    const x = { id: `re_${++n}`, payment_intent: pi }; d.refunds.push(x); if (named) answers.set(key, x); return reply(x);
+  }
+  unknown.push(`${method} ${url}`); return bad("unknown");
+}
+
+// Replies take a random moment, so requests made together overlap differently each time.
+const pause = () => new Promise((r) => setTimeout(r, Math.random() * 3));
+globalThis.fetch = async (input: any, init?: any) => {
+  const req = new Request(input, init), url = new URL(req.url), text = await req.text();
+  await pause();
+  const out = url.host === "api.stripe.com" ? stripeApi(url, req.method, new URLSearchParams(text), req.headers)
+    : url.host === "db.test" ? database(url, req.method, text && text[0] === "{" ? JSON.parse(text) : {}, req.headers)
+    : (unknown.push(req.url), reply({}, 500));
+  await pause();
+  return out;
+};
+
+const handlers: Record<string, (r: Request) => Promise<Response>> = {};
+let loading = "";
+Object.defineProperty(Deno, "serve", { configurable: true, value: (h: any) => { handlers[loading] = h; } });
+for (loading of ["create-checkout", "stripe-webhook", "delete-account"]) await import(`${root}${loading}/index.ts`);
+const { stripe } = await import(`${root}_shared/shared.ts`);
+const log = console.error; console.error = () => {}; console.warn = () => {};
+
+const call = async (name: string, body = {}) => {
+  const r = await handlers[name](new Request("https://fn.test", { method: "POST", headers: { Authorization: "Bearer t" }, body: JSON.stringify(body) }));
+  return { status: r.status, ...(await r.json()) } as Row;
+};
+const open = (plan = "team2") => call("create-checkout", { plan });
+async function tell(type: string, object: Row) {
+  const payload = JSON.stringify({ id: `evt_${++n}`, object: "event", type, data: { object } });
+  const header = await stripe.webhooks.generateTestHeaderStringAsync({ payload, secret: "whsec_x" });
+  return (await handlers["stripe-webhook"](new Request("https://fn.test", { method: "POST", headers: { "stripe-signature": header }, body: payload }))).status;
+}
+// Someone pays on a payment page. Returns null if the page has been closed.
+function pay(url: string) {
+  const s = stripeData.sessions.find((x) => x.url === url)!;
+  if (s.status !== "open") return null;
+  s.status = "complete";
+  return subscribe(s.customer, s.price, s);
+}
+function subscribe(customer: string, price: string, session?: Row) {
+  const id = `sub_${++n}`;
+  const sub = { id, object: "subscription", created: ++clock, customer, status: "active", metadata: { team_id: "T" }, latest_invoice: `in_${id}`, paid: PRICE[price],
+    cancel_at_period_end: false, current_period_end: clock + 31536000, items: { data: [{ id: `si_${id}`, price: { id: price, unit_amount: PRICE[price] } }] }, session };
+  stripeData.subs.push(sub); return sub;
+}
+const told = (sub: Row) => Promise.all([tell("customer.subscription.created", { id: sub.id }),
+  tell("checkout.session.completed", { id: "cs", mode: "subscription", subscription: sub.id, client_reference_id: "T" })]);
+const live = () => stripeData.subs.filter((s) => s.status === "active");
+const kept = () => stripeData.subs.filter((s) => s.paid && !stripeData.refunds.some((r) => r.payment_intent === `pi_${s.id}`)).length;
+const record = () => db.subscriptions[0];
+
+let failed = 0;
+const check = (name: string, ok: boolean) => { if (!ok) failed++; console.log(`${ok ? "PASS" : "FAIL"} ${name}`); };
+async function test(name: string, run: () => Promise<boolean>, times = 1) {
+  let ok = true;
+  for (let i = 0; i < times && ok; i++) { reset(); try { ok = await run(); } catch (e) { ok = false; log(name, e); } }
+  check(name, ok);
+}
+
+await test("one payment gives the team its plan", async () => {
+  const a = await open(); const sub = pay(a.url)!; const codes = await told(sub);
+  return codes.every((c) => c === 200) && record().plan === "team2" && record().status === "active" && record().stripe_subscription_id === sub.id && kept() === 1;
+});
+await test("opening a second payment page closes the first", async () => {
+  const a = await open(), b = await open("team8");
+  return !!b.url && pay(a.url) === null && pay(b.url) !== null && stripeData.customers.length === 1;
+});
+await test("can't start paying again before our own record catches up", async () => {
+  pay((await open()).url); const b = await open("team8");
+  return b.status === 409 && /already has a plan/.test(b.error) && stripeData.sessions.every((s) => s.status !== "open");
+});
+await test("two tabs at the same moment: at most one page can be paid, one customer", async () => {
+  const both = await Promise.all([open(), open("team8")]);
+  const paid = both.filter((r) => r.url).map((r) => pay(r.url)).filter(Boolean);
+  return paid.length <= 1 && both.some((r) => r.url) && stripeData.customers.length === 1;
+}, 150);
+await test("a page paid while another is being opened: charged once", async () => {
+  const a = await open(); const later = open("team8");
+  await new Promise((r) => setTimeout(r, Math.random() * 60));
+  const first = pay(a.url), b = await later, second = b.url ? pay(b.url) : null;
+  return (first ? 1 : 0) + (second ? 1 : 0) === 1;
+}, 150);
+await test("if two payments still get through, the second is refunded and ended", async () => {
+  await open(); const c = record().stripe_customer_id, a = subscribe(c, "p2"), b = subscribe(c, "p8");
+  await Promise.all([told(a), told(b)]); await told(b);
+  return live().length === 1 && live()[0].id === a.id && stripeData.refunds.length === 1 && stripeData.refunds[0].payment_intent === `pi_${b.id}` && record().stripe_subscription_id === a.id && record().plan === "team2";
+}, 60);
+await test("the same under two Stripe customers", async () => {
+  await open(); const a = subscribe(record().stripe_customer_id, "p2"); await told(a); const b = subscribe("cus_other", "p8"); await told(b);
+  return live().length === 1 && live()[0].id === a.id && kept() === 1 && record().stripe_subscription_id === a.id;
+});
+await test("a refund that fails is tried again", async () => {
+  await open(); const c = record().stripe_customer_id, a = subscribe(c, "p2"); await told(a); const b = subscribe(c, "p8");
+  fail = "POST /v1/refunds"; const first = await tell("customer.subscription.created", { id: b.id }); const still = live().length === 2;
+  fail = ""; const again = await tell("customer.subscription.created", { id: b.id });
+  return first === 500 && still && again === 200 && live().length === 1 && kept() === 1;
+});
+await test("so is an ending that fails, without refunding twice", async () => {
+  await open(); const c = record().stripe_customer_id, a = subscribe(c, "p2"); await told(a); const b = subscribe(c, "p8");
+  fail = `DELETE /v1/subscriptions/${b.id}`; const first = await tell("customer.subscription.created", { id: b.id });
+  fail = ""; answers.clear(); const again = await tell("customer.subscription.created", { id: b.id });
+  return first === 500 && again === 200 && live().length === 1 && stripeData.refunds.length === 1;
+});
+await test("an old duplicate is left for a person to look at", async () => {
+  await open(); const c = record().stripe_customer_id, a = subscribe(c, "p2"), b = subscribe(c, "p8");
+  a.created -= 40 * 86400; b.created -= 30 * 86400; await told(b);
+  return live().length === 2 && !stripeData.refunds.length && record().stripe_subscription_id === a.id;
+});
+await test("paying again after a plan has ended works, and nothing is refunded", async () => {
+  const a = pay((await open()).url)!; await told(a); a.status = "canceled"; await tell("customer.subscription.deleted", { id: a.id });
+  const ended = record().status === "canceled"; const b = pay((await open("team8")).url)!; await told(b);
+  await tell("customer.subscription.deleted", { id: a.id });   // arrives late
+  return ended && record().stripe_subscription_id === b.id && record().plan === "team8" && record().status === "active" && !stripeData.refunds.length;
+});
+await test("changing plan keeps the one subscription", async () => {
+  const a = pay((await open()).url)!; await told(a); const r = await open("team8"); await tell("customer.subscription.updated", { id: a.id });
+  return r.changed && live().length === 1 && record().plan === "team8" && !stripeData.refunds.length;
+});
+await test("deleting the account closes open payment pages", async () => {
+  const a = await open(); const r = await call("delete-account");
+  return r.ok && pay(a.url) === null;
+});
+await test("and ends a plan we hadn't heard about yet", async () => {
+  pay((await open()).url); const r = await call("delete-account");
+  return r.ok && live().length === 0;
+});
+reset();
+check("a forged message from Stripe is refused", (await handlers["stripe-webhook"](new Request("https://fn.test", { method: "POST", headers: { "stripe-signature": "t=1,v1=00" }, body: "{}" }))).status === 400);
+check("every request was one the stand-ins know", unknown.length === 0); if (unknown.length) console.log([...new Set(unknown)]);
+Deno.exit(failed ? 1 : 0);

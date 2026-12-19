@@ -1,0 +1,74 @@
+// Sends the emails waiting for the caller's team, through Resend. The database
+// decides who gets one (see queue_email in schema.sql). The website calls this
+// after someone assigns a ticket, comments, or hands over the team.
+import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
+
+const key = Deno.env.get("RESEND_API_KEY");
+const from = Deno.env.get("NOTIFY_FROM"); // e.g. Kanbarn <tickets@example.com>
+
+type Waiting = {
+  id: string; kind: string; actor_name: string; body: string;
+  team_members: { name: string; email: string; email_me: boolean };
+  teams: { name: string };
+  tickets: { num: number; title: string; board_id: string; boards: { name: string } } | null;
+};
+
+function email(n: Waiting) {
+  const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
+  const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
+    : n.kind === "comment" ? `${n.actor_name} commented on ${ticket}`
+    : `You now own ${n.teams.name} on Kanbarn`;
+  const lines = [`Hello ${n.team_members.name},`, ""];
+  if (t) {
+    lines.push(n.kind === "assigned" ? `${n.actor_name} gave you a ticket on ${t.boards.name}:` : `${n.actor_name} commented on a ticket on ${t.boards.name}:`, "", ticket!);
+    if (n.body) lines.push("", n.body);
+    lines.push("", `Open the ticket: ${siteUrl}/#/b/${t.board_id}/${t.num}`);
+  } else {
+    lines.push(`${n.actor_name} has made you the owner of ${n.teams.name}. You can now add and remove people and manage its plan.`,
+      "", "If the team has a paid plan, check which card it uses. Open Account, then the Plan tab, and choose Manage subscription.", "", `${siteUrl}/#/account/plan`);
+  }
+  lines.push("", `To stop emails about tickets and comments, open your profile: ${siteUrl}/#/account/profile`);
+  // Plain text only, so nothing people type can change how the email looks.
+  return { from, to: [n.team_members.email], subject: subject.replace(/\s+/g, " ").slice(0, 200), text: lines.join("\n") };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const user = await getUser(req);
+    if (!user) return json({ error: "Please sign in again." }, 401);
+    if (!key || !from || !siteUrl) return json({ error: "Emails aren't set up yet." }, 503);
+
+    const { data: me, error: meError } = await admin.from("team_members").select("team_id").eq("user_id", user.id).maybeSingle();
+    if (meError) throw meError;
+    if (!me) return json({ sent: 0 });
+
+    // Claim them first, so two calls at once can't send the same email twice.
+    // Anything over a day old is too late to be useful.
+    const { data, error } = await admin.from("notifications")
+      .update({ sent_at: new Date().toISOString() })
+      .eq("team_id", me.team_id).is("sent_at", null)
+      .gt("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+      .select("id,kind,actor_name,body,team_members(name,email,email_me),teams(name),tickets(num,title,board_id,boards(name))");
+    if (error) throw error;
+
+    const waiting = data as unknown as Waiting[];
+    let sent = 0;
+    for (let i = 0; i < waiting.length; i += 100) { // Resend takes up to 100 at a time
+      const batch = waiting.slice(i, i + 100);
+      const res = await fetch("https://api.resend.com/emails/batch", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(batch.map(email)),
+      }).catch((e) => { console.error("notify", e); return null; });
+      if (res?.ok) { sent += batch.length; continue; }
+      if (res) console.error("notify: Resend said", res.status, await res.text());
+      // Put them back, so the next call tries again.
+      await admin.from("notifications").update({ sent_at: null }).in("id", batch.map((n) => n.id));
+    }
+    return json({ sent });
+  } catch (e) {
+    console.error("notify", e);
+    return json({ error: "The emails couldn't be sent." }, 500);
+  }
+});

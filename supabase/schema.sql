@@ -1,0 +1,821 @@
+-- Kanbarn database. Paste this whole file into Supabase > SQL Editor > Run.
+-- For a NEW project only. If you already ran an earlier version of this file,
+-- run the files in migrations/ that you haven't run yet, in order, instead.
+-- Every table is locked down with row level security, so each person can only
+-- ever reach their own team's rows.
+
+-- ---------------------------------------------------------------- settings
+-- One row. Payments stay OFF until you set billing_enabled = true (see README).
+create table public.app_settings (
+  id              boolean primary key default true check (id),
+  billing_enabled boolean not null default false
+);
+insert into public.app_settings default values;
+alter table public.app_settings enable row level security;  -- no policies: only server code reads it
+
+-- ------------------------------------------------------------------- plans
+-- What each plan allows. Prices are per team, per year, in pence. Put each
+-- plan's Stripe price ID in stripe_price_id before switching payments on.
+create table public.plans (
+  id              text primary key,
+  seats           int  not null check (seats > 0),
+  boards          int  not null check (boards > 0),
+  price_pence     int  not null check (price_pence >= 0),
+  storage_mb      int  not null check (storage_mb > 0),  -- room for attachments
+  stripe_price_id text unique
+);
+insert into public.plans (id, seats, boards, price_pence, storage_mb) values
+  ('free', 1, 1, 0, 50), ('team2', 2, 50, 199, 500), ('team8', 8, 50, 499, 2048), ('team15', 15, 50, 999, 5120), ('team20', 20, 50, 1499, 10240);
+alter table public.plans enable row level security;
+create policy "read plans" on public.plans for select to authenticated using (true);
+
+-- ------------------------------------------------------------------- teams
+-- Everyone belongs to at most one team. The owner pays, adds and removes people.
+create table public.teams (
+  id         uuid primary key default gen_random_uuid(),
+  owner_id   uuid not null unique references auth.users on delete cascade,
+  name       text not null check (char_length(name) between 1 and 80),
+  created_at timestamptz not null default now(),
+  changed_at timestamptz not null default now(),  -- moves on every change, for live updates
+  people_at  timestamptz not null default now()   -- the same, but only when people change
+);
+create table public.team_members (
+  user_id   uuid primary key references auth.users on delete cascade,
+  team_id   uuid not null references public.teams on delete cascade,
+  name      text not null check (char_length(name) between 1 and 60),
+  email     text not null,
+  colour    text not null default (array['green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey'])[1 + floor(random() * 8)::int]
+            check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
+  picture   text check (char_length(picture) <= 40000 and picture ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$'),  -- a small image
+  email_me  boolean not null default true,    -- emails about tickets and comments
+  joined_at timestamptz not null default now()
+);
+create index team_members_team_idx on public.team_members (team_id, joined_at);
+create table public.team_invites (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null references public.teams on delete cascade,
+  email      text not null check (email = lower(email) and char_length(email) <= 254),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '14 days',
+  unique (team_id, email)
+);
+create index team_invites_email_idx on public.team_invites (email);
+alter table public.teams enable row level security;
+alter table public.team_members enable row level security;
+alter table public.team_invites enable row level security;
+
+-- ----------------------------------------------------------- subscriptions
+-- One per team. Written only by the server (Stripe webhook and checkout).
+create table public.subscriptions (
+  team_id                uuid primary key references public.teams on delete cascade,
+  plan                   text references public.plans,
+  stripe_customer_id     text unique,
+  stripe_subscription_id text,
+  status                 text not null,
+  current_period_end     timestamptz,
+  cancel_at_period_end   boolean not null default false,
+  updated_at             timestamptz not null default now()
+);
+alter table public.subscriptions enable row level security;
+
+-- ------------------------------------------------------- boards and tickets
+-- They belong to the team. created_by is kept for information and goes blank if
+-- that person deletes their account, so the team keeps its work.
+create table public.boards (
+  id             uuid primary key default gen_random_uuid(),
+  team_id        uuid not null references public.teams on delete cascade,
+  created_by     uuid default auth.uid() references auth.users on delete set null,
+  name           text not null check (char_length(name) between 1 and 80),
+  colour         text not null default 'grey'
+                 check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
+  ticket_counter int  not null default 0,        -- last ticket number handed out on this board
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  deleted_at     timestamptz,                    -- in the bin since then
+  deleted_by     uuid references auth.users on delete set null
+);
+create index boards_team_idx on public.boards (team_id, created_at);
+alter table public.boards enable row level security;
+
+create table public.tickets (
+  id          uuid primary key default gen_random_uuid(),
+  board_id    uuid not null references public.boards on delete cascade,
+  team_id     uuid not null references public.teams on delete cascade,  -- copied from the board
+  created_by  uuid default auth.uid() references auth.users on delete set null,
+  num         int  not null,
+  title       text not null check (char_length(title) between 1 and 140),
+  description text not null default '' check (char_length(description) <= 4000),
+  status      text not null default 'todo'
+              check (status in ('backlog', 'todo', 'doing', 'review', 'done')),
+  priority    text not null default 'Medium'
+              check (priority in ('Urgent', 'High', 'Medium', 'Low')),
+  assignee_id uuid references public.team_members on delete set null,
+  assignee    text not null default '' check (char_length(assignee) <= 60),  -- their name, kept if they leave
+  due_date    date,
+  archived    boolean not null default false,  -- off the board, only for finished tickets
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (board_id, num)
+);
+create index tickets_board_idx on public.tickets (board_id, num);
+create index tickets_changed_idx on public.tickets (board_id, updated_at);
+create index tickets_team_idx on public.tickets (team_id, status);
+create index tickets_assignee_idx on public.tickets (assignee_id);
+alter table public.tickets enable row level security;
+
+-- What people say on a ticket. author_name is used once the person has left.
+create table public.ticket_comments (
+  id          uuid primary key default gen_random_uuid(),
+  ticket_id   uuid not null references public.tickets on delete cascade,
+  team_id     uuid not null references public.teams on delete cascade,  -- copied from the ticket
+  author_id   uuid default auth.uid() references auth.users on delete set null,
+  author_name text not null default '',
+  body        text not null check (char_length(trim(body)) between 1 and 2000),
+  created_at  timestamptz not null default now()
+);
+create index ticket_comments_ticket_idx on public.ticket_comments (ticket_id, created_at);
+alter table public.ticket_comments enable row level security;
+
+-- Files on a ticket. The file itself is in Supabase Storage, in the private
+-- "attachments" bucket, at <team id>/<attachment id>. A row is added first, which
+-- checks the limits, and is marked ready once the file has arrived.
+create table public.ticket_attachments (
+  id            uuid primary key default gen_random_uuid(),
+  ticket_id     uuid not null references public.tickets on delete cascade,
+  team_id       uuid not null references public.teams on delete cascade,  -- copied from the ticket
+  uploaded_by   uuid default auth.uid() references auth.users on delete set null,
+  uploader_name text not null default '',
+  name          text not null check (char_length(trim(name)) between 1 and 200 and name !~ '[[:cntrl:]/\\\u202a-\u202e\u2066-\u2069]'),
+  size          bigint not null check (size between 1 and 10485760),
+  ready         boolean not null default false,
+  preview       text check (char_length(preview) <= 8000 and preview ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$'),  -- a tiny copy of a picture
+  created_at    timestamptz not null default now()
+);
+create index ticket_attachments_ticket_idx on public.ticket_attachments (ticket_id, created_at);
+create index ticket_attachments_team_idx on public.ticket_attachments (team_id);
+alter table public.ticket_attachments enable row level security;
+
+-- Emails waiting to go out. The database adds a row when something happens and
+-- the notify function sends it, so nobody can send an email for something that
+-- didn't happen. No policies: the website can't see or change this table.
+create table public.notifications (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null references public.teams on delete cascade,
+  user_id    uuid not null references public.team_members on delete cascade,  -- who to email
+  ticket_id  uuid references public.tickets on delete cascade,
+  kind       text not null check (kind in ('assigned', 'comment', 'owner')),
+  actor_name text not null,
+  body       text not null default '',
+  created_at timestamptz not null default now(),
+  sent_at    timestamptz
+);
+create index notifications_waiting_idx on public.notifications (team_id, created_at) where sent_at is null;
+alter table public.notifications enable row level security;
+
+-- Every invitation and notification email from the last day or two, so there can be
+-- a limit on them. It isn't linked to teams, people or tickets on purpose: deleting
+-- one of those must not reset the count. No policies: the website can't see it.
+create table public.email_log (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null,
+  sender     uuid not null,
+  email      text not null,   -- who it was to
+  kind       text not null,   -- 'invite', or the kind of notification
+  ticket_id  uuid,
+  created_at timestamptz not null default now()
+);
+create index email_log_created_idx on public.email_log (created_at);
+create index email_log_email_idx on public.email_log (email, created_at);
+create index email_log_team_idx on public.email_log (team_id, created_at);
+alter table public.email_log enable row level security;
+
+-- ------------------------------------------------------------ who can do what
+create function public.my_team() returns uuid
+language sql stable security definer set search_path = public as $$
+  select team_id from team_members where user_id = auth.uid();
+$$;
+create function public.is_owner() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from teams where owner_id = auth.uid());
+$$;
+
+-- The plan a team is on right now. While payments are switched off everyone has
+-- the largest one. Without a live subscription a team is on the free plan.
+create function public.team_plan(team uuid) returns public.plans
+language sql stable security definer set search_path = public as $$
+  select p.* from plans p where p.id = case
+    when not coalesce((select billing_enabled from app_settings), false) then 'team20'
+    else coalesce((select s.plan from subscriptions s
+                   where s.team_id = team and s.status in ('active', 'trialing', 'past_due')), 'free')
+  end;
+$$;
+
+-- On the free plan only the owner can make changes, and only on the oldest
+-- board. That matters when a paid plan ends: nothing is deleted, the rest
+-- becomes read-only.
+create function public.can_edit_board(board uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from boards b
+    where b.id = board and b.team_id = my_team() and b.deleted_at is null
+      and ((team_plan(b.team_id)).id <> 'free'
+           or (is_owner() and b.id = (select o.id from boards o where o.team_id = b.team_id and o.deleted_at is null
+                                      order by o.created_at, o.id limit 1))));
+$$;
+create function public.can_add_board() returns boolean
+language sql stable security definer set search_path = public as $$
+  select my_team() is not null
+    and ((team_plan(my_team())).id <> 'free' or is_owner())
+    and (select count(*) from boards where team_id = my_team() and deleted_at is null) < (team_plan(my_team())).boards;
+$$;
+
+create policy "read own team" on public.teams
+  for select to authenticated using (id = (select public.my_team()));
+create policy "read own team members" on public.team_members
+  for select to authenticated using (team_id = (select public.my_team()));
+create policy "owner reads invites" on public.team_invites
+  for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
+create policy "owner reads subscription" on public.subscriptions
+  for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
+
+-- Boards in the bin. Their tickets are hidden everywhere until the board is put back.
+create function public.binned_boards() returns uuid[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(id), '{}') from boards where team_id = my_team() and deleted_at is not null;
+$$;
+
+-- Reading always works, so people can download their data after a plan ends.
+create policy "read team boards" on public.boards
+  for select to authenticated using (team_id = (select public.my_team()) and deleted_at is null);
+create policy "add team boards" on public.boards
+  for insert to authenticated with check (team_id = (select public.my_team()) and created_by = (select auth.uid()));
+create policy "rename team boards" on public.boards
+  for update to authenticated using (public.can_edit_board(id)) with check (team_id = (select public.my_team()));
+-- There's no delete policy: boards are deleted through delete_board(), below.
+
+create policy "read team tickets" on public.tickets
+  for select to authenticated
+  using (team_id = (select public.my_team()) and board_id <> all ((select public.binned_boards())::uuid[]));
+create policy "add team tickets" on public.tickets
+  for insert to authenticated with check (public.can_edit_board(board_id));
+create policy "edit team tickets" on public.tickets
+  for update to authenticated using (public.can_edit_board(board_id)) with check (public.can_edit_board(board_id));
+create policy "delete team tickets" on public.tickets
+  for delete to authenticated
+  using (team_id = (select public.my_team()) and (public.can_edit_board(board_id) or (select public.is_owner()))
+         and board_id <> all ((select public.binned_boards())::uuid[]));
+
+-- Looking for the ticket hides these too while its board is in the bin.
+create policy "read team comments" on public.ticket_comments
+  for select to authenticated
+  using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+create policy "add team comments" on public.ticket_comments
+  for insert to authenticated
+  with check (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
+create policy "owner or author deletes comments" on public.ticket_comments
+  for delete to authenticated
+  using (team_id = (select public.my_team()) and ((select public.is_owner()) or author_id = (select auth.uid()))
+         and exists (select 1 from public.tickets t where t.id = ticket_id));
+
+create policy "read team attachments" on public.ticket_attachments
+  for select to authenticated
+  using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+create policy "add team attachments" on public.ticket_attachments
+  for insert to authenticated
+  with check (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
+create policy "owner or uploader deletes attachments" on public.ticket_attachments
+  for delete to authenticated
+  using (team_id = (select public.my_team()) and ((select public.is_owner()) or uploaded_by = (select auth.uid()))
+         and exists (select 1 from public.tickets t where t.id = ticket_id));
+
+-- ------------------------------------------------------------ the boards bin
+-- Deleting a board moves it here for 30 days. After that stray_files() removes it
+-- for good, the next time anyone in the team opens the site.
+create function public.delete_board(board uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update boards set deleted_at = now(), deleted_by = auth.uid()
+   where id = board and team_id = my_team() and deleted_at is null and (is_owner() or created_by = auth.uid());
+  if not found then raise exception 'That board has already been deleted, or it isn''t yours to delete.'; end if;
+end $$;
+-- The owner sees every board in the bin. Other people see the ones they made.
+create function public.my_bin() returns table (id uuid, name text, colour text, tickets int, deleted_at timestamptz, deleted_by text, ends_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select b.id, b.name, b.colour, (select count(*) from tickets t where t.board_id = b.id)::int,
+         b.deleted_at, coalesce(m.name, ''), b.deleted_at + interval '30 days'
+  from boards b left join team_members m on m.user_id = b.deleted_by and m.team_id = b.team_id
+  where b.team_id = my_team() and b.deleted_at > now() - interval '30 days' and (is_owner() or b.created_by = auth.uid())
+  order by b.deleted_at desc, b.id;
+$$;
+create function public.restore_board(board uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from teams where id = my_team() for update;  -- one at a time, so the limit holds
+  perform 1 from boards where id = board and team_id = my_team() and deleted_at > now() - interval '30 days'
+    and (is_owner() or created_by = auth.uid());
+  if not found then raise exception 'That board isn''t in the bin any more.'; end if;
+  if not can_add_board() then raise exception 'Your team''s plan doesn''t have room for another board.'; end if;
+  update boards set deleted_at = null, deleted_by = null where id = board;
+end $$;
+-- Only the owner can skip the 30 days.
+create function public.purge_board(board uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  delete from boards where id = board and team_id = my_team() and deleted_at is not null;
+  if not found then raise exception 'That board isn''t in the bin any more.'; end if;
+end $$;
+
+create function public.boards_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.team_id := my_team();
+    if new.team_id is null then raise exception 'Join or create a team first.'; end if;
+    perform 1 from teams where id = new.team_id for update;  -- one at a time, so the limit holds
+    if not can_add_board() then raise exception 'Board limit reached'; end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+create trigger boards_before_write before insert or update on public.boards
+  for each row execute function public.boards_before_write();
+
+-- Ticket numbers (TKT-001, TKT-002...) are handed out by the database, one
+-- counter per board, so two people can never create the same number. A ticket
+-- can only be added to a board that belongs to the team of the person adding it.
+create function public.tickets_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    update boards set ticket_counter = ticket_counter + 1
+     where id = new.board_id and team_id = my_team()
+    returning ticket_counter, team_id into new.num, new.team_id;
+    if not found then
+      raise exception 'Board not found';
+    end if;
+    new.created_by := auth.uid();
+  else
+    new.num := old.num;
+    new.team_id := old.team_id;
+    new.board_id := old.board_id;
+  end if;
+  -- A ticket can only be given to someone in the team.
+  if new.assignee_id is not null and (tg_op = 'INSERT' or new.assignee_id is distinct from old.assignee_id) then
+    select name into new.assignee from team_members where user_id = new.assignee_id and team_id = new.team_id;
+    if not found then raise exception 'That person isn''t in your team.'; end if;
+  end if;
+  -- Only finished tickets stay archived, so reopening one brings it back.
+  new.archived := new.archived and new.status = 'done';
+  new.updated_at := now();
+  return new;
+end $$;
+create trigger tickets_before_write before insert or update on public.tickets
+  for each row execute function public.tickets_before_write();
+
+-- ------------------------------------------------- comments, emails, updates
+create function public.comments_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
+  if not found then raise exception 'Ticket not found'; end if;
+  select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid();
+  new.created_at := now();
+  return new;
+end $$;
+create trigger comments_before_insert before insert on public.ticket_comments
+  for each row execute function public.comments_before_insert();
+
+-- Counts an email towards the limits, and forgets those too old to matter.
+create function public.log_email(team uuid, addr text, what text, about uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from email_log where id in
+    (select id from email_log where created_at < now() - interval '2 days' for update skip locked);
+  insert into email_log (team_id, sender, email, kind, ticket_id) values (team, auth.uid(), addr, what, about);
+end $$;
+
+-- Adds an email for each person, unless they caused it or have emails off.
+create function public.queue_email(people uuid[], about uuid, what text, words text) returns void
+language plpgsql security definer set search_path = public as $$
+declare actor team_members; m team_members; day timestamptz := now() - interval '24 hours';
+begin
+  select * into actor from team_members where user_id = auth.uid();
+  if not found then return; end if;
+  perform 1 from teams where id = actor.team_id for no key update;  -- one at a time, so the limits hold
+  delete from notifications where team_id = actor.team_id and created_at < now() - interval '7 days';
+  for m in select * from team_members x
+    where x.user_id = any (people) and x.team_id = actor.team_id and x.user_id <> actor.user_id and x.email_me
+  loop
+    -- Over a limit, only the email is skipped. The ticket or comment is still saved.
+    if what = 'owner' then
+      continue when exists (select 1 from email_log where email = m.email and kind = what and created_at > now() - interval '1 hour');
+    else
+      -- Giving someone the same ticket again within 10 minutes isn't news.
+      continue when what = 'assigned' and exists (select 1 from email_log
+        where email = m.email and kind = what and ticket_id = about and created_at > now() - interval '10 minutes');
+      continue when (select count(*) from email_log where email = m.email and kind <> 'invite' and created_at > day) >= 40;
+      continue when (select count(*) from email_log where team_id = actor.team_id and kind <> 'invite' and created_at > day) >= 200;
+    end if;
+    insert into notifications (team_id, user_id, ticket_id, kind, actor_name, body)
+      values (m.team_id, m.user_id, about, what, actor.name, words);
+    perform log_email(m.team_id, m.email, what, about);
+  end loop;
+end $$;
+create function public.tickets_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.assignee_id is not null and (tg_op = 'INSERT' or new.assignee_id is distinct from old.assignee_id) then
+    perform queue_email(array[new.assignee_id], new.id, 'assigned', '');
+  end if;
+  return null;
+end $$;
+create trigger tickets_email after insert or update of assignee_id on public.tickets
+  for each row execute function public.tickets_email();
+-- A comment goes to whoever the ticket is for, whoever made it, and everyone
+-- who has already commented on it.
+create function public.comments_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform queue_email(
+    (select array[t.assignee_id, t.created_by] from tickets t where t.id = new.ticket_id)
+      || array(select c.author_id from ticket_comments c where c.ticket_id = new.ticket_id),
+    new.ticket_id, 'comment', new.body);
+  return null;
+end $$;
+create trigger comments_email after insert on public.ticket_comments
+  for each row execute function public.comments_email();
+
+-- --------------------------------------------------------------- attachments
+-- The space a team uses: every file really stored for it, including ones waiting
+-- to be cleared away, plus files on their way. Counting the stored files means
+-- nobody can get more room by giving a false size.
+create function public.storage_used(team uuid) returns bigint
+language sql stable security definer set search_path = public as $$
+  select coalesce((select sum((o.metadata->>'size')::bigint) from storage.objects o
+                    where o.bucket_id = 'attachments' and o.name like team || '/%'), 0)::bigint
+       + coalesce((select sum(a.size) from ticket_attachments a
+                    where a.team_id = team and not a.ready
+                      and not exists (select 1 from storage.objects o where o.bucket_id = 'attachments' and o.name = team || '/' || a.id)), 0)::bigint;
+$$;
+create function public.storage_max(team uuid) returns bigint
+language sql stable security definer set search_path = public as $$
+  select (team_plan(team)).storage_mb * 1048576::bigint;
+$$;
+create function public.my_storage() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('used', storage_used(my_team()), 'max', storage_max(my_team()));
+$$;
+
+create function public.attachments_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
+  if not found then raise exception 'Ticket not found'; end if;
+  perform 1 from teams where id = new.team_id for update;  -- one at a time, so the limits hold
+  delete from ticket_attachments where team_id = new.team_id and not ready and created_at < now() - interval '1 hour';
+  if (select count(*) from ticket_attachments where ticket_id = new.ticket_id) >= 20 then
+    raise exception 'A ticket can have up to 20 files.';
+  end if;
+  if (select count(*) from ticket_attachments where team_id = new.team_id and uploaded_by = auth.uid() and not ready) >= 10 then
+    raise exception 'Too many files are being added at once. Please try again later.';
+  end if;
+  if storage_used(new.team_id) + new.size > storage_max(new.team_id) then
+    raise exception 'There isn''t enough room left in your team''s file storage.';
+  end if;
+  select user_id, name into new.uploaded_by, new.uploader_name from team_members where user_id = auth.uid();
+  new.id := gen_random_uuid(); new.ready := false; new.created_at := now();
+  return new;
+end $$;
+create trigger attachments_before_insert before insert on public.ticket_attachments
+  for each row execute function public.attachments_before_insert();
+
+-- Adding or deleting a file counts as a change to its ticket, so open boards can ask
+-- for only the tickets that changed and still show the right number of files.
+create function public.attachments_touch_ticket() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'DELETE' then
+    if old.ready then update tickets set updated_at = now() where id = old.ticket_id; end if;
+  elsif new.ready and not old.ready then
+    update tickets set updated_at = now() where id = new.ticket_id;
+  end if;
+  return null;
+end $$;
+create trigger attachments_touch_ticket after update or delete on public.ticket_attachments
+  for each row execute function public.attachments_touch_ticket();
+
+-- Called once the file has been sent. Records its real size and shows it to the team.
+create function public.finish_attachment(attachment uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update ticket_attachments a set ready = true, size = (o.metadata->>'size')::bigint
+    from storage.objects o
+   where a.id = attachment and a.uploaded_by = auth.uid() and a.team_id = my_team()
+     and o.bucket_id = 'attachments' and o.name = a.team_id || '/' || a.id;
+  if not found then raise exception 'That file didn''t arrive. Please add it again.'; end if;
+end $$;
+
+-- Deleting a ticket, board or attachment leaves its files behind, because the
+-- database can't delete stored files itself. This lists the ones that no longer
+-- belong to anything in the caller's team, and the website then deletes them.
+create function public.stray_files() returns setof text
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from boards where team_id = my_team() and deleted_at <= now() - interval '30 days';  -- their time in the bin is up
+  delete from ticket_attachments where team_id = my_team() and not ready and created_at < now() - interval '1 hour';
+  return query select o.name from storage.objects o
+    where o.bucket_id = 'attachments' and o.name like my_team() || '/%'
+      and not exists (select 1 from ticket_attachments a where o.name = a.team_id || '/' || a.id)
+    limit 500;
+end $$;
+
+-- Supabase won't delete a login that owns stored files, so the delete-account
+-- function calls this first. The files stay with the team.
+create function public.release_files(person uuid) returns void
+language sql security definer set search_path = public as $$
+  update storage.objects set owner = null, owner_id = null where bucket_id = 'attachments' and owner_id = person::text;
+$$;
+
+-- A file can only be stored for a row its sender has just added, while there's
+-- room. There is no update policy, so a stored file can never be swapped.
+create function public.can_store_file(path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from ticket_attachments a join tickets t on t.id = a.ticket_id
+    where path = a.team_id || '/' || a.id and a.team_id = my_team() and a.uploaded_by = auth.uid() and not a.ready
+      and can_edit_board(t.board_id) and storage_used(a.team_id) <= storage_max(a.team_id));
+$$;
+
+-- When someone leaves, their tickets, comments and files keep their last name.
+create function public.members_before_delete() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update tickets set assignee = old.name, assignee_id = null where assignee_id = old.user_id;
+  update ticket_comments set author_name = old.name where author_id = old.user_id;
+  update ticket_attachments set uploader_name = old.name where uploaded_by = old.user_id;
+  return old;
+end $$;
+create trigger members_before_delete before delete on public.team_members
+  for each row execute function public.members_before_delete();
+
+-- Live updates. Any change marks the team as changed, and Supabase Realtime
+-- tells that team's open pages, which then fetch what's new under the usual rules.
+create function public.mark_changed() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update teams set changed_at = now(), people_at = case when tg_table_name = 'team_members' then now() else people_at end
+   where id = case when tg_op = 'DELETE' then old.team_id else new.team_id end
+     and (changed_at is distinct from now() or (tg_table_name = 'team_members' and people_at is distinct from now()));
+  return null;
+end $$;
+create trigger mark_changed after insert or update or delete on public.boards
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.tickets
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.ticket_comments
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.ticket_attachments
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.team_members
+  for each row execute function public.mark_changed();
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    alter publication supabase_realtime add table public.teams;
+  end if;
+end $$;
+
+-- Hands the team to someone else in it. The plan and the card stay with the
+-- team, and the old owner becomes a member.
+create function public.make_owner(member uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare team uuid;
+begin
+  select id into team from teams where owner_id = auth.uid() for update;
+  if not found then raise exception 'Only the team owner can do that.'; end if;
+  if member = auth.uid() then raise exception 'You already own this team.'; end if;
+  if not exists (select 1 from team_members where user_id = member and team_id = team) then
+    raise exception 'That person isn''t in your team.';
+  end if;
+  update teams set owner_id = member where id = team;
+  perform queue_email(array[member], null, 'owner', '');
+end $$;
+
+-- ------------------------------------------------------------ team actions
+-- People can't write to the team tables directly. These functions are the only
+-- way in, and each checks who is asking.
+create function public.create_team(team_name text, person_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare new_team uuid; my_email text;
+begin
+  select lower(email) into my_email from auth.users where id = auth.uid();
+  if my_email is null then raise exception 'Please sign in again.'; end if;
+  if my_team() is not null then raise exception 'You''re already in a team.'; end if;
+  if trim(coalesce(team_name, '')) = '' or trim(coalesce(person_name, '')) = '' then
+    raise exception 'Enter a team name and your name.';
+  end if;
+  insert into teams (owner_id, name) values (auth.uid(), left(trim(team_name), 80)) returning id into new_team;
+  insert into team_members (user_id, team_id, name, email)
+    values (auth.uid(), new_team, left(trim(person_name), 60), my_email);
+  return new_team;
+end $$;
+
+create function public.rename_team(new_name text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  if trim(coalesce(new_name, '')) = '' then raise exception 'Enter a team name.'; end if;
+  update teams set name = left(trim(new_name), 80) where owner_id = auth.uid();
+end $$;
+
+-- Called by the invite-member function, which then sends the email.
+create function public.add_invite(invite_email text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare team uuid := my_team(); addr text := lower(trim(coalesce(invite_email, ''))); used int; new_id uuid; day timestamptz := now() - interval '24 hours';
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  if addr !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' or char_length(addr) > 254 then raise exception 'Enter a valid email address.'; end if;
+  perform 1 from teams where id = team for update;
+  if exists (select 1 from team_members where team_id = team and email = addr) then
+    raise exception 'That person is already in your team.';
+  end if;
+  select (select count(*) from team_members where team_id = team)
+       + (select count(*) from team_invites where team_id = team and email <> addr and expires_at > now()) into used;
+  if used >= (team_plan(team)).seats then
+    raise exception 'Your team is full. Choose a bigger plan to add more people.';
+  end if;
+  -- Limits, so this can't be used to send spam. Two teams may be inviting the same person.
+  perform pg_advisory_xact_lock(hashtext('invite:' || addr));
+  if (select count(*) from email_log where email = addr and kind = 'invite' and team_id = team and created_at > day) >= 3
+     or (select count(*) from email_log where email = addr and kind = 'invite' and created_at > day) >= 5 then
+    raise exception 'That address has been sent enough invitations for today. Try again tomorrow.';
+  end if;
+  if (select count(*) from email_log where (sender = auth.uid() or team_id = team) and kind = 'invite' and created_at > day) >= 30 then
+    raise exception 'You''ve sent 30 invitations in the last day, which is the most allowed. Try again tomorrow.';
+  end if;
+  perform log_email(team, addr, 'invite', null);
+  insert into team_invites (team_id, email) values (team, addr)
+    on conflict (team_id, email) do update set created_at = now(), expires_at = now() + interval '14 days'
+    returning id into new_id;
+  return new_id;
+end $$;
+
+create function public.cancel_invite(invite uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  delete from team_invites where id = invite and team_id = my_team();
+end $$;
+
+-- Invitations for the person asking. Only a confirmed email address counts, so
+-- nobody can join by signing up with someone else's address.
+create function public.my_invites() returns table (id uuid, team_name text, invited_by text)
+language sql stable security definer set search_path = public as $$
+  select i.id, t.name, m.name
+  from auth.users u
+  join team_invites i on i.email = lower(u.email) and i.expires_at > now()
+  join teams t on t.id = i.team_id
+  join team_members m on m.user_id = t.owner_id
+  where u.id = auth.uid() and u.email_confirmed_at is not null
+  order by i.created_at desc;
+$$;
+
+create function public.accept_invite(invite uuid, person_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare team uuid; my_email text;
+begin
+  if my_team() is not null then raise exception 'You''re already in a team.'; end if;
+  if trim(coalesce(person_name, '')) = '' then raise exception 'Enter your name.'; end if;
+  select i.team_id, i.email into team, my_email
+    from team_invites i join auth.users u on lower(u.email) = i.email
+   where i.id = invite and u.id = auth.uid() and u.email_confirmed_at is not null and i.expires_at > now();
+  if team is null then raise exception 'That invitation has ended. Ask the team owner for a new one.'; end if;
+  perform 1 from teams where id = team for update;
+  if (select count(*) from team_members where team_id = team) >= (team_plan(team)).seats then
+    raise exception 'That team is full. Ask its owner to choose a bigger plan.';
+  end if;
+  insert into team_members (user_id, team_id, name, email)
+    values (auth.uid(), team, left(trim(person_name), 60), my_email);
+  delete from team_invites where id = invite;
+  return team;
+end $$;
+
+create function public.remove_member(member uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  if member = auth.uid() then raise exception 'The owner can''t be removed.'; end if;
+  delete from team_members where user_id = member and team_id = my_team();
+end $$;
+
+create function public.leave_team() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if is_owner() then raise exception 'The owner can''t leave the team.'; end if;
+  delete from team_members where user_id = auth.uid();
+end $$;
+
+-- People change their own name, colour, picture and emails, never anyone else's. The website
+-- shrinks the picture first; leave it null for initials.
+create function public.save_profile(new_name text, new_colour text, new_picture text, new_email_me boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if trim(coalesce(new_name, '')) = '' then raise exception 'Enter your name.'; end if;
+  update team_members set name = left(trim(new_name), 60), colour = new_colour, picture = new_picture, email_me = new_email_me
+   where user_id = auth.uid();
+  if not found then raise exception 'Join or create a team first.'; end if;
+end $$;
+
+-- ------------------------------------------------------- what the app shows
+create function public.my_access() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'billing_enabled',      a.billing_enabled,
+    'team_id',              t.id,
+    'team_name',            t.name,
+    'owner_id',             t.owner_id,
+    'people_at',            t.people_at,
+    'is_owner',             coalesce(t.owner_id = auth.uid(), false),
+    'plan',                 p.id,
+    'seats',                p.seats,
+    'max_boards',           p.boards,
+    'can_add_board',        can_add_board(),
+    'status',               s.status,
+    'current_period_end',   s.current_period_end,
+    'cancel_at_period_end', coalesce(s.cancel_at_period_end, false)
+  )
+  from app_settings a
+  left join teams t on t.id = my_team()
+  left join lateral team_plan(t.id) p on t.id is not null
+  left join subscriptions s on s.team_id = t.id;
+$$;
+
+-- One row per board with ticket counts, newest activity first. Runs as the
+-- caller, so the row level security above still applies.
+create function public.my_boards() returns table (
+  id uuid, name text, created_at timestamptz, last_activity timestamptz,
+  total int, backlog int, todo int, doing int, review int, done int,
+  can_edit boolean, can_delete boolean, colour text, archived int
+)
+language sql stable security invoker set search_path = public as $$
+  select b.id, b.name, b.created_at,
+         greatest(b.updated_at, max(t.updated_at)),
+         (count(t.id) filter (where not t.archived))::int,
+         (count(*) filter (where t.status = 'backlog'))::int,
+         (count(*) filter (where t.status = 'todo'))::int,
+         (count(*) filter (where t.status = 'doing'))::int,
+         (count(*) filter (where t.status = 'review'))::int,
+         (count(*) filter (where t.status = 'done' and not t.archived))::int,
+         can_edit_board(b.id),
+         is_owner() or coalesce(b.created_by = auth.uid(), false),
+         b.colour,
+         (count(*) filter (where t.archived))::int
+  from boards b
+  left join tickets t on t.board_id = b.id
+  group by b.id
+  order by 4 desc, b.created_at desc;
+$$;
+
+-- --------------------------------------------------------------- privileges
+-- People may only set the columns listed here. Numbers, owners, teams and
+-- timestamps are always set by the database.
+revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
+  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_attachments, public.notifications, public.email_log from anon, authenticated;
+grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
+grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
+grant select on public.boards to authenticated;
+grant select, delete on public.tickets to authenticated;
+grant insert (name, colour) on public.boards to authenticated;
+grant update (name, colour) on public.boards to authenticated;
+grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date) on public.tickets to authenticated;
+grant update (title, description, status, priority, assignee, assignee_id, due_date, archived) on public.tickets to authenticated;
+grant select, delete on public.ticket_comments to authenticated;
+grant insert (ticket_id, body) on public.ticket_comments to authenticated;
+grant select, delete on public.ticket_attachments to authenticated;
+grant insert (ticket_id, name, size, preview) on public.ticket_attachments to authenticated;
+-- Supabase lets signed-in people run new functions by default, so take that away
+-- first. team_plan() stays private: it would answer for any team.
+revoke execute on all functions in schema public from public, anon, authenticated;
+grant execute on function public.my_team(), public.is_owner(), public.can_edit_board(uuid), public.can_add_board(),
+  public.my_access(), public.my_boards(), public.my_invites(),
+  public.create_team(text, text), public.rename_team(text), public.add_invite(text), public.cancel_invite(uuid),
+  public.accept_invite(uuid, text), public.remove_member(uuid), public.leave_team(),
+  public.save_profile(text, text, text, boolean), public.make_owner(uuid),
+  public.my_storage(), public.finish_attachment(uuid), public.stray_files(), public.can_store_file(text) to authenticated;
+grant execute on function public.binned_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid) to authenticated;
+grant execute on function public.release_files(uuid) to service_role;  -- server code only
+
+-- ------------------------------------------------------------- file storage
+-- The private place the files are kept. 10 MB each. Only pictures keep their type:
+-- everything else is stored as plain data, so a browser never opens it as a page.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('attachments', 'attachments', false, 10485760, array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/octet-stream']);
+create policy "team reads its files" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'attachments' and split_part(name, '/', 1) = (select public.my_team())::text);
+create policy "team adds files" on storage.objects
+  for insert to authenticated with check (bucket_id = 'attachments' and public.can_store_file(name));
+create policy "team clears away stray files" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'attachments' and split_part(name, '/', 1) = (select public.my_team())::text
+         and not exists (select 1 from public.ticket_attachments a where objects.name = a.team_id || '/' || a.id));

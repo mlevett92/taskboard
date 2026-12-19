@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kanbarn</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e6b34'/%3E%3Cpath d='M4 15l4-7 8-4 8 4 4 7v12H4z' fill='%23fff'/%3E%3Cpath d='M8 15h4v9H8zM14 15h4v5h-4zM20 15h4v7h-4z' fill='%231e6b34'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<p id="boot" class="boot">Loading…</p>
+
+<!-- Signed out -->
+<main id="auth" class="gate" hidden>
+  <div class="pitch">
+    <div class="brand">Kanbarn</div>
+    <p class="headline">See what everyone's working on</p>
+    <p class="lede">A simple kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
+    <!-- An example board, only for show -->
+    <div class="demo" aria-hidden="true">
+      <div class="col-todo"><b>To do</b>
+        <div><span>Order new signs</span><i class="p-purple">P</i></div>
+        <div><span>Book the photographer</span><i class="p-teal">T</i></div></div>
+      <div class="col-doing"><b>In progress</b>
+        <div><span>Update the price list</span><i class="p-orange">S</i></div></div>
+      <div class="col-done"><b>Done</b>
+        <div><span>Reply to Mrs Patel</span><i class="p-teal">T</i></div>
+        <div><span>Choose the venue</span><i class="p-purple">P</i></div></div>
+    </div>
+  </div>
+  <div class="entry">
+    <form id="auth-form" class="stack" novalidate>
+      <div>
+        <h1 id="auth-title">Sign in</h1>
+        <p class="swap" id="to-up">New to Kanbarn? <button type="button" class="link" id="tab-up">Create an account</button></p>
+        <p class="swap" id="to-in" hidden>Already have an account? <button type="button" class="link" id="tab-in">Sign in</button></p>
+      </div>
+      <div id="up-fields" class="stack" hidden>
+        <label>Your name<input id="up-name" maxlength="60" autocomplete="name"></label>
+        <label>Team name<input id="up-team" maxlength="80" autocomplete="organization" placeholder="For example: Acme Design"></label>
+      </div>
+      <label>Email<input id="email" type="email" autocomplete="email" required aria-describedby="email-hint"></label>
+      <p id="email-hint" class="hint under" hidden>Been invited to a team? Use the address your invitation was sent to.</p>
+      <div class="secret">
+        <label for="password">Password</label>
+        <button type="button" class="link" id="peek" aria-pressed="false">Show<span class="sr"> password</span></button>
+        <input id="password" type="password" autocomplete="current-password" minlength="8" required aria-describedby="auth-hint">
+      </div>
+      <p id="auth-hint" class="hint under" hidden>At least 8 characters.</p>
+      <p id="auth-msg" class="msg" role="status" hidden></p>
+      <button class="primary" id="auth-submit">Sign in</button>
+      <button type="button" class="link" id="forgot">Forgot your password?</button>
+    </form>
+    <form id="newpw-form" class="stack" hidden>
+      <h1>Choose a new password</h1>
+      <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p id="newpw-msg" class="msg" role="status" hidden></p>
+      <button class="primary">Save password</button>
+    </form>
+    <p class="legal" id="legal-auth"></p>
+  </div>
+</main>
+
+<!-- Signed in, but not in a team yet -->
+<main id="setup" class="auth" hidden>
+  <h1>Your team</h1>
+  <p id="setup-lede" class="lede"></p>
+  <label>Your name<input id="setup-name" maxlength="60" autocomplete="name"></label>
+  <div id="setup-invites" class="stack"></div>
+  <form id="setup-form" class="stack" novalidate>
+    <label>Team name<input id="setup-team" maxlength="80" autocomplete="organization" placeholder="For example: Acme Design"></label>
+    <button class="primary" id="setup-create">Create team</button>
+  </form>
+  <p id="setup-msg" class="msg" role="status" hidden></p>
+  <div class="row"><button type="button" class="link" id="setup-signout">Sign out</button><button type="button" class="link first-end" id="setup-delete">Delete account</button></div>
+</main>
+
+<!-- Signed in -->
+<div id="app" class="app" hidden>
+  <header class="top">
+    <a href="#/" class="brand">Kanbarn</a>
+    <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
+    <a href="#/account" id="account-link" class="account-link"><span id="me"></span>Account</a>
+  </header>
+
+  <section id="banner" class="banner" hidden>
+    <p id="banner-text"></p>
+    <button id="subscribe" class="primary">See plans</button>
+  </section>
+
+  <p id="notice" class="notice" role="status" hidden></p>
+  <p id="moved" class="sr" role="status"></p>
+
+  <!-- Homepage: all boards -->
+  <section id="home" hidden>
+    <div class="page-head">
+      <div>
+        <h1 id="home-title">Your boards</h1>
+        <p id="home-summary" class="hint"></p>
+      </div>
+      <button id="new-board" class="primary">New board</button>
+    </div>
+    <div id="boards" class="boards"></div>
+    <div id="home-empty" class="empty-home" hidden>
+      <p><strong>No boards yet</strong></p>
+      <p class="hint">A board holds the tickets for one project. Make one for work, home, or anything you want to track.</p>
+      <button id="first-board" class="primary">Create your first board</button>
+    </div>
+    <button type="button" id="bin-open" class="link bin-open" hidden></button>
+  </section>
+
+  <!-- Everything assigned to you -->
+  <section id="mine" hidden>
+    <div class="page-head">
+      <div>
+        <a href="#/" class="back">&larr; All boards</a>
+        <h1>My tickets</h1>
+        <p id="mine-summary" class="hint"></p>
+      </div>
+      <div id="group" class="groupby" role="radiogroup" aria-labelledby="group-name" hidden>
+        <span id="group-name">Group by</span>
+        <div class="steps">
+          <label><input type="radio" name="group" value="due" checked>Due date</label>
+          <label><input type="radio" name="group" value="board">Board</label>
+        </div>
+      </div>
+    </div>
+    <div id="mine-list" class="mine"></div>
+  </section>
+
+  <!-- One board -->
+  <section id="board-view" hidden>
+    <div class="page-head">
+      <div>
+        <a href="#/" class="back">&larr; All boards</a>
+        <div class="named"><span id="board-colour"></span><h1 id="board-name"></h1></div>
+      </div>
+      <div class="row">
+        <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets">
+        <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
+        <button id="board-settings">Board settings</button>
+        <button id="new" class="primary">New ticket</button>
+      </div>
+    </div>
+    <main id="board" class="board"></main>
+  </section>
+
+  <!-- Your own settings -->
+  <section id="account" hidden>
+    <div class="page-head">
+      <div>
+        <a href="#/" class="back">&larr; All boards</a>
+        <h1>Account settings</h1>
+      </div>
+    </div>
+    <nav id="tabs" class="tabnav" aria-label="Account settings">
+      <a href="#/account/profile" data-tab="profile">Profile</a>
+      <a href="#/account/team" data-tab="team">Team</a>
+      <a href="#/account/plan" data-tab="plan">Plan</a>
+      <a href="#/account/data" data-tab="data">Your data</a>
+    </nav>
+    <div class="settings" data-panel="profile" hidden>
+      <section class="setting">
+        <h2>Profile</h2>
+        <div class="look">
+          <span id="account-look"></span>
+          <div class="id"><strong id="account-name"></strong><span id="who" class="hint"></span></div>
+        </div>
+        <button type="button" id="profile" hidden>Edit profile</button>
+      </section>
+      <section class="setting">
+        <h2>Sign out</h2>
+        <p>This signs you out on all your devices.</p>
+        <button type="button" id="signout">Sign out</button>
+      </section>
+      <section class="setting">
+        <h2>Delete account</h2>
+        <p>You'll see what gets deleted before anything happens.</p>
+        <button type="button" id="delete-account" class="danger">Delete account</button>
+      </section>
+    </div>
+    <div class="settings" data-panel="team" hidden>
+      <!-- Only the owner sees this -->
+      <section class="setting" id="team" hidden>
+        <div class="team-head">
+          <div class="id"><h2 id="team-name"></h2><span id="team-summary" class="hint"></span></div>
+          <button type="button" id="team-rename">Rename team</button>
+        </div>
+        <form id="invite-form" class="invite" novalidate>
+          <label>Add someone by email<input id="invite-email" type="email" autocomplete="off" placeholder="name@example.com"></label>
+          <button class="primary" id="invite-send">Send invitation</button>
+          <p id="invite-msg" class="msg" role="status" hidden></p>
+        </form>
+        <ul id="members" class="members"></ul>
+      </section>
+      <!-- Everyone else sees this -->
+      <section class="setting" id="member-of" hidden>
+        <h2>Team</h2>
+        <p id="member-text"></p>
+        <button type="button" id="leave" class="danger">Leave team</button>
+      </section>
+    </div>
+    <div class="settings" data-panel="plan" hidden>
+      <section class="setting">
+        <h2>Plan</h2>
+        <p id="plan"></p>
+        <div class="row">
+          <button type="button" id="account-plan" hidden>See plans</button>
+          <button type="button" id="manage" hidden>Manage subscription</button>
+        </div>
+      </section>
+      <section class="setting">
+        <h2>File storage</h2>
+        <p id="storage" role="status"></p>
+      </section>
+      <!-- Only the owner sees this -->
+      <section class="setting" id="invoice-box" hidden>
+        <h2>Invoices</h2>
+        <p id="invoice-msg" role="status"></p>
+        <ul id="invoices" class="members" hidden></ul>
+      </section>
+    </div>
+    <div class="settings" data-panel="data" hidden>
+      <section class="setting">
+        <h2>Your data</h2>
+        <p>Download a copy of every board and ticket in your team.</p>
+        <button type="button" id="export">Download all tickets</button>
+      </section>
+    </div>
+  </section>
+
+  <p class="legal" id="legal-app"></p>
+</div>
+
+<!-- Ticket editor -->
+<dialog id="dlg">
+  <div id="ticket-menu" class="menu" popover>
+    <button type="button" id="archive-one" aria-describedby="archive-why">Archive ticket</button>
+    <p id="archive-why" class="hint">Set the status to Done to archive it.</p>
+    <button type="button" id="del" class="danger">Delete ticket</button>
+  </div>
+  <form id="form" class="stack">
+    <div class="ctop">
+      <strong id="dhead" tabindex="-1" autofocus></strong>
+      <button type="button" id="ticket-dots" class="dots" popovertarget="ticket-menu" title="Ticket options"><span aria-hidden="true">⋯</span><span class="sr">Ticket options</span></button>
+    </div>
+    <label>Title<textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
+    <label>Description<textarea id="desc" rows="4" maxlength="4000"></textarea></label>
+    <fieldset><legend class="field">Status</legend><div id="status" class="steps"></div></fieldset>
+    <div class="pair trio">
+      <label>Priority<select id="priority"></select></label>
+      <label>Assignee<select id="assignee"></select></label>
+      <label>Due date<input id="due" type="date"></label>
+    </div>
+    <p id="tmsg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="cancel" class="plain">Cancel</button>
+      <button class="primary" id="save">Save ticket</button>
+    </div>
+  </form>
+  <section id="files" class="comments stack" hidden>
+    <div class="ctop"><h2>Attachments</h2><button type="button" id="fadd">Add files</button></div>
+    <input type="file" id="fpick" multiple hidden>
+    <p id="fmsg" class="msg" role="status" hidden></p>
+    <ul id="flist" class="clist flist"></ul>
+    <p id="fhint" class="hint">Up to 10 MB each. On a computer you can also drop files here.</p>
+  </section>
+  <section id="comments" class="comments stack" hidden>
+    <h2>Comments</h2>
+    <p id="cmsg" class="msg" role="status" hidden></p>
+    <ul id="clist" class="clist"></ul>
+    <form id="cform" class="stack">
+      <label>Add a comment<textarea id="ctext" rows="2" maxlength="2000"></textarea></label>
+      <div class="row end"><button id="cadd">Add comment</button></div>
+    </form>
+  </section>
+</dialog>
+
+<!-- Closing a ticket with unsaved changes -->
+<dialog id="sure" aria-labelledby="sure-title">
+  <div class="stack">
+    <strong id="sure-title">Discard your changes?</strong>
+    <p>What you've typed on this ticket hasn't been saved.</p>
+    <div class="row end">
+      <button type="button" id="sure-go" class="danger">Discard</button>
+      <button type="button" id="sure-stay" class="primary" autofocus>Keep editing</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Tickets in progress on one board -->
+<dialog id="ndlg" aria-labelledby="ntitle">
+  <div class="stack">
+    <strong id="ntitle"></strong>
+    <!-- Roles are written out because phones lay this table out as blocks -->
+    <table class="tlist" role="table" aria-labelledby="ntitle">
+      <thead role="rowgroup"><tr role="row">
+        <th role="columnheader" scope="col">Ticket</th><th role="columnheader" scope="col">Title</th>
+        <th role="columnheader" scope="col">Assignee</th><th role="columnheader" scope="col">Priority</th>
+        <th role="columnheader" scope="col">Due date</th><th role="columnheader" scope="col"><span class="sr">Link</span></th>
+      </tr></thead>
+      <tbody id="nlist" role="rowgroup"></tbody>
+    </table>
+    <div class="row end"><button type="button" id="nclose">Close</button></div>
+  </div>
+</dialog>
+
+<!-- Create or change a board -->
+<dialog id="bdlg">
+  <form id="bform" class="stack">
+    <strong id="bdtitle"></strong>
+    <label>Board name<input id="bname" required maxlength="80" placeholder="For example: Website redesign"></label>
+    <fieldset><legend class="field">Colour</legend><div id="bcolours" class="colours"></div></fieldset>
+    <div class="row end">
+      <button type="button" id="bdel" class="danger first">Delete board</button>
+      <button type="button" id="bcancel">Cancel</button>
+      <button class="primary" id="bsave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Rename the team -->
+<dialog id="tdlg">
+  <form id="tform" class="stack">
+    <strong>Rename team</strong>
+    <label>Team name<input id="tname" required maxlength="80"></label>
+    <div class="row end">
+      <button type="button" id="tcancel" class="plain">Cancel</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Your colour and picture -->
+<div id="done-menu" class="menu" popover>
+  <button type="button" id="archive-all">Archive all</button>
+  <button type="button" id="see-archived">View archived</button>
+</div>
+<dialog id="rdlg" aria-labelledby="rtitle">
+  <div class="stack">
+    <strong id="rtitle" tabindex="-1" autofocus>Deleted boards</strong>
+    <p class="hint">Boards are kept here for 30 days, then deleted for good.</p>
+    <p id="rmsg" class="msg" role="status" hidden></p>
+    <ul id="rlist" class="alist"></ul>
+    <div class="row end"><button type="button" id="rclose">Close</button></div>
+  </div>
+</dialog>
+<dialog id="adlg" aria-labelledby="atitle">
+  <div class="stack">
+    <strong id="atitle" tabindex="-1" autofocus></strong>
+    <p id="amsg" class="msg" role="status" hidden></p>
+    <ul id="alist" class="alist"></ul>
+    <div class="row end"><button type="button" id="aclose">Close</button></div>
+  </div>
+</dialog>
+<dialog id="pdlg">
+  <form id="pform" class="stack">
+    <strong>Your profile</strong>
+    <label>Your name<input id="pname" required maxlength="60" autocomplete="name"></label>
+    <div class="look">
+      <span id="look"></span>
+      <div class="row">
+        <button type="button" id="pic-pick">Choose picture</button>
+        <button type="button" id="pic-clear" class="danger plain">Remove picture</button>
+      </div>
+      <input type="file" id="pic" accept="image/*" aria-label="Picture" hidden>
+    </div>
+    <fieldset><legend class="field">Colour</legend><div id="colours" class="colours"></div></fieldset>
+    <p class="hint">Everyone in your team can see your name, colour and picture.</p>
+    <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, or comments on one I'm involved in</span></label>
+    <p id="pmsg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="pcancel" class="plain">Cancel</button>
+      <button class="primary" id="psave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Before paying -->
+<dialog id="pay">
+  <form method="dialog" class="stack">
+    <strong>Choose a plan for your team</strong>
+    <fieldset><legend class="sr">Plan</legend><div id="plans" class="plans"></div></fieldset>
+    <p id="pay-terms"></p>
+    <ul>
+      <li>It renews automatically each year until you cancel. Your team then moves to the free plan and nothing is deleted.</li>
+      <li>You can cancel online at any time from Account, then the Plan tab, before the renewal date.</li>
+      <li>Payment is taken by Stripe. We never see your card details.</li>
+    </ul>
+    <p id="pay-msg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button value="cancel" id="pay-cancel">Not now</button>
+      <button type="button" class="primary" id="pay-go">Continue to payment</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Delete account -->
+<dialog id="gone">
+  <form method="dialog" class="stack">
+    <strong>Delete your account?</strong>
+    <p id="gone-text"></p>
+    <p id="gone-msg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button value="cancel" id="gone-cancel">Keep my account</button>
+      <button type="button" class="danger" id="gone-go">Delete everything</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

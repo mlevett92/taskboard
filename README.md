@@ -1,0 +1,192 @@
+# Kanbarn
+
+A kanban ticket board for teams. Someone signs up by creating a team, then invites people to it by email. Everyone in a team shares its boards.
+
+| Plan | Accounts | Boards | Attachments | Price for the team |
+|---|---|---|---|---|
+| Free | 1 | 1 | 50 MB | £0 |
+| `team2` | up to 2 | up to 50 | 500 MB | £1.99 a year |
+| `team8` | up to 8 | up to 50 | 2 GB | £4.99 a year |
+| `team15` | up to 15 | up to 50 | 5 GB | £9.99 a year |
+| `team20` | up to 20 | up to 50 | 10 GB | £14.99 a year |
+
+While payments are switched off, every team has the largest plan for free.
+
+- `public/` is the website (plain HTML, CSS and JavaScript, no build step).
+- `supabase/schema.sql` creates the database and its security rules (new projects).
+- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails.
+- `supabase/functions/` holds the small server programs for invitations, notification emails, payments and account deletion.
+
+Costs while testing: £0. Payments stay switched off until you turn them on (Part 4).
+
+---
+
+## Part 1. Database and logins (Supabase, free)
+
+1. Create an account at supabase.com and make a **New project**. Pick the London region. Save the database password somewhere safe.
+2. Open **SQL Editor**, paste in the whole of `supabase/schema.sql` and press **Run**.
+   **Already ran the earlier version?** Run only the files in `supabase/migrations/` you haven't run yet, in number order, instead. Back up first (see Backups).
+   - `001_boards.sql` gives each existing person one board called "My board" holding their tickets.
+   - `002_teams.sql` makes each person who has boards the owner of a team called "My team" holding them. They can rename it on the Account page. Ticket numbers are kept in both. Run it just before you put the new website online: the old website and the new database don't work together, or the other way round.
+   - `003_profiles.sql` gives everyone a colour and room for a picture. Run it before putting the new website online too.
+   - `004_board_colours.sql` lets each board have a colour. Existing boards start grey.
+   - `005_teamwork.sql` adds due dates, comments, notification emails, changing your name, handing over a team and live updates. It links each ticket to the person whose name is on it. Names nobody in the team has are kept as they are. Run it just before putting the new website online.
+   - `006_archive.sql` lets finished tickets be archived. Nothing is archived until someone asks. Run it before putting the new website online too: boards don't load without it.
+   - `007_attachments.sql` adds attachments and the private storage they're kept in. Run it before putting the new website online as well, for the same reason. If `delete-account` is already deployed, deploy it again afterwards: it now deletes a team's files too.
+   - `008_previews.sql` stores a tiny preview with each picture. Run it before putting the new website online: attachments don't load without it. Pictures added earlier show their file type instead.
+   - `009_lighter_updates.sql` makes live updates much smaller. The website works without it, but downloads people's pictures after every change, and file counts on other people's boards can be out of date until they reload.
+   - `010_bin.sql` adds the bin. Boards can't be deleted until it has been run.
+   - `011_email_limits.sql` limits how many invitations and emails can be sent. Deploy `invite-member` again too if you had already deployed it.
+3. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key into `public/config.js`.
+   The anon key is meant to be public. The database rules in step 2 are what keep each team's tickets private.
+4. Open **Authentication > Sign In / Providers > Email** and set the minimum password length to **8**. Keep "Confirm email" switched on.
+5. Open **Authentication > URL Configuration**. Set **Site URL** to your website address (for example `https://tickets.example.com`) and add the same address under **Redirect URLs**. For local testing also add `http://localhost:8000`.
+6. Before real people sign up, set up email sending. Supabase's built-in sender allows only **2 emails an hour for the whole project**. Create a free Resend account, verify your domain, then go to **Authentication > SMTP Settings** in Supabase and enter Resend's SMTP details. Invitations use this too.
+7. Set up invitations. Install the Supabase command line tool, then run these inside this folder. `SITE_URL` is your website address, the same as in step 5:
+
+   ```
+   supabase login
+   supabase link --project-ref YOUR-PROJECT-ID
+   supabase secrets set SITE_URL=https://tickets.example.com
+   supabase functions deploy invite-member
+   supabase functions deploy delete-account
+   ```
+
+   You can change the wording in **Authentication > Emails > Invite user**. `{{ .Data.invited_to }}` is the team's name. The link in the email stops working after the time set in Supabase (a day by default), but the invitation itself lasts 14 days. After the link ends, the person can use **Forgot password** with that address, or the owner can press **Send again**.
+8. Set up notification emails (optional: without this, everything else works and no notification emails are sent). In Resend, create an **API key** that can only send email. Then run these, using an address on the domain you verified in step 6:
+
+   ```
+   supabase secrets set RESEND_API_KEY=re_xxx
+   supabase secrets set NOTIFY_FROM="Kanbarn <tickets@example.com>"
+   supabase functions deploy notify
+   ```
+
+   Keep the API key out of `public/`. These emails count towards Resend's daily limit. Emails that were waiting for less than a day when you set this up are sent the next time someone in that team assigns a ticket or comments.
+
+   **Attachments need no setup.** `schema.sql` (or `007_attachments.sql`) creates a private bucket called `attachments`, which you can see under **Storage** in Supabase. Leave it private.
+
+## Part 2. Put the website online (Cloudflare Pages, free)
+
+Easiest route: in the Cloudflare dashboard go to **Workers & Pages > Create > Pages > Upload assets**, name the project and upload the contents of the `public` folder.
+
+Or from a terminal inside this folder: `npx wrangler pages deploy public --project-name kanbarn`
+
+Then **Custom domains > Set up a domain** to use your own address. Update the Site URL in Supabase (Part 1, step 5) to match.
+
+The file `public/_headers` adds security headers. It only allows scripts from the site itself and from the Supabase library on jsdelivr. If you move the library onto your own site, remove jsdelivr from that file.
+
+To try it on your own computer first: `cd public && python3 -m http.server 8000`, then open http://localhost:8000.
+
+## Part 3. Test it free
+
+Create an account and team, add tickets, invite a second email address of yours, sign in as that person on your phone. Payments are off, so everything is free. Get a few real people to try it before you charge anyone.
+
+## Part 4. Turn on the paid plans (Stripe)
+
+Do this only when you are ready to charge.
+
+**In Stripe** (create an account, complete the business verification):
+
+1. **Product catalogue > Add product**: name "Kanbarn", with four prices, each **GBP, recurring, yearly**: **£1.99, £4.99, £9.99 and £14.99**. Copy each **Price ID** (starts `price_`).
+2. **Settings > Billing > Customer portal**: switch it on. Allow customers to cancel subscriptions and update payment methods. Leave **switching plans off**: the app does that itself, so it can check the team fits the smaller plan.
+3. **Settings > Billing > Subscriptions and emails**: switch on **renewal reminder emails**. The new UK subscription rules (due January 2027) expect clear reminders before renewal.
+4. **Developers > API keys**: copy the **Secret key**.
+
+**In Supabase**, open **SQL Editor** and save the four price IDs:
+
+```sql
+update plans set stripe_price_id = 'price_xxx' where id = 'team2';   -- £1.99
+update plans set stripe_price_id = 'price_xxx' where id = 'team8';   -- £4.99
+update plans set stripe_price_id = 'price_xxx' where id = 'team15';  -- £9.99
+update plans set stripe_price_id = 'price_xxx' where id = 'team20';  -- £14.99
+```
+
+Then in a terminal inside this folder (after Part 1, step 7):
+
+```
+supabase secrets set STRIPE_SECRET_KEY=sk_live_xxx
+
+supabase functions deploy create-checkout
+supabase functions deploy billing-portal
+supabase functions deploy list-invoices
+supabase functions deploy stripe-webhook --no-verify-jwt
+```
+
+Then back in Stripe: **Developers > Webhooks > Add endpoint**.
+
+- URL: `https://YOUR-PROJECT-ID.supabase.co/functions/v1/stripe-webhook`
+- Events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`
+- Copy the **Signing secret** (starts `whsec_`) and run:
+  `supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_xxx`
+
+In Stripe's billing settings, under failed payments, choose to **cancel the subscription** once all retries have failed. Otherwise an unpaid one can come back to life after the team has bought another.
+
+**To check nobody can pay twice,** in test mode: open the payment page in two tabs. The first should say it has expired when you try to pay on it. Pay on the second, then try to choose a plan again straight away: it should say your team already has one. Your Stripe customer should show one active subscription.
+
+Test first with Stripe's **test mode** keys and card `4242 4242 4242 4242`. Then switch to live keys, and update the secrets and the four price IDs (live ones are different). If you change a price, change `price_pence` in `plans` too: that is what the website shows.
+
+**Switch payments on.** In Supabase **SQL Editor** run:
+
+```sql
+update app_settings set billing_enabled = true;
+```
+
+From then on, every team without a subscription is on the free plan. If a team has more people or boards than the free plan allows, nothing is deleted: only the owner can make changes, and only on the team's oldest board. Everything else can still be read and downloaded. The same happens when a paid plan ends. To switch payments off again, set `billing_enabled = false`.
+
+## Before you charge anyone
+
+I'm not a lawyer or accountant. Check these with one.
+
+- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare, Stripe and your email provider, and mention profile pictures, comments, attachments and notification emails.
+- **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
+- **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
+- **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.
+- **Support email.** Put an address in `SUPPORT_EMAIL`, and have a plan for refund requests.
+
+## Running costs
+
+| Item | Cost |
+|---|---|
+| Cloudflare Pages | £0 |
+| Supabase free plan | £0 (pauses after a week of inactivity, no automatic backups, 1 GB of attachments across all teams) |
+| Supabase Pro | about $25 a month, with daily backups and no pausing. Move to it once people are paying. Includes 100 GB of attachments, then about $0.02 per GB a month. |
+| Resend free plan | £0 (100 emails a day) |
+| Domain name | about £10 a year |
+| Stripe | 1.5% + 20p on standard UK cards, plus 0.7% for Billing |
+
+## Backups
+
+On the free Supabase plan nothing is backed up for you. Use **Database > Backups** if available, or download a copy now and then with `pg_dump` from the connection string in **Project Settings > Database**. People can also download their team's tickets from the Account page. **Attachments are not in any of these**: database backups only hold their names and sizes.
+
+## How it works
+
+- After signing in, people land on a homepage listing their boards. Each one shows its ticket count, a bar of how many tickets are in each column, when it last changed, and a button listing the tickets in progress on it, each linking straight to that ticket. Opening a board shows its columns. Each board can be renamed, given a colour or deleted from **Board settings**, and a paid team can have up to 50 boards.
+- **Deleted boards** go to a bin for 30 days with their tickets, comments and files. The link appears at the bottom of the homepage when there's something in it. People can put back boards they made, and the owner can put back any board or delete it for good. Boards in the bin don't count towards the plan's board limit, but their files still use storage. After 30 days a board is removed the next time someone in the team opens the site.
+- Boards and tickets belong to the team. The database refuses to show another team's rows, even if someone edits the website code.
+- Each person is in one team. The **owner** (whoever created it, until they hand it over) invites and removes people, renames the team and pays. **Members** can add and edit boards and tickets, but only delete boards they made themselves.
+- Each person can change their name, colour and picture, from the Account page. They show beside Account, in the owner's team list, on comments and on tickets assigned to them. Only the team can see them. The website crops and shrinks the picture before saving it, which also removes hidden details such as where a photo was taken. It is deleted when the person leaves the team or deletes their account.
+- A ticket is assigned by picking someone in the team. If that person later leaves, the ticket keeps their name.
+- Tickets can have a due date. Open tickets past it say "Overdue" on the board, in the in-progress list and in My tickets. Nothing is overdue on the day itself.
+- **My tickets** lists every open ticket assigned to you on all boards, soonest due first. People can group the list by due date or by board, and the choice is remembered on that device.
+- **Archive all**, in the three-dot menu on the Done column, takes every done ticket off the board. They aren't deleted: **View archived** in the same menu lists them, and any of them can be put back. One finished ticket can be archived from the three-dot menu on the ticket itself, which is also where **Delete** is. Archived tickets don't count in the board's totals, but they are included when people download their tickets.
+- Anyone who can edit a board can comment on its tickets. People can delete their own comments, and the owner can delete any.
+- **Attachments:** anyone who can edit a board can add files to its tickets, up to 10 MB each and 20 on a ticket. The person who added a file or the owner can delete it. Only the team can open them. The total for each plan is `storage_mb` in `plans`, and the Plan tab shows how much is used. When a plan ends, files stay and can still be downloaded, but no more can be added above the limit.
+- Pictures show a small preview, made when they're added, so the full picture is only fetched when someone downloads it. Every other file is stored as plain data, so it can only be downloaded and never opens as a page. Files are not scanned for viruses.
+- Deleting a ticket, a board or a file removes it from the database at once, and the website then deletes the stored copy. If that's interrupted, the next time someone in the team opens the site it finishes the job. Until then the space still counts.
+- **Emails** go to the person a ticket is given to, and when someone comments, to the person it's assigned to, whoever made it and everyone who has commented on it. Nobody is emailed about their own actions, and each person can switch these off in their profile.
+- **Make owner**, on the Team tab, hands the team to another member straight away. The plan stays with the team and keeps using the same card, so the new owner should change it under Plan > Manage subscription.
+- **Account** has tabs for Profile, Team, Plan and Your data. The owner's Plan tab also lists the team's invoices, which come straight from Stripe.
+- **Limits on emails**, so nobody can use the site to send spam. In any 24 hours: 30 invitations from one person or team, 3 to the same address from one team and 5 from all teams, 40 notification emails to one person and 200 from one team. Past a limit, an invitation is refused with a message. A ticket or comment is still saved, only its email is skipped. To change them, edit the numbers in `add_invite()` and `queue_email()`. Addresses are kept for these counts for about two days. Sign-up and password emails are limited by Supabase, under **Authentication > Rate Limits**.
+- An invitation counts towards the plan's size until it is used, cancelled or 14 days old. Only someone with that confirmed email address can accept it.
+- A team-mate's changes appear within a second or so. Only the tickets that changed are downloaded, and a tab nobody is looking at waits until it's opened again. They wait while you have a form open, so nothing you're typing is lost. A ticket stays open until it has been saved, and closing one with unsaved changes asks first.
+- Ticket numbers (TKT-001, TKT-002 and so on) are handed out by the database, one counter per board.
+- Team size, board limits and who can edit are decided by the database, not the website, so nobody can skip the payment by changing the page.
+- Only the Stripe webhook can record a subscription.
+- A team can only pay once. Opening a payment page closes any other, and Stripe is asked whether the team already pays first. If a second payment ever got through, the webhook keeps the older subscription, ends the newer one and refunds it. It only does this to subscriptions less than 7 days old: anything older is written to the function's log for you to look at.
+- **Changing plan:** a bigger plan charges the difference for the rest of the year straight away. A smaller one costs less from the next renewal, and is refused if the team has too many people.
+- **Delete account** removes the login. A member's boards and tickets stay with the team. An owner must remove everyone else or hand over the team first. If they remove everyone, the team, its boards and tickets go too and any subscription is cancelled.
+
+## Next steps
+
+- **Phone apps:** this website can be wrapped with Capacitor for the App Store and Google Play. Apple and Google require their own in-app purchase for subscriptions bought inside the app, which is a separate piece of work.
+- **Ideas:** labels, private boards within a team, board templates or archiving old boards.

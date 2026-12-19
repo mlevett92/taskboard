@@ -1,0 +1,169 @@
+(() => {
+  const S = window.__fake = { users: {}, session: null, boards: [], tickets: [], n: 0, calls: [],
+    // One team. Tests switch payments on with __fake.billing and set the plan with __fake.sub.
+    team: null, members: [], invites: [], billing: false, sub: null, meta: {},
+    plans: [["free", 1, 1, 0], ["team2", 2, 50, 199, 500], ["team8", 8, 50, 499, 2048], ["team15", 15, 50, 999, 5120], ["team20", 20, 50, 1499, 10240]]
+      .map(([id, seats, boards, price_pence, storage_mb = 50]) => ({ id, seats, boards, price_pence, storage_mb })),
+    addTeam(name, email, person) { S.team = { name, owner: "u:" + email }; S.members = [{ user_id: "u:" + email, name: person, email, joined_at: new Date(0).toISOString(), colour: "green", picture: null }]; },
+    addMember(email, person) { S.members.push({ user_id: "u:" + email, name: person, email, joined_at: new Date().toISOString(), colour: "blue", picture: null }); },
+    listeners: [] };
+  const now = () => new Date().toISOString();
+  const emit = (ev) => S.listeners.forEach(cb => cb(ev, S.session));
+  const err = (message, code) => ({ message, code });
+  const auth = {
+    async getSession() { return { data: { session: S.session } }; },
+    onAuthStateChange(cb) { S.listeners.push(cb); setTimeout(() => { if (S.session) cb("SIGNED_IN", S.session); cb("INITIAL_SESSION", S.session); }, 0); return { data: { subscription: { unsubscribe() {} } } }; },
+    async signInWithPassword({ email, password }) {
+      if (S.users[email] !== password) return { error: err("Invalid login credentials") };
+      S.session = { user: { id: "u:" + email, email, user_metadata: { ...S.meta[email] } } }; emit("SIGNED_IN"); return { data: {}, error: null };
+    },
+    async signUp({ email, password, options }) { S.users[email] = password; S.meta[email] = options.data; S.calls.push(["signUp", email]); return { data: { session: null }, error: null }; },
+    async signOut() { S.session = null; emit("SIGNED_OUT"); return { error: null }; },
+    async resetPasswordForEmail(email) { S.calls.push(["reset", email]); return { error: null }; },
+    async updateUser(v) { S.calls.push(["updateUser"]); if (v.data) Object.assign(S.meta[S.session.user.email] ||= {}, v.data); return { error: null }; },
+  };
+  // The rules below copy schema.sql closely enough for the website; the real ones
+  // are tested in tests/db.
+  const me = () => S.session && S.session.user.id, inTeam = () => S.members.some(m => m.user_id === me());
+  const owner = () => inTeam() && S.team.owner === me();
+  const live = () => S.sub && ["active", "trialing", "past_due"].includes(S.sub.status);
+  const plan = () => S.plans.find(p => p.id === (!S.billing ? "team20" : live() ? S.sub.plan : "free"));
+  const oldest = () => [...S.boards].sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+  const canEdit = id => inTeam() && (plan().id !== "free" || (owner() && oldest().id === id));
+  const canAdd = () => inTeam() && (plan().id !== "free" || owner()) && S.boards.length < plan().boards;
+  const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
+  // Live updates: every change tells the open page, as Supabase would. Tests that
+  // change data directly call __fake.ping().
+  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.channels = []; S.peopleAt = 0; S.sent = [];
+  // The database stamps every change. Tests change rows directly, so work out which
+  // ones changed since last time and stamp those.
+  let last = null, people = "";
+  const shape = t => JSON.stringify([{ ...t, updated_at: 0, archived: !!t.archived }, S.files.filter(f => f.ticket_id === t.id && f.ready).length]);
+  S.stamp = () => {
+    const next = new Map(S.tickets.map(t => [t.id, shape(t)]));
+    if (last) S.tickets.forEach(t => { if (last.get(t.id) !== next.get(t.id)) t.updated_at = new Date().toISOString(); });
+    last = next;
+    const now = JSON.stringify(S.members); if (now !== people) { people = now; S.peopleAt++; }
+  };
+  S.ping = () => setTimeout(() => S.channels.forEach(cb => cb({ new: {} })), 5);
+  const rpcs = {
+    my_access: () => !inTeam() ? ok({ billing_enabled: S.billing, team_id: null, is_owner: false, can_add_board: false }) : ok({ billing_enabled: S.billing, team_id: "team", team_name: S.team.name, owner_id: S.team.owner, people_at: "p" + S.peopleAt,
+      is_owner: owner(), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
+    my_boards: () => ok(inTeam() ? myBoards() : []),
+    my_invites: () => ok(S.invites.filter(i => S.session && i.email === S.session.user.email).map(i => ({ id: i.id, team_name: S.team.name, invited_by: S.members.find(m => m.user_id === S.team.owner).name }))),
+    create_team: a => { if (inTeam()) return no("You're already in a team."); S.addTeam(a.team_name, S.session.user.email, a.person_name); return ok("team"); },
+    rename_team: a => { S.team.name = a.new_name; return ok(null); },
+    add_invite: a => {
+      if (!owner()) return no("Only the team owner can do that.");
+      if (S.members.some(m => m.email === a.invite_email)) return no("That person is already in your team.");
+      const others = S.invites.filter(i => i.email !== a.invite_email);
+      if (S.members.length + others.length >= plan().seats) return no("Your team is full. Choose a bigger plan to add more people.");
+      if (S.invited.filter(e => e === a.invite_email).length >= 3) return no("That address has been sent enough invitations for today. Try again tomorrow.");
+      S.invited.push(a.invite_email);
+      S.invites = [...others, { id: "i" + (++S.n), email: a.invite_email, expires_at: new Date(Date.now() + 14 * 864e5).toISOString() }]; return ok("i");
+    },
+    cancel_invite: a => { S.invites = S.invites.filter(i => i.id !== a.invite); return ok(null); },
+    accept_invite: a => { const i = S.invites.find(x => x.id === a.invite); S.addMember(i.email, a.person_name); S.invites = S.invites.filter(x => x !== i); return ok("team"); },
+    remove_member: a => { S.members = S.members.filter(m => m.user_id !== a.member); return ok(null); },
+    save_profile: a => { Object.assign(S.members.find(m => m.user_id === me()), { name: a.new_name, colour: a.new_colour, picture: a.new_picture, email_me: a.new_email_me }); return ok(null); },
+    make_owner: a => { if (!owner()) return no("Only the team owner can do that."); S.team.owner = a.member; return ok(null); },
+    finish_attachment: a => { const f = S.files.find(x => x.id === a.attachment); if (!f || !S.stored["team/" + f.id]) return no("That file didn't arrive. Please add it again."); f.ready = true; S.ping(); return ok(null); },
+    stray_files: () => { const have = new Set([...S.tickets, ...S.bin.flatMap(b => b.tickets)].map(t => t.id)); S.files = S.files.filter(f => have.has(f.ticket_id)); return ok(Object.keys(S.stored).filter(p => !S.files.some(f => "team/" + f.id === p))); },
+    my_storage: () => ok({ used: used(), max: plan().storage_mb * 1048576 }),
+    // A board in the bin takes its tickets with it, so nothing else can see them.
+    delete_board: a => {
+      const b = S.boards.find(x => x.id === a.board); if (!b || !(owner() || b.created_by === me())) return no("That board has already been deleted, or it isn't yours to delete.");
+      S.boards = S.boards.filter(x => x !== b); S.bin.unshift({ ...b, tickets: S.tickets.filter(t => t.board_id === b.id), at: now(), by: S.members.find(m => m.user_id === me()).name }); S.tickets = S.tickets.filter(t => t.board_id !== b.id); return ok(null);
+    },
+    my_bin: () => ok(inTeam() ? S.bin.filter(b => owner() || b.created_by === me()).map(b => ({ id: b.id, name: b.name, colour: b.colour, tickets: b.tickets.length, deleted_at: b.at, deleted_by: b.by, ends_at: new Date(Date.parse(b.at) + 30 * 864e5).toISOString() })) : []),
+    restore_board: a => {
+      if (!canAdd()) return no("Your team's plan doesn't have room for another board.");
+      const { tickets, at, by, ...b } = S.bin.find(x => x.id === a.board); S.bin = S.bin.filter(x => x.id !== a.board); S.boards.push(b); S.tickets.push(...tickets); return ok(null);
+    },
+    purge_board: a => { if (!owner()) return no("Only the team owner can do that."); S.bin = S.bin.filter(x => x.id !== a.board); return ok(null); },
+    leave_team: () => { S.members = S.members.filter(m => m.user_id !== me()); return ok(null); },
+  };
+  const used = () => Object.values(S.stored).reduce((n, b) => n + b.size, 0);
+  const nameIt = t => { const m = t.assignee_id && S.members.find(x => x.user_id === t.assignee_id); if (m) t.assignee = m.name; };
+  function from(table) {
+    let op = "select", payload, filt = null, tests = [], cut = null, single = false, counts = false;
+    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : S.boards;
+    if (table === "tickets") S.tickets.forEach(t => { t.archived = !!t.archived; });
+    const q = {
+      select(c) { counts = /ticket_attachments\(count\)/.test(c || ""); return q; }, order() { return q; }, single() { single = true; return q; },
+      insert(r) { op = "insert"; payload = r; return q; }, update(r) { op = "update"; payload = r; return q; },
+      delete() { op = "delete"; return q; }, eq(c, v) { if (c.includes(".")) return q; filt = [c, v]; tests.push(r => r[c] === v); return q; },
+      gte(c, v) { tests.push(r => r[c] >= v); return q; },
+      neq(c, v) { tests.push(r => r[c] !== v); return q; }, range(a, b) { cut = [a, b + 1]; return q; },
+      then(res, rej) { return run().then(res, rej); },
+    };
+    async function run() {
+      await new Promise(r => setTimeout(r, 15));
+      S.stamp();
+      // Tests set __fake.fail = { code, message, op? } to make requests fail (all, or one kind).
+      if (S.fail && (!S.fail.op || S.fail.op === op)) return { data: null, error: err(S.fail.message, S.fail.code) };
+      if (op === "update") S.calls.push(["update", table, payload]);
+      if (op === "insert" && table === "boards" && !canAdd()) return { data: null, error: err("Board limit reached", "P0001") };
+      if (op === "insert" && table === "tickets" && !canEdit(payload.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
+      if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
+      S.ping();
+      if (op === "insert") {
+        let row;
+        if (table === "ticket_attachments") {
+          if (used() + payload.size > plan().storage_mb * 1048576) return no("There isn't enough room left in your team's file storage.");
+          row = { id: "f" + (++S.n), team_id: "team", uploaded_by: me(), uploader_name: S.members.find(m => m.user_id === me()).name, ready: false, created_at: now(), ...payload };
+        } else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), ...payload };
+        else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), ticket_counter: 0, created_at: now(), updated_at: now() };
+        else {
+          const b = S.boards.find(b => b.id === payload.board_id);
+          if (!b) return { data: null, error: err("Board not found") };
+          row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, due_date: null, created_at: now(), updated_at: now(), ...payload };
+          nameIt(row);
+        }
+        rows().push(row); return { data: { ...row }, error: null };
+      }
+      const i = rows().findIndex(t => t.id === filt[1]);
+      if (op === "update") {
+        const hit = rows().filter(r => tests.every(f => f(r)));
+        hit.forEach(r => { Object.assign(r, payload, { updated_at: now() }); nameIt(r); if (r.status && r.status !== "done") r.archived = false; });
+        return { data: hit.map(r => ({ id: r.id })), count: hit.length, error: null };
+      }
+      if (op === "delete") {
+        const [gone] = rows().splice(i, 1);
+        if (table === "boards") S.tickets = S.tickets.filter(t => t.board_id !== gone.id);
+        return { data: null, error: null };
+      }
+    }
+    return q;
+  }
+  function myBoards() {
+    return S.boards.map(b => {
+      const ts = S.tickets.filter(t => t.board_id === b.id && !t.archived), c = s => ts.filter(t => t.status === s).length;
+      const last = [b.updated_at, ...ts.map(t => t.updated_at)].sort().pop();
+      return { id: b.id, name: b.name, created_at: b.created_at, last_activity: last, total: ts.length,
+        backlog: c("backlog"), todo: c("todo"), doing: c("doing"), review: c("review"), done: c("done"), can_edit: canEdit(b.id), can_delete: owner() || b.created_by === me(), colour: b.colour, archived: S.tickets.filter(t => t.board_id === b.id && t.archived).length };
+    }).sort((a, b) => b.last_activity.localeCompare(a.last_activity));
+  }
+  window.supabase = { createClient() { return {
+    auth, from,
+    storage: { from: () => ({
+      async upload(path, body, o) { await new Promise(r => setTimeout(r, S.slow || 5)); S.calls.push(["upload", path, o.contentType, body.type]); if (S.noUpload) return { data: null, error: { message: "Refused", statusCode: "400" } }; S.stored[path] = body; return ok({ path }); },
+      async download(path) { return S.stored[path] ? ok(S.stored[path]) : { data: null, error: { message: "Object not found" } }; },
+      async remove(paths) { paths.forEach(p => { delete S.stored[p]; }); S.calls.push(["removed", paths]); return ok(paths); },
+    }) },
+    async rpc(name, args) { S.stamp(); S.asked[name] = (S.asked[name] || 0) + 1; if (S.fail && !S.fail.op) return { data: null, error: err(S.fail.message, S.fail.code) }; if (!/^(my_|stray_|finish_)/.test(name)) { S.peopleAt++; S.ping(); } return rpcs[name](args); },
+    realtime: { setAuth() {} }, removeChannel(c) { S.channels = S.channels.filter(x => x !== c.cb); },
+    channel() { const c = { on(_, __, cb) { c.cb = cb; return c; }, subscribe() { S.channels.push(c.cb); return c; } }; return c; },
+    functions: { async invoke(name, { body } = {}) { S.calls.push(["fn", name, body]);
+      if (name === "invite-member") {
+        const { error } = rpcs.add_invite({ invite_email: body.email });
+        return error ? { data: null, error: { context: { json: async () => ({ error: error.message }) } } } : ok({ ok: true, emailed: !S.noEmail });
+      }
+      if (name === "notify") return ok({ sent: 1 });
+      if (name === "list-invoices") return S.invoiceError ? { data: null, error: { context: { json: async () => ({ error: S.invoiceError }) } } } : ok({ invoices: S.invoices || [] });
+      if (name === "create-checkout" && live()) { S.sub.plan = body.plan; return ok({ changed: true }); }
+      if (name === "create-checkout" || name === "billing-portal") return { data: { url: "/__stripe" }, error: null };
+      if (name === "delete-account") { S.tickets = []; S.boards = []; S.members = []; return { data: { ok: true }, error: null }; }
+    } },
+  }; } };
+})();

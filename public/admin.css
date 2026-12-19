@@ -24,6 +24,14 @@
 #t-facts dt{color:var(--muted)}
 #t-facts dd{margin:0;overflow-wrap:anywhere}
 #t-people .id strong{font-size:15px}
+#t-people .member{display:flex;align-items:center;gap:12px}
+#t-people .id{flex:1;min-width:0;overflow-wrap:anywhere}
+.owner{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.owner>div{min-width:0}
+.owner .dots,.member .dots{flex:none}
+#pdlg{width:min(480px,calc(100% - 32px))}
+#p-what{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
+.menu .hint{margin:0;padding-top:6px}
 #t-suspend{border-top:1px solid var(--line);padding-top:16px}
 @media (max-width:760px){
   .atable,.atable tbody{display:block}

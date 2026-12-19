@@ -97,8 +97,10 @@ function legalLinks(node) {
     const a = el("a", null, label); a.href = href; node.append(a);
   });
 }
+const BANNED = "This account has been banned." + (CFG.SUPPORT_EMAIL ? ` Email ${CFG.SUPPORT_EMAIL} if you think this is a mistake.` : "");
 const niceError = e => {
   const m = (e && e.message) || "";
+  if (/banned/i.test(m)) return BANNED;
   if (/invalid login/i.test(m)) return "That email and password don't match.";
   if (/already registered|already been registered/i.test(m)) return "There's already an account with that email. Try signing in.";
   if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox for the link.";
@@ -508,6 +510,11 @@ $("signout").onclick = async () => {
 // --------------------------------------------------------------------- data
 async function loadAccess() {
   const { data, error } = await sb.rpc("my_access");
+  if (!error && data && data.banned) {
+    await sb.auth.signOut({ scope: "local" });
+    setTimeout(() => say($("auth-msg"), BANNED, true), 0);   // after the sign-in form is shown
+    return false;
+  }
   if (!error && data) access = data;
   else if (error) offline(error);       // logs the details
   renderAccess();
@@ -953,6 +960,10 @@ function renderAccess() {
   if (a.suspended) {
     banner.hidden = false; $("subscribe").hidden = true;
     $("banner-text").textContent = SUSPENDED + (CFG.SUPPORT_EMAIL ? ` Email ${CFG.SUPPORT_EMAIL} if you think this is a mistake.` : "");
+    return;
+  }
+  if (a.free_for_life) {
+    $("plan").textContent = `Free for life, for up to ${plural(a.seats, "account")}.`; $("account-plan").hidden = true;
     return;
   }
   if (!a.billing_enabled) { $("plan").textContent = "Free while we're in testing."; return; }

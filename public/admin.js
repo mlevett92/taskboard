@@ -12,15 +12,18 @@ const size = b => b < 1048576 ? Math.ceil(b / 1024) + " KB" : b < 1073741824 ? (
 const STATUS = { active: "Paid", trialing: "Trial", past_due: "Payment failed", canceled: "Ended", unpaid: "Unpaid" };
 const planName = p => p === "free" ? "Free" : "Up to " + p.replace("team", "") + " people";
 const TABS = { teams: "Teams", errors: "Errors", activity: "Activity" };
-let sb, factor = null, page = 0, errors = [], open = null, seq = 0;
+const SIZES = [2, 8, 15, 20];                  // the paid plans are team2, team8...
+const paying = t => ["active", "trialing", "past_due"].includes(t.status);
+const payment = t => t.free_for_life ? (paying(t) ? "Free for life, but still paying in Stripe" : "Free for life") : paying(t) && t.ending ? "Paid, not renewing" : STATUS[t.status] || "Not paying";
+let sb, factor = null, page = 0, errors = [], open = null, seq = 0, chosen = null, billing = true;
 
 function say(node, text, bad) { node.textContent = text || ""; node.hidden = !text; node.classList.toggle("bad", !!bad); }
 const note = (t, bad) => say($("notice"), t, bad);
 const problem = e => e.code === "P0001" ? e.message : /fetch|network|load failed/i.test(e.message || "") ? "Couldn't reach the server. Check your connection and try again."
-  : /^(PGRST20[25]|42883)$/.test(e.code || "") ? "The database isn't ready for this page. Run supabase/migrations/012_admin.sql in Supabase." : "That didn't work. Please try again.";
+  : /^(PGRST20[25]|42883)$/.test(e.code || "") ? "The database isn't ready for this page. Run supabase/migrations/012_admin.sql, then 013_manage_accounts.sql, in Supabase." : "That didn't work. Please try again.";
 function gate(which) {
   $("boot").hidden = true; $("app").hidden = true; $("gate").hidden = false;
-  if ($("tdlg").open) $("tdlg").close();
+  ["pdlg", "tdlg"].forEach(id => { if ($(id).open) $(id).close(); });
   ["signin", "code-form", "denied"].forEach(id => { $(id).hidden = id !== which; });
   $("gate-out").hidden = which === "signin"; say($("gate-msg"), "");
 }
@@ -41,7 +44,9 @@ async function enter() {
   if (!data.admin) { gate("denied"); $("denied-who").textContent = session.user.email || ""; return; }
   if (!data.verified) return askCode();
   $("boot").hidden = true; $("gate").hidden = true; $("app").hidden = false;
-  route();
+  billing = data.billing;
+  await route();
+  if (billing === undefined) note("The menus next to people need one more database script. Run supabase/migrations/013_manage_accounts.sql in Supabase.", true);
 }
 $("signin").onsubmit = async e => {
   e.preventDefault(); say($("gate-msg"), "Signing in…");
@@ -81,7 +86,7 @@ $("code-form").onsubmit = async e => {
 };
 $("signout").onclick = $("gate-out").onclick = () => sb.auth.signOut();
 function clear() {
-  seq++; errors = []; open = null; page = 0; $("search").value = ""; note("");
+  seq++; errors = []; open = chosen = null; page = 0; $("search").value = ""; note("");
   ["teams", "errors", "activity", "t-people", "t-facts"].forEach(id => $(id).replaceChildren());
 }
 
@@ -128,8 +133,10 @@ async function loadTeams() {
   table($("teams"), [["Team"], ["Owner"], ["Size", "fit"], ["Plan", "fit"], ["Storage", "fit"], ["Last active", "fit"]], list.map(t => {
     const name = el("button", "link", t.name); name.type = "button"; name.onclick = () => showTeam(t);
     const first = el("div"); first.append(name); if (t.suspended_at) first.append(el("span", "mark hint", "Suspended " + day(t.suspended_at)));
-    return [first, two(t.owner_name, t.owner_email), two(plural(t.people, "person").replace("persons", "people"), plural(t.boards, "board")),
-      two(planName(t.plan), STATUS[t.status] || "Not paying"), size(t.storage), day(t.active_at)];
+    const owner = el("div", "owner");
+    owner.append(two(t.owner_name, t.owner_email + (t.owner_banned ? ", banned" : "")), ...dots(t, { id: t.owner_id, name: t.owner_name, email: t.owner_email, owner: true, banned: t.owner_banned, admin: t.owner_admin }));
+    return [first, owner, two(plural(t.people, "person").replace("persons", "people"), plural(t.boards, "board")),
+      two(planName(t.plan), payment(t)), size(t.storage), day(t.active_at)];
   }), "No teams found.");
   $("prev").hidden = !page; $("next").hidden = (page + 1) * 50 >= total;
 }
@@ -141,17 +148,19 @@ async function showTeam(t) {
   const more = await ask("admin_team", { team: t.id });
   if (!more) return;
   open = t; $("t-name").textContent = t.name;
-  const facts = [["Plan", `${planName(t.plan)}, ${(STATUS[t.status] || "not paying").toLowerCase()}`], ["Started", day(t.created_at)], ["Last active", day(t.active_at)],
+  const facts = [["Plan", `${planName(t.plan)}, ${payment(t)[0].toLowerCase() + payment(t).slice(1)}`], ["Started", day(t.created_at)], ["Last active", day(t.active_at)],
     ["Boards", t.boards], ["Tickets", more.tickets], ["Files", `${more.files}, using ${size(t.storage)}`], ["Open invitations", more.invites], ["Emails in the last day", more.emails_today]];
   if (more.current_period_end) facts.splice(1, 0, [more.cancel_at_period_end ? "Plan ends" : "Plan renews", day(more.current_period_end)]);
   $("t-facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", null, k), el("dd", null, String(v))]));
   $("t-people").replaceChildren(...(more.people || []).map(p => {
     const li = el("li", "member"), who = el("div", "id");
-    who.append(el("strong", null, p.name + (p.owner ? " (owner)" : "")), el("span", "hint", `${p.email}, joined ${day(p.joined_at)}`)); li.append(who); return li;
+    who.append(el("strong", null, p.name + (p.owner ? " (owner)" : "")), el("span", "hint", `${p.email}, joined ${day(p.joined_at)}`));
+    if (p.banned) who.append(el("span", "mark hint", "Banned"));
+    li.append(who, ...dots(t, p)); return li;
   }));
-  const off = !!t.suspended_at, paying = ["active", "trialing", "past_due"].includes(t.status);
+  const off = !!t.suspended_at;
   $("t-what").textContent = off ? `Suspended on ${day(t.suspended_at)}. Lifting it lets the team make changes again straight away.`
-    : "A suspended team can still read and download its work, but can't change anything or invite people." + (paying ? " Its plan keeps renewing until you cancel it in Stripe." : "");
+    : "A suspended team can still read and download its work, but can't change anything or invite people." + (paying(t) ? " Its plan keeps renewing until you cancel it in Stripe." : "");
   $("t-why-box").hidden = off; $("t-why").value = ""; say($("t-msg"), "");
   $("t-go").textContent = off ? "Lift the suspension" : "Suspend team"; $("t-go").classList.toggle("danger", !off); $("t-go").disabled = false;
   $("tdlg").showModal();
@@ -167,6 +176,97 @@ $("t-suspend").onsubmit = async e => {
   if (error) return say($("t-msg"), problem(error), true);
   const name = open.name; $("tdlg").close(); await loadTeams();
   note(suspend ? `${name} is suspended.` : `${name} can make changes again.`);
+};
+
+// ------------------------------------------------- the three dots next to a person
+// Plans belong to teams, so only the owner's menu has the plan choices.
+function dots(t, p) {
+  if (!p.id) return [];                      // 013_manage_accounts.sql hasn't been run
+  const b = el("button", "dots"), icon = el("span", null, "⋯"); icon.setAttribute("aria-hidden", "true");
+  b.type = "button"; b.title = "Account options"; b.append(icon, el("span", "sr", `Options for ${p.name || p.email}`));
+  b.popoverTargetElement = $("p-menu");
+  b.onclick = () => {                        // runs just before the browser opens the menu
+    const menu = $("p-menu");
+    if (menu.matches(":popover-open")) { if (menu.from === b) return; menu.hidePopover(); }
+    menu.from = b; (b.closest("dialog") || document.body).append(menu);   // a menu outside an open dialog can't be clicked
+    fillMenu(menu, t, p);
+    const at = b.getBoundingClientRect(), above = at.bottom + 230 > innerHeight && at.top > 230;
+    menu.style.right = Math.max(8, document.documentElement.clientWidth - at.right) + "px";
+    menu.style.top = above ? "auto" : at.bottom + 4 + "px"; menu.style.bottom = above ? innerHeight - at.top + 4 + "px" : "auto";
+  };
+  return [b];
+}
+["scroll", "resize", "hashchange"].forEach(e => addEventListener(e, () => { if ($("p-menu").matches(":popover-open")) $("p-menu").hidePopover(); }, true));
+const people = t => Math.max(t.people, 1);
+const freeSizes = t => SIZES.filter(n => n >= people(t) && !(t.free_for_life && t.plan === "team" + n && !paying(t)));
+// What a team can be moved down to: [plan, wording].
+function lower(t) {
+  if (t.free_for_life) return paying(t) ? [] : [["free", "Free plan"]];
+  if (!paying(t)) return [];
+  const now = +t.plan.replace("team", "");
+  return [...(t.ending ? [] : [["free", "Free plan, when the year they've paid for ends"]]), ...SIZES.filter(n => n < now && n >= people(t)).reverse().map(n => ["team" + n, `Up to ${n} people, from now`])];
+}
+function fillMenu(menu, t, p) {
+  const item = (what, words, off) => { const b = el("button", what === "delete" ? "danger" : "", words); b.type = "button"; b.dataset.do = what; b.disabled = !!off; b.onclick = () => { menu.hidePopover(); confirmChange(what, t, p); }; return b; };
+  const plan = p.owner ? [item("free", t.free_for_life ? "Change free-for-life size" : "Make free for life", !freeSizes(t).length), item("downgrade", "Downgrade plan", !lower(t).length)] : [];
+  menu.replaceChildren(...plan, item(p.banned ? "unban" : "ban", p.banned ? "Lift ban" : "Ban account", p.admin), item("delete", "Delete account", p.admin));
+  if (!p.owner) menu.append(el("p", "hint", "The plan belongs to the team. Change it from the owner's menu."));
+  if (p.admin) menu.append(el("p", "hint", "Site admins can't be banned or deleted here."));
+}
+function confirmChange(what, t, p) {
+  chosen = { what, t, p }; note("");
+  const who = p.name || p.email, others = t.people - 1, later = billing === false ? ["Payments are switched off, so every team has the largest plan for now. This counts once you switch them on."] : [];
+  const options = what === "free" ? freeSizes(t).map(n => ["team" + n, `Up to ${n} people`]) : what === "downgrade" ? lower(t) : [];
+  const [title, go, lines] = {
+    free: [`Make ${t.name} free for life?`, "Make free for life", ["The whole team gets this plan and never pays for it.", ...(paying(t) ? ["Their Stripe plan is cancelled straight away. Nothing is refunded: do that in Stripe if you want to."] : []), ...later]],
+    downgrade: [`Downgrade ${t.name}?`, "Downgrade", [...(t.free_for_life ? ["The team goes back to the free plan straight away."] : ["Nothing is refunded. A smaller size starts now and costs less from the next renewal."]),
+      "Nothing is deleted, but boards over the smaller plan's limit can't be changed.", ...later]],
+    ban: [`Ban ${who}?`, "Ban account", ["They're signed out, and can't sign in or sign up again with this email address.", "Nothing is deleted, and you can lift the ban later.",
+      ...(p.owner ? [...(others ? ["The rest of the team can carry on, but nobody can manage it. To stop the whole team, suspend it instead."] : []), ...(paying(t) ? ["Their plan keeps renewing until you cancel it in Stripe."] : [])] : [])]],
+    unban: [`Lift the ban on ${who}?`, "Lift ban", ["They can sign in again, and everything is as they left it."]],
+    delete: [`Delete ${who}'s account?`, "Delete account", [...(p.owner ? [`The whole team goes too: ${t.name}, with ${plural(t.boards, "board")} and every ticket and file.`,
+      ...(others ? [`${others === 1 ? "1 other person loses" : `${others} other people lose`} access to that work.`] : []), ...(paying(t) ? ["Their Stripe plan is cancelled straight away. Nothing is refunded."] : [])] : ["Their boards and tickets stay with the team."]), "This can't be undone."]],
+  }[what];
+  $("p-title").textContent = title; $("p-what").replaceChildren(...lines.map(l => el("li", null, l)));
+  $("p-size-box").hidden = !options.length; $("p-size").replaceChildren(...options.map(([v, words]) => { const o = el("option", null, words); o.value = v; return o; }));
+  if (what === "free" && options.some(([v]) => v === t.plan)) $("p-size").value = t.plan;
+  $("p-email-box").hidden = what !== "delete"; $("p-email-label").textContent = `Type ${p.email} to confirm`; $("p-email").value = "";
+  $("p-why").value = ""; say($("p-msg"), "");
+  $("p-go").textContent = go; $("p-go").disabled = false; $("p-go").classList.toggle("danger", what === "delete" || what === "ban");
+  $("pdlg").showModal();
+}
+$("p-close").onclick = () => $("pdlg").close();
+$("pdlg").addEventListener("cancel", e => { if ($("p-go").disabled) e.preventDefault(); });   // wait for the answer
+// Changes that involve Stripe or a login go through a server function.
+async function onServer(body) {
+  const { error } = await sb.functions.invoke("admin-account", { method: "POST", body });
+  if (!error) return "";
+  let words = ""; try { words = (await error.context.json()).error; } catch (_) {}
+  return words || "The admin-account function couldn't be reached. Check it's deployed in Supabase, then reload this page to see whether the change was made.";
+}
+$("p-form").onsubmit = async e => {
+  e.preventDefault();
+  if ($("p-go").disabled) return;
+  const { what, t, p } = chosen, why = $("p-why").value.trim(), plan = $("p-size").value;
+  if (what === "delete" && $("p-email").value.trim().toLowerCase() !== p.email.toLowerCase()) { $("p-email").focus(); return say($("p-msg"), "That isn't the account's email address.", true); }
+  if (what !== "unban" && !why) { $("p-why").focus(); return say($("p-msg"), "Give a reason, so there's a record of why.", true); }
+  $("p-go").disabled = $("p-close").disabled = true; say($("p-msg"), "Working…");
+  let bad;
+  if (what === "delete") bad = await onServer({ action: "delete", person: p.id, email: $("p-email").value, why });
+  else if (what !== "ban" && what !== "unban" && paying(t)) bad = await onServer({ action: what, team: t.id, plan, why });
+  else {
+    const { error } = what === "ban" || what === "unban" ? await sb.rpc("admin_ban", { person: p.id, ban: what === "ban", why })
+      : await sb.rpc("admin_set_plan", { team: t.id, new_plan: what === "free" ? plan : null, why });
+    if (error && error.code === "42501") { $("p-close").disabled = false; return enter(); }
+    bad = error ? problem(error) : "";
+  }
+  $("p-go").disabled = $("p-close").disabled = false;
+  if (bad) return say($("p-msg"), bad, true);
+  const who = p.name || p.email, slow = paying(t) ? " Stripe can take a minute to show here." : "";
+  $("pdlg").close(); if ($("tdlg").open) $("tdlg").close();
+  await loadTeams();
+  note({ free: `${t.name} is free for life.` + slow, downgrade: `${t.name} has been downgraded.` + slow, ban: `${who} is banned.`, unban: `${who} can sign in again.`, delete: `${who}'s account is deleted.` }[what]);
+  $("heading").focus();
 };
 
 async function loadErrors() { const list = await ask("admin_errors"); if (list) { errors = list; paintErrors(); } }

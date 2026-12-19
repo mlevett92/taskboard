@@ -12,15 +12,16 @@ for (const [k, v] of Object.entries({
 // deno-lint-ignore-file no-explicit-any
 type Row = Record<string, any>;
 let db: Record<string, Row[]>, stripeData: Record<"customers" | "sessions" | "subs" | "refunds", Row[]>;
+let isAdmin = true, deleted: string[] = [], notes: any[] = [];
 let n = 0, clock = 0, fail = "", unknown: string[] = [];
 const answers = new Map<string, Row>();   // replies already given, by idempotency key
 const PRICE: Row = { p2: 199, p8: 499 };
 
 function reset() {
-  fail = ""; answers.clear(); clock = Math.floor(Date.now() / 1000) - 60;
+  isAdmin = true; deleted = []; notes = []; fail = ""; answers.clear(); clock = Math.floor(Date.now() / 1000) - 60;
   db = {
     plans: [{ id: "team2", seats: 2, price_pence: 199, stripe_price_id: "p2" }, { id: "team8", seats: 8, price_pence: 499, stripe_price_id: "p8" }],
-    teams: [{ id: "T", name: "Acme", owner_id: "U" }], team_members: [{ team_id: "T", user_id: "U" }], team_invites: [], subscriptions: [],
+    teams: [{ id: "T", name: "Acme", owner_id: "U" }], team_members: [{ team_id: "T", user_id: "U" }], team_invites: [], subscriptions: [], banned_people: [], site_admins: [],
   };
   stripeData = { customers: [], sessions: [], subs: [], refunds: [] };
 }
@@ -29,9 +30,18 @@ const bad = (code: string, status = 400) => reply({ error: { type: "invalid_requ
 
 function database(url: URL, method: string, body: any, headers: Headers) {
   if (url.pathname === "/auth/v1/user") return reply({ id: "U", email: "ann@x.com" });
-  if (url.pathname.startsWith("/auth/v1/admin/users/")) { db.teams = []; db.subscriptions = []; return reply({}); }
+  if (url.pathname.startsWith("/auth/v1/admin/users/")) {
+    const id = url.pathname.split("/").pop(); if (method === "GET") return id === "gone" ? reply({ msg: "not found" }, 404) : reply({ id, email: `${id}@x.com`.toLowerCase() });
+    if (db.teams.some((t) => t.owner_id === id)) { db.teams = []; db.subscriptions = []; }
+    deleted.push(id!); return reply({});
+  }
   if (url.pathname.startsWith("/storage/")) return reply([]);
-  if (url.pathname.startsWith("/rest/v1/rpc/")) return reply(null, 204);
+  if (url.pathname === "/rest/v1/rpc/my_admin") return reply({ admin: true, verified: isAdmin });
+  if (url.pathname.startsWith("/rest/v1/rpc/")) {
+    const name = url.pathname.split("/").pop()!; notes.push([name, body.what ?? body.new_plan, body.about_what]);
+    if (name === "set_free_plan") { if (body.new_plan === "team2") return reply({ code: "P0001", message: "That size is too small." }, 400); db.teams[0].free_plan = body.new_plan; }
+    return reply(null, 204);
+  }
   const table = url.pathname.replace("/rest/v1/", ""), rows = db[table];
   const hits = rows.filter((r) => [...url.searchParams].every(([k, v]) =>
     v.startsWith("eq.") ? String(r[k]) === v.slice(3) : v === "is.null" ? r[k] == null : true));
@@ -70,7 +80,8 @@ function stripeApi(url: URL, method: string, form: URLSearchParams, headers: Hea
   if (kind === "subscriptions") {
     const x = d.subs.find((x) => x.id === a); if (!x) return bad("resource_missing", 404);
     if (method === "DELETE") { if (x.status === "canceled") return bad("resource_missing", 404); x.status = "canceled"; }
-    if (method === "POST") x.items.data[0].price = { id: form.get("items[0][price]"), unit_amount: PRICE[form.get("items[0][price]")!] };
+    if (method === "POST" && form.get("cancel_at_period_end")) x.cancel_at_period_end = true;
+    else if (method === "POST") x.items.data[0].price = { id: form.get("items[0][price]"), unit_amount: PRICE[form.get("items[0][price]")!] };
     return reply(x);
   }
   if (kind === "invoices") { const x = d.subs.find((x) => x.latest_invoice === a)!; return reply({ id: a, amount_paid: x.paid, payment_intent: `pi_${x.id}` }); }
@@ -97,7 +108,9 @@ globalThis.fetch = async (input: any, init?: any) => {
 const handlers: Record<string, (r: Request) => Promise<Response>> = {};
 let loading = "";
 Object.defineProperty(Deno, "serve", { configurable: true, value: (h: any) => { handlers[loading] = h; } });
-for (loading of ["create-checkout", "stripe-webhook", "delete-account"]) await import(`${root}${loading}/index.ts`);
+for (loading of ["create-checkout", "stripe-webhook", "delete-account", "admin-account"]) {
+  try { await import(`${root}${loading}/index.ts`); } catch (e) { if (loading !== "admin-account") throw e; }  // older copies don't have it
+}
 const { stripe } = await import(`${root}_shared/shared.ts`);
 const log = console.error; console.error = () => {}; console.warn = () => {};
 
@@ -208,6 +221,49 @@ await test("deleting the account closes open payment pages", async () => {
 await test("and ends a plan we hadn't heard about yet", async () => {
   pay((await open()).url); const r = await call("delete-account");
   return r.ok && live().length === 0;
+});
+const manage = (body: Row) => call("admin-account", { why: "Because", ...body });
+const paying = async () => { const a = pay((await open("team8")).url)!; await told(a); return a; };
+await test("admin: refused without the second step, or without a reason", async () => {
+  await paying(); isAdmin = false; const a = await manage({ action: "delete", person: "U", email: "u@x.com" }); isAdmin = true;
+  const b = await manage({ action: "delete", person: "U", email: "u@x.com", why: " " });
+  return a.status === 403 && b.status === 400 && !deleted.length && live().length === 1;
+});
+await test("admin: a banned person can't use any of it", async () => {
+  db.banned_people = [{ user_id: "U" }];
+  return (await open()).status === 401 && (await call("delete-account")).status === 401 && (await manage({ action: "free", team: "T", plan: "team8" })).status === 401;
+});
+await test("admin: deleting an owner ends the plan and takes the team", async () => {
+  await paying(); const r = await manage({ action: "delete", person: "U", email: " U@X.com " });
+  return r.ok && live().length === 0 && deleted.join() === "U" && !db.teams.length && notes.some((x) => x[1] === "Deleted an account" && x[2] === "u***@x.com, with the team Acme");
+});
+await test("admin: deleting a member leaves the team and its plan alone", async () => {
+  await paying(); const r = await manage({ action: "delete", person: "M", email: "m@x.com" });
+  return r.ok && deleted.join() === "M" && live().length === 1 && db.teams.length === 1;
+});
+await test("admin: the wrong email, an admin, or someone already gone isn't deleted", async () => {
+  db.site_admins = [{ user_id: "BOSS" }];
+  const a = await manage({ action: "delete", person: "U", email: "other@x.com" }), b = await manage({ action: "delete", person: "BOSS", email: "boss@x.com" }), c = await manage({ action: "delete", person: "gone", email: "x" });
+  return a.status === 400 && b.status === 409 && c.status === 404 && !deleted.length;
+});
+await test("admin: if Stripe can't end the plan, nothing is deleted", async () => {
+  await paying(); fail = "DELETE /v1/subscriptions"; const r = await manage({ action: "delete", person: "U", email: "u@x.com" });
+  return r.status === 500 && !deleted.length && db.teams.length === 1;
+});
+await test("admin: free for life gives the plan, then stops the payments", async () => {
+  await paying(); const small = await manage({ action: "free", team: "T", plan: "team2" }); const before = live().length;
+  fail = "DELETE /v1/subscriptions"; const first = await manage({ action: "free", team: "T", plan: "team8" }); fail = "";
+  const again = await manage({ action: "free", team: "T", plan: "team8" }); const buy = await open();
+  return small.status === 400 && before === 1 && first.status === 502 && again.ok && live().length === 0 && db.teams[0].free_plan === "team8" && buy.status === 409;
+});
+await test("admin: downgrading to free keeps the plan until the year ends", async () => {
+  const a = await paying(); const r = await manage({ action: "downgrade", team: "T", plan: "free" }); await tell("customer.subscription.updated", { id: a.id });
+  return r.ok && live().length === 1 && record().cancel_at_period_end === true && record().plan === "team8";
+});
+await test("admin: downgrading to a smaller plan, but never a bigger one or too small", async () => {
+  const a = await paying(); db.team_members = ["U", "M", "N"].map((user_id) => ({ team_id: "T", user_id })); const tight = await manage({ action: "downgrade", team: "T", plan: "team2" });
+  db.team_members.pop(); const same = await manage({ action: "downgrade", team: "T", plan: "team8" }), r = await manage({ action: "downgrade", team: "T", plan: "team2" }); await tell("customer.subscription.updated", { id: a.id });
+  return tight.status === 409 && same.status === 400 && r.ok && record().plan === "team2" && live().length === 1;
 });
 reset();
 check("a forged message from Stripe is refused", (await handlers["stripe-webhook"](new Request("https://fn.test", { method: "POST", headers: { "stripe-signature": "t=1,v1=00" }, body: "{}" }))).status === 400);

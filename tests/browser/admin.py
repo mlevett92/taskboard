@@ -28,8 +28,8 @@ enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip
 cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*'}
 S = {}
 def reset(**extra):
-    S.clear(); S.update(admin=True, factors=[], fail={}, reports=[], log=[], lapsed=False, need_code=False, site_admin=False, suspended=False, password=None)
-    S['teams'] = [dict(id=f'00000000-0000-4000-8000-{i:012d}', name=n, owner_name=o, owner_email=e, people=p, boards=b, plan=plan, status=st, storage=sz, created_at=now(200), active_at=now(i), suspended_at=None)
+    S.clear(); S.update(admin=True, factors=[], fail={}, reports=[], log=[], lapsed=False, need_code=False, site_admin=False, suspended=False, password=None, sent=[], bob=False, banned=False, free=False, billing=True)
+    S['teams'] = [dict(id=f'00000000-0000-4000-8000-{i:012d}', name=n, owner_name=o, owner_email=e, people=p, boards=b, owner_id=f'owner{i}', owner_banned=False, owner_admin=False, free_for_life=False, ending=False, plan=plan, status=st, storage=sz, created_at=now(200), active_at=now(i), suspended_at=None)
         for i, (n, o, e, p, b, plan, st, sz) in enumerate([('Acme Design', 'Ann Price', 'ann@acme.example', 4, 6, 'team8', 'active', 73400320),
             ('<img src=x onerror=document.title="hacked">', 'Mallory', 'mallory@example.com', 1, 1, 'free', None, 0),
             ('A team with a long name that has to wrap on to another line somewhere', 'Bartholomew Featherstonehaugh', 'bartholomew.featherstonehaugh@long-company-name.example', 20, 48, 'team20', 'past_due', 8589934592)])]
@@ -67,19 +67,29 @@ def api(route):
         return done(user())
     ok = S['admin'] and level(route) == 'aal2' and not S['lapsed']
     if name == 'report_error': S['reports'].append(sent); return route.fulfill(status=204, headers=cors)
-    if name == 'my_admin': return done(dict(admin=S['admin'], verified=ok))
+    if name == 'my_admin': return done(dict(admin=S['admin'], verified=ok, **({} if S['billing'] is None else dict(billing=S['billing']))))
     if name.startswith('admin_') and not ok: return done(dict(code='42501', message='Only site admins can do that.'), 403)
     if name == 'admin_teams':
         hits = [t for t in S['teams'] if sent['search'].lower() in (t['name'] + t['owner_email']).lower()]
         return done([dict(t, total=len(hits)) for t in hits])
-    if name == 'admin_team': return done(dict(people=[dict(name='Ann Price', email='ann@acme.example', joined_at=now(200), owner=True), dict(name='Bob', email='bob@acme.example', joined_at=now(90), owner=False)], tickets=214, files=31, invites=1, emails_today=12, current_period_end=now(-160), cancel_at_period_end=False))
+    if name == 'admin_team': return done(dict(people=[dict(id='owner0', name='Ann Price', email='ann@acme.example', joined_at=now(200), owner=True, banned=S['teams'][0]['owner_banned'], admin=False), dict(id='bob', name='Bob', email='bob@acme.example', joined_at=now(90), owner=False, banned=S['bob'], admin=False), dict(id='boss', name='Mike', email='mike@example.com', joined_at=now(80), owner=False, banned=False, admin=True)], tickets=214, files=31, invites=1, emails_today=12, current_period_end=now(-160), cancel_at_period_end=False))
     if name == 'admin_suspend':
         t = next(t for t in S['teams'] if t['id'] == sent['team']); t['suspended_at'] = now() if sent['suspend'] else None
         S['log'].insert(0, dict(admin_email='mike@example.com', action='Suspended a team' if sent['suspend'] else 'Lifted a suspension', about=t['name'], reason=sent['why'], created_at=now())); return route.fulfill(status=204, headers=cors)
+    if name in ('admin_ban', 'admin_set_plan', 'admin-account'):
+        S['sent'].append((name, sent))
+        if name == 'admin_ban':
+            if sent['person'] == 'bob': S['bob'] = sent['ban']
+            else: next(t for t in S['teams'] if t['owner_id'] == sent['person'])['owner_banned'] = sent['ban']
+        elif name == 'admin_set_plan': next(t for t in S['teams'] if t['id'] == sent['team']).update(plan=sent['new_plan'] or 'free', free_for_life=bool(sent['new_plan']))
+        elif sent['action'] == 'delete': S['teams'] = [t for t in S['teams'] if t['owner_id'] != sent['person']]
+        elif sent['action'] == 'free': next(t for t in S['teams'] if t['id'] == sent['team']).update(plan=sent['plan'], free_for_life=True, status='canceled')
+        else: next(t for t in S['teams'] if t['id'] == sent['team']).update(ending=sent['plan'] == 'free')
+        return done(dict(ok=True)) if name == 'admin-account' else route.fulfill(status=204, headers=cors)
     if name == 'admin_errors': return done(sorted(S['errors'], key=lambda e: e['fixed_at'] is not None))
     if name == 'admin_fix_error': next(e for e in S['errors'] if e['id'] == sent['report'])['fixed_at'] = now() if sent['fixed'] else None; return route.fulfill(status=204, headers=cors)
     if name == 'admin_activity': return done(S['log'])
-    if name == 'my_access': return done(dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user()['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=not S['suspended'], status=None, suspended=S['suspended'], site_admin=S['site_admin']))
+    if name == 'my_access': return done(dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user()['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=not S['suspended'], status=None, suspended=S['suspended'], site_admin=S['site_admin'], banned=S['banned'], free_for_life=S['free']))
     if name == 'my_boards': return done([dict(id=BOARD, name='Work', created_at=now(9), last_activity=now(1), total=0, backlog=0, todo=0, doing=0, review=0, done=0, can_edit=not S['suspended'], can_delete=True, colour='blue', archived=0)])
     done([])
 
@@ -131,9 +141,38 @@ with sync_playwright() as p:
     look('code'); code('123456'); page.wait_for_selector('#app:not([hidden])')
     page.click('#signout'); page.wait_for_selector('#signin'); check('signing out clears the page', page.evaluate('document.querySelector("#teams").childElementCount+document.querySelector("#activity").childElementCount') == 0)
 
+    # the three dots next to a person
+    reset(); page = opened(); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); code('123456'); page.wait_for_selector('#teams tbody tr')
+    def menu(where, n=0): page.locator(where + ' .dots').nth(n).click(); page.wait_for_selector('#p-menu:popover-open'); return page.locator('#p-menu button').all_inner_texts()
+    def pick(what): page.click(f'#p-menu [data-do={what}]'); page.wait_for_selector('#pdlg[open]'); return page.inner_text('#p-form')
+    def go(why='Because', email=None):
+        if email: page.fill('#p-email', email)
+        page.fill('#p-why', why); page.click('#p-go')
+    items = menu('#teams'); look('menu'); check('an owner has all four choices', items == ['Make free for life', 'Downgrade plan', 'Ban account', 'Delete account'])
+    page.locator('#teams .dots').nth(1).dispatch_event('click'); page.wait_for_selector('#p-menu:popover-open'); check('other dots move the menu, and a team on the free plan has nothing to downgrade', page.is_disabled('#p-menu [data-do=downgrade]') and page.is_enabled('#p-menu [data-do=free]'))
+    page.locator('#teams .dots').nth(1).click(); page.wait_for_timeout(150); check('the same dots close it', not page.is_visible('#p-menu'))
+    menu('#teams', 1); text = pick('free'); check('free for life offers every size that fits', page.locator('#p-size option').count() == 4 and 'Stripe' not in text); go(''); said('#p-msg', 'Give a reason'); page.select_option('#p-size', 'team8'); go(); said('#notice', 'is free for life')
+    check('a team that is not paying is changed in the database alone', S['sent'] == [('admin_set_plan', dict(team=S['teams'][1]['id'], new_plan='team8', why='Because'))] and 'Free for life' in page.inner_text('#teams')); S['sent'].clear()
+    menu('#teams', 1); pick('downgrade'); go(); said('#notice', 'downgraded'); check('and can be put back', S['sent'][0][1]['new_plan'] is None and not S['teams'][1]['free_for_life']); S['sent'].clear()
+    menu('#teams'); text = pick('downgrade'); check('a paying team can drop to a size that still fits, or free later', page.locator('#p-size option').all_inner_texts() == ["Free plan, when the year they've paid for ends"] and 'Nothing is refunded' in text); go(); said('#notice', 'downgraded')
+    check('through Stripe', S['sent'][0] == ('admin-account', dict(action='downgrade', team=S['teams'][0]['id'], plan='free', why='Because')) and 'Paid, not renewing' in page.inner_text('#teams')); S['sent'].clear()
+    menu('#teams'); text = pick('free'); look('free'); check('free for life warns that the Stripe plan ends', 'cancelled straight away' in text and page.locator('#p-size').input_value() == 'team8'); page.click('#p-close')
+    page.click('#teams .link >> nth=0'); page.wait_for_selector('#tdlg[open]'); items = menu('#t-people', 1); look('member-menu'); check('a member can only be banned or deleted', items == ['Ban account', 'Delete account'] and "owner's menu" in page.inner_text('#p-menu'))
+    pick('ban'); look('ban'); go('Abuse'); said('#notice', 'Bob is banned'); check('banning', S['sent'] == [('admin_ban', dict(person='bob', ban=True, why='Abuse'))]); S['sent'].clear()
+    page.click('#teams .link >> nth=0'); page.wait_for_selector('#tdlg[open]'); check('a banned person is marked', 'Banned' in page.inner_text('#t-people')); items = menu('#t-people', 1); pick('unban'); page.click('#p-go'); said('#notice', 'Bob can sign in again'); check('and the ban can be lifted', items[0] == 'Lift ban' and S['bob'] is False); S['sent'].clear()
+    page.click('#teams .link >> nth=0'); page.wait_for_selector('#tdlg[open]'); menu('#t-people', 2); check('a site admin cannot be banned or deleted', page.is_disabled('#p-menu [data-do=ban]') and page.is_disabled('#p-menu [data-do=delete]')); page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    check('Escape closes the menu before the team', page.is_visible('#tdlg')); page.click('#t-close')
+    menu('#teams'); text = pick('delete'); look('delete'); check('deleting an owner says what goes', all(w in text for w in ['Acme Design, with 6 boards', '3 other people lose', 'Stripe plan is cancelled', "can't be undone"]))
+    go('Asked to', 'bob@acme.example'); said('#p-msg', "isn't the account's email"); check('and needs their email address typed', not S['sent'])
+    S['fail']['admin-account'] = (dict(error='Try later.'), 500); go('Asked to', 'ann@acme.example'); said('#p-msg', 'Try later.'); S['fail'].clear(); check('a problem is shown and nothing is lost', page.input_value('#p-why') == 'Asked to')
+    page.route('**/functions/v1/admin-account', lambda r: r.abort()); page.click('#p-go'); said('#p-msg', "Check it's deployed"); page.unroute('**/functions/v1/admin-account')
+    page.click('#p-go'); said('#notice', "Ann Price's account is deleted"); check('deleting', S['sent'] == [('admin-account', dict(action='delete', person='owner0', email='ann@acme.example', why='Asked to'))] and page.locator('#teams tbody tr').count() == 2)
+    S['lapsed'] = True; menu('#teams'); pick('ban'); go(); page.wait_for_selector('#code-form:not([hidden])'); check('a lapsed second step asks for a code here too', not page.is_visible('#pdlg'))
+    reset(billing=None); S['teams'] = [{k: v for k, v in t.items() if not k.startswith('owner_') or k in ('owner_name', 'owner_email')} for t in S['teams']]; page = opened(); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); code('123456'); said('#notice', '013_manage_accounts.sql'); check('says if the newer script is missing', page.locator('.dots').count() == 0)
+
     for name, ctx in (('phone', dict(viewport=dict(width=390, height=844))), ('phonedark', dict(viewport=dict(width=390, height=844), color_scheme='dark')), ('dark', dict(color_scheme='dark'))):
         reset(); page = opened(**ctx); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); look(name + '-setup'); code('123456'); page.wait_for_selector('#teams tbody tr'); look(name + '-teams')
-        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); page.click('#t-close'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors')
+        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); menu('#t-people', 1); look(name + '-menu'); pick('delete'); look(name + '-delete'); page.click('#p-close'); page.click('#t-close'); menu('#teams', 1); look(name + '-ownermenu'); page.keyboard.press('Escape'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors')
 
     # the main website
     def main(path=''):
@@ -149,6 +188,9 @@ with sync_playwright() as p:
     page.evaluate("dispatchEvent(new ErrorEvent('error', { message: 'from an extension', filename: 'chrome-extension://x/y.js', lineno: 1, colno: 1 }))"); page.wait_for_timeout(200); check('faults in browser extensions are not', len(S['reports']) == n + 1)
     reset(fail=dict(token=(dict(code='invalid_credentials', error_code='invalid_credentials', msg='Invalid login credentials'), 400))); page = opened(''); page.wait_for_selector('#auth:not([hidden])'); page.fill('#email', 'a@x.com'); page.fill('#password', 'wrongpass1'); page.click('#auth-submit'); said('#auth-msg', "don't match"); check('a wrong password is not an error report', not S['reports'])
     reset(suspended=True); page = main(); check('a suspended team is told, and who to ask', 'has been suspended' in page.inner_text('#banner') and 'help@example.com' in page.inner_text('#banner') and not page.is_visible('#subscribe')); look('suspended')
+    reset(free=True); page = main(); page.goto(URL + '#/account/plan'); said('#plan', 'Free for life'); check('a free-for-life team sees so, with nothing to pay', not page.is_visible('#subscribe'))
+    reset(banned=True); page = opened(''); page.wait_for_selector('#auth:not([hidden])'); page.fill('#email', 'mike@example.com'); page.fill('#password', 'password123'); page.click('#auth-submit'); said('#auth-msg', 'has been banned'); check('a banned person is signed out and told', not page.is_visible('.bcard') and 'help@example.com' in page.inner_text('#auth-msg'))
+    reset(fail=dict(token=(dict(code='user_banned', error_code='user_banned', msg='User is banned'), 400))); page = opened(''); page.wait_for_selector('#auth:not([hidden])'); page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit'); said('#auth-msg', 'has been banned'); check('and told why when they try to sign in', True)
     reset(need_code=True, factors=[dict(id='f1', friendly_name='x', factor_type='totp', status='verified', created_at=now(), updated_at=now())]); t = login('aal1')
     page = opened(f"#access_token={t['access_token']}&refresh_token=r&expires_in=3600&expires_at={t['expires_at']}&token_type=bearer&type=recovery"); page.wait_for_selector('#newpw-form:not([hidden])')
     page.fill('#newpw', 'newpassword1'); page.click('#newpw-form button'); page.wait_for_selector('#newpw-code'); said('#newpw-msg', '6-digit code'); page.fill('#newpw-code', '123456'); page.click('#newpw-form button'); page.wait_for_selector('.bcard')

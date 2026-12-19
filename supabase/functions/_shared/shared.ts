@@ -51,7 +51,11 @@ export async function getUser(req: Request) {
   const client = callerClient(req);
   if (!client || !token) return null;
   const { data, error } = await client.auth.getUser(token);
-  return error ? null : data.user;
+  if (error) return null;
+  // A sign-in can outlast a ban by up to an hour, so check here too.
+  const { data: ban, error: banError } = await admin.from("banned_people").select("user_id").eq("user_id", data.user.id).maybeSingle();
+  if (banError) throw banError;
+  return ban ? null : data.user;
 }
 
 // The team this person owns, or null. Only owners deal with payments.

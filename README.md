@@ -14,7 +14,7 @@ While payments are switched off, every team has the largest plan for free.
 
 - `public/` is the website (plain HTML, CSS and JavaScript, no build step).
 - `supabase/schema.sql` creates the database and its security rules (new projects).
-- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports.
+- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports, `013_manage_accounts.sql` adds banning people and free-for-life plans.
 - `supabase/functions/` holds the small server programs for invitations, notification emails, payments and account deletion.
 
 Costs while testing: £0. Payments stay switched off until you turn them on (Part 4).
@@ -38,6 +38,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `010_bin.sql` adds the bin. Boards can't be deleted until it has been run.
    - `011_email_limits.sql` limits how many invitations and emails can be sent. Deploy `invite-member` again too if you had already deployed it.
    - `012_admin.sql` is needed for the admin page and error reports. Then follow "The admin page" below. Deploy `create-checkout` again if you had already deployed it.
+   - `013_manage_accounts.sql` is needed for the three-dot menus on the admin page. Run it before deploying any function: they all check for banned people now. Deploy `admin-account`, and deploy again any you had already deployed.
 3. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key into `public/config.js`.
    The anon key is meant to be public. The database rules in step 2 are what keep each team's tickets private.
 4. Open **Authentication > Sign In / Providers > Email** and set the minimum password length to **8**. Keep "Confirm email" switched on.
@@ -51,6 +52,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    supabase secrets set SITE_URL=https://tickets.example.com
    supabase functions deploy invite-member
    supabase functions deploy delete-account
+   supabase functions deploy admin-account
    ```
 
    You can change the wording in **Authentication > Emails > Invite user**. `{{ .Data.invited_to }}` is the team's name. The link in the email stops working after the time set in Supabase (a day by default), but the invitation itself lasts 14 days. After the link ends, the person can use **Forgot password** with that address, or the owner can press **Send again**.
@@ -91,7 +93,13 @@ It should say one row was added. **Then open `/admin.html`, sign in and set up a
 - To remove an admin: `delete from site_admins where user_id = (select id from auth.users where email = 'you@example.com');`
 - If an admin loses their phone: `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');` They set up a new app the next time they open the admin page, so do this only when they're ready to.
 - Codes need **Authentication > Multi-Factor** to allow app codes (TOTP) in Supabase. It's on unless you've turned it off.
-- Admins can't see board names, tickets, comments or files, and can't change plans or payments. The person who owns the Supabase project can still see everything there.
+- Admins can't see board names, tickets, comments or files. The person who owns the Supabase project can still see everything there.
+- The three dots next to a person have these choices. Each asks for a reason and is listed under **Activity**. Plans belong to teams, so only the owner's menu has the first two.
+  - **Make free for life** gives the team a plan of the size you choose, for nothing. If they were paying, their Stripe plan is cancelled at once. To end it, choose **Downgrade plan**.
+  - **Downgrade plan** moves a paying team to a smaller size now, or to the free plan when their year ends. It never refunds anything, and never deletes anything.
+  - **Ban account** signs the person out and stops them signing in, or signing up again with the same email address. It can be lifted. Their team carries on, so suspend the team to stop all of it. A banned person can't delete their own account, so do it for them if they ask.
+  - **Delete account** can't be undone. An owner's whole team goes too, including everyone else's work in it, and its Stripe plan is cancelled without a refund. This needs the `admin-account` function, and so does any plan change for a team that's paying.
+- Site admins can't be banned or deleted from the page. Remove them as an admin first.
 - A suspended team can read and download its work, but not change it, invite people or choose a plan. Its people can still leave or delete their accounts. A paid plan keeps renewing, so cancel it in Stripe if you don't want to charge them.
 - Error reports hold the message, which part of the site it was, the browser, and which signed-in people it affected. Anything in quotation marks, email addresses and IDs are removed. They're deleted 30 days after the error last happened.
 

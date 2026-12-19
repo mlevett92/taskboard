@@ -84,6 +84,20 @@
   </div>
 </dialog>
 
+<div id="p-menu" class="menu" popover></div>
+
+<dialog id="pdlg" aria-labelledby="p-title">
+  <form id="p-form" class="stack" novalidate>
+    <strong id="p-title" tabindex="-1" autofocus></strong>
+    <ul id="p-what"></ul>
+    <label id="p-size-box">Size<select id="p-size"></select></label>
+    <label id="p-email-box"><span id="p-email-label"></span><input id="p-email" type="text" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Reason, only for your records<input id="p-why" maxlength="300"></label>
+    <p id="p-msg" class="msg" role="status" hidden></p>
+    <div class="row end"><button id="p-go" class="first"></button><button type="button" id="p-close">Cancel</button></div>
+  </form>
+</dialog>
+
 <script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
 <script src="report.js"></script>

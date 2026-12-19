@@ -39,9 +39,10 @@ Deno.serve(async (req) => {
     const team = await ownedTeam(user.id);
     if (!team) return json({ error: "Only the team owner can choose a plan." }, 403);
 
-    const { data: state, error: stateError } = await admin.from("teams").select("suspended_at").eq("id", team.id).single();
+    const { data: state, error: stateError } = await admin.from("teams").select("suspended_at,free_plan").eq("id", team.id).single();
     if (stateError) throw stateError;
     if (state.suspended_at) return json({ error: "Your team is suspended, so you can't choose a plan." }, 403);
+    if (state.free_plan) return json({ error: "Your team's plan is free, so there's nothing to pay." }, 409);
 
     const body = await req.json().catch(() => ({}));
     const { data: plan, error: planError } = await admin.from("plans")

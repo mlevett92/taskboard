@@ -231,7 +231,7 @@ set request.jwt.claims = '{"aal":"aal2"}'; set request.jwt.claim.sub = '11111111
 select pg_temp.t('admin: nor is a code without being on the list', pg_temp.says($q$select * from admin_teams('',0)$q$,'Only site admins') and pg_temp.says($q$select admin_team(my_team())$q$,'Only site admins') and pg_temp.says($q$select admin_suspend(my_team(),true,'x')$q$,'Only site admins') and pg_temp.says($q$select * from admin_errors()$q$,'Only site admins') and pg_temp.says($q$select admin_fix_error(gen_random_uuid(),true)$q$,'Only site admins') and pg_temp.says($q$select * from admin_activity()$q$,'Only site admins'));
 set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
 select set_config('t.id',(select id::text from admin_teams('acme',0)),false) \g /dev/null
-select pg_temp.t('admin: sees every team, with its owner and size', (select count(*)>=2 and bool_and(total=(select count(*) from admin_teams('',0))) from admin_teams('',0)) and (select owner_email='a@x.com' and people=2 and boards>0 and plan='team20' and suspended_at is null from admin_teams('acme',0)));
+select pg_temp.t('admin: sees every team, with its owner and size', (select count(*)>=2 and bool_and(total=(select count(*) from admin_teams('',0))) from admin_teams('',0)) and (select owner_email='a@x.com' and people=2 and boards>0 and plan='free' and not free_for_life and suspended_at is null from admin_teams('acme',0)));
 select pg_temp.t('admin: search finds people, and treats % as a character', (select name='Acme' from admin_teams('B@X',0)) and not exists(select 1 from admin_teams('%',0)) and not exists(select 1 from admin_teams('',1)));
 select pg_temp.t('admin: sees people but no board names, tickets or comments', (select jsonb_array_length(admin_team(current_setting('t.id')::uuid)->'people')=2) and admin_team(current_setting('t.id')::uuid)::text !~* 'work stuff|b board|for a|hi back' and not exists(select 1 from tickets where board_id=current_setting('w.id')::uuid) and not exists(select 1 from boards where name='Work stuff'));
 select pg_temp.t('admin: suspending needs a reason', pg_temp.says($q$select admin_suspend(current_setting('t.id')::uuid,true,' ')$q$,'Give a reason'));
@@ -272,6 +272,46 @@ select pg_temp.t('errors: marked as fixed', (select fixed_at is not null from ad
 select report_error('Oops','app.js:1:2','board','x') \g /dev/null
 select pg_temp.t('errors: opens again if it comes back', (select fixed_at is null and times=4 from admin_errors() where message='Oops'));
 select pg_temp.t('activity records who did what and why', (select string_agg(action||':'||about||':'||reason,',' order by created_at)='Suspended a team:Acme:Spam,Lifted a suspension:Acme:,Marked an error as fixed:Oops:' and bool_and(admin_email='c@x.com') from admin_activity()));
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('manage: a team owner cannot ban, or give free plans', pg_temp.says($q$select admin_ban('22222222-2222-2222-2222-222222222222',true,'x')$q$,'Only site admins') and pg_temp.says($q$select admin_set_plan(my_team(),'team8','x')$q$,'Only site admins') and pg_temp.fails($q$select set_free_plan('11111111-1111-1111-1111-111111111111',my_team(),'team8','x')$q$) and pg_temp.fails($q$select note_admin('11111111-1111-1111-1111-111111111111','x','x','x')$q$) and pg_temp.fails($q$update teams set free_plan='team20'$q$) and pg_temp.fails('select * from banned_people') and pg_temp.fails('delete from banned_people'));
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select pg_temp.t('ban: needs a reason, and never an admin', pg_temp.says($q$select admin_ban('22222222-2222-2222-2222-222222222222',true,'')$q$,'Give a reason') and pg_temp.says($q$select admin_ban(auth.uid(),true,'x')$q$,'Site admins can'));
+reset role; insert into auth.sessions(user_id) values ('22222222-2222-2222-2222-222222222222'),('11111111-1111-1111-1111-111111111111'); set role authenticated;
+select admin_ban('22222222-2222-2222-2222-222222222222',true,'Abuse') \g /dev/null
+select pg_temp.t('ban: cannot be done twice, and shows in the list', pg_temp.says($q$select admin_ban('22222222-2222-2222-2222-222222222222',true,'x')$q$,'already been done') and (select p->>'banned'='true' from jsonb_array_elements(admin_team(current_setting('t.id')::uuid)->'people') p where p->>'id'='22222222-2222-2222-2222-222222222222'));
+reset role; select pg_temp.t('ban: sign-ins end and new ones are refused', (select banned_until between now()+interval '90 years' and now()+interval '110 years' from auth.users where id='22222222-2222-2222-2222-222222222222') and (select count(*)=1 and bool_and(user_id='11111111-1111-1111-1111-111111111111') from auth.sessions));
+insert into team_invites(team_id,email) select id,'b@x.com' from teams where owner_id='33333333-3333-3333-3333-333333333333'; set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select pg_temp.t('ban: works at once, even with a sign-in still open', (my_access()->>'banned')::boolean and my_team() is null and (select count(*) from boards)=0 and (select count(*) from tickets)=0 and (select count(*) from team_members)=0 and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'x')$q$));
+select pg_temp.t('ban: cannot start or join another team', pg_temp.fails($q$select create_team('New','B')$q$) and pg_temp.fails($q$select accept_invite((select id from my_invites()),'B')$q$));
+reset role; delete from team_invites where email='b@x.com'; set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('ban: the rest of the team carries on', can_edit_board(current_setting('w.id')::uuid) and not (my_access()->>'banned')::boolean);
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select admin_ban('22222222-2222-2222-2222-222222222222',false,'') \g /dev/null
+select admin_ban('11111111-1111-1111-1111-111111111111',true,'Abuse') \g /dev/null
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select pg_temp.t('ban lifted: everything is back', my_team() is not null and (select count(*) from boards)>1);
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('ban: an owner loses their powers too', not is_owner() and pg_temp.fails($q$select rename_team('x')$q$) and pg_temp.fails($q$select add_invite('q@x.com')$q$));
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select admin_ban('11111111-1111-1111-1111-111111111111',false,'') \g /dev/null
+reset role; select pg_temp.t('ban lifted: can sign in again', (select bool_and(banned_until is null) from auth.users)); update app_settings set billing_enabled=true; set role authenticated;
+select pg_temp.t('free for life: needs a real size and a reason', pg_temp.says($q$select admin_set_plan(current_setting('t.id')::uuid,'free','x')$q$,'Choose a size') and pg_temp.says($q$select admin_set_plan(current_setting('t.id')::uuid,'team8',' ')$q$,'Give a reason'));
+select admin_set_plan(current_setting('t.id')::uuid,'team8','Friend') \g /dev/null
+select pg_temp.t('free for life: shown as such', (select plan='team8' and free_for_life and status is null from admin_teams('acme',0)) and pg_temp.says($q$select admin_set_plan(current_setting('t.id')::uuid,'team8','x')$q$,'already been done'));
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('free for life: the team has that plan without paying', (my_access()->>'plan')='team8' and (my_access()->>'free_for_life')::boolean and can_edit_board(current_setting('w.id')::uuid));
+reset role; insert into team_invites(team_id,email) select current_setting('t.id')::uuid,'z'||i||'@x.com' from generate_series(1,3) i; set role authenticated;
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select pg_temp.t('free for life: not smaller than the team', pg_temp.says($q$select admin_set_plan(current_setting('t.id')::uuid,'team2','x')$q$,'too small'));
+select admin_set_plan(current_setting('t.id')::uuid,null,'Over') \g /dev/null
+select pg_temp.t('downgraded: back on the free plan', (select plan='free' and not free_for_life from admin_teams('acme',0)));
+reset role; delete from team_invites where email ~ '^z[0-9]@'; insert into subscriptions(team_id,plan,status,stripe_subscription_id) values (current_setting('t.id')::uuid,'team8','active','sub_x'); set role authenticated;
+select pg_temp.t('a paying team goes through Stripe instead', pg_temp.says($q$select admin_set_plan(current_setting('t.id')::uuid,'team20','x')$q$,'paying through Stripe') and (select plan='team8' and status='active' from admin_teams('acme',0)));
+reset role; delete from subscriptions; update app_settings set billing_enabled=false; set role service_role; select set_free_plan('33333333-3333-3333-3333-333333333333',current_setting('t.id')::uuid,'team8','Server') \g /dev/null
+reset role; update teams set free_plan=null; set role authenticated;
+select pg_temp.t('manage: every change is in the activity list', (select count(*) from admin_activity() where action in ('Banned an account','Lifted a ban','Made a team free for life','Ended free for life') and admin_email='c@x.com')=7);
 set role anon; set request.jwt.claim.sub = ''; select count(report_error('flood '||chr(97+i/26)||chr(97+i%26),'p','board','x')) from generate_series(0,80) i \g /dev/null
 set role authenticated; set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select report_error('Real problem','p','board','x') \g /dev/null

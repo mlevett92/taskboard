@@ -15,7 +15,7 @@ A ticket-based kanban board (like Trello) sold as a service for **£1.99 per use
 
 ## Verified vs not verified
 - Verified: database rules against a local Postgres (including the upgrade path), and the website in a real browser against a stand-in for Supabase (desktop, phone, dark mode, strict CSP).
-- NOT verified: the real Supabase connection, email sign-up and reset links, the Stripe functions (only syntax-checked; no Deno or Stripe account was available), and the Supabase library loading from jsdelivr (it could not be downloaded in the chat sandbox, so it loads from a pinned CDN URL).
+- NOT verified: the real Supabase connection, email sign-up and reset links, the Stripe functions (only syntax-checked; no Deno or Stripe account was available), and the Supabase library loading from jsdelivr (it could not be downloaded in the chat sandbox, so it loads from a pinned CDN URL). Since then the library has been moved into `public/vendor`.
 - `public/config.js` still holds placeholder values. The owner has not yet created a Supabase project.
 
 ## Decisions and facts worth keeping

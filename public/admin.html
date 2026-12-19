@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Site admin, Kanbarn</title>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<p id="boot" class="boot">Loading…</p>
+
+<main id="gate" class="auth" hidden>
+  <form id="signin" class="stack" novalidate hidden>
+    <div><h1>Site admin</h1><p class="hint">For the people who run Kanbarn.</p></div>
+    <label>Email<input id="email" type="email" autocomplete="email"></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password"></label>
+    <button class="primary">Sign in</button>
+  </form>
+  <form id="code-form" class="stack" novalidate hidden>
+    <h1 id="code-title">Enter your code</h1>
+    <div id="enrol" class="stack" hidden>
+      <p class="hint">Scan this with an authenticator app, such as 1Password, Google Authenticator or the Passwords app on an iPhone. Then type the 6-digit code it shows.</p>
+      <img id="qr" alt="A QR code for your authenticator app" width="200" height="200">
+      <p class="hint">Can't scan it? Type this into the app instead: <code id="secret"></code></p>
+    </div>
+    <label>6-digit code<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+    <button class="primary" id="code-go">Continue</button>
+  </form>
+  <div id="denied" class="stack" hidden>
+    <h1>This isn't an admin account</h1>
+    <p class="hint">You're signed in as <span id="denied-who"></span>.</p>
+  </div>
+  <p id="gate-msg" class="msg" role="status" hidden></p>
+  <p id="gate-links" class="row"><a href="./">Back to Kanbarn</a><button type="button" id="gate-out" class="link" hidden>Sign out</button></p>
+</main>
+
+<div id="app" hidden>
+  <header class="top">
+    <a class="brand" href="#/teams">Kanbarn admin</a>
+    <a class="top-link" href="./">Open Kanbarn</a>
+    <button type="button" id="signout" class="plain">Sign out</button>
+  </header>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <div class="page-head"><h1 id="heading" tabindex="-1">Teams</h1></div>
+  <nav id="tabs" class="tabnav" aria-label="Site admin">
+    <a href="#/teams" data-tab="teams">Teams</a>
+    <a href="#/errors" data-tab="errors">Errors</a>
+    <a href="#/activity" data-tab="activity">Activity</a>
+  </nav>
+  <section data-panel="teams" class="apanel" hidden>
+    <form id="search-form" class="row" role="search">
+      <input id="search" type="search" aria-label="Search by team, name or email" placeholder="Team, name or email">
+      <button>Search</button>
+      <span id="count" class="hint" role="status"></span>
+    </form>
+    <div id="teams"></div>
+    <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button></div>
+  </section>
+  <section data-panel="errors" class="apanel" hidden>
+    <p class="hint">Problems people ran into, newest first. They're deleted 30 days after they last happened.</p>
+    <label class="check"><input type="checkbox" id="show-fixed"> <span>Show fixed errors</span></label>
+    <div id="errors"></div>
+  </section>
+  <section data-panel="activity" class="apanel" hidden>
+    <p class="hint">Changes made by site admins, newest first.</p>
+    <div id="activity"></div>
+  </section>
+</div>
+
+<dialog id="tdlg" aria-labelledby="t-name">
+  <div class="stack">
+    <strong id="t-name" tabindex="-1" autofocus></strong>
+    <dl id="t-facts"></dl>
+    <div><h2>People</h2><ul id="t-people" class="alist"></ul></div>
+    <form id="t-suspend" class="stack" novalidate>
+      <p id="t-what" class="hint"></p>
+      <label id="t-why-box">Reason, only for your records<input id="t-why" maxlength="300"></label>
+      <p id="t-msg" class="msg" role="status" hidden></p>
+      <div class="row end"><button id="t-go" class="danger first"></button><button type="button" id="t-close">Close</button></div>
+    </form>
+  </div>
+</dialog>
+
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
+<script src="report.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

@@ -218,6 +218,70 @@ delete from ticket_attachments where name='ann.txt';
 select pg_temp.t('files: their sender can', (select count(*) from ticket_attachments where name='ann.txt')=0);
 set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 
+-- site admins, suspension and error reports. C runs the site, A owns the team, B is in it
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('admin: the owner of a team is not an admin', pg_temp.says($q$select * from admin_teams('',0)$q$,'Only site admins') and pg_temp.says($q$select admin_team(my_team())$q$,'Only site admins') and pg_temp.says($q$select admin_suspend(my_team(),true,'x')$q$,'Only site admins') and pg_temp.says($q$select * from admin_errors()$q$,'Only site admins') and pg_temp.says($q$select admin_fix_error(gen_random_uuid(),true)$q$,'Only site admins') and pg_temp.says($q$select * from admin_activity()$q$,'Only site admins') and not (my_admin()->>'admin')::boolean);
+select pg_temp.t('admin: nobody can add themselves or touch the tables', pg_temp.fails($q$insert into site_admins(user_id) values (auth.uid())$q$) and pg_temp.fails('select * from site_admins') and pg_temp.fails('select * from admin_log') and pg_temp.fails('delete from admin_log') and pg_temp.fails('select * from error_reports') and pg_temp.fails('select * from error_people') and pg_temp.fails($q$update teams set suspended_at=null$q$) and pg_temp.fails($q$select log_admin('x','x','x')$q$) and pg_temp.fails('select is_admin()'));
+reset role; insert into site_admins(user_id) values ('33333333-3333-3333-3333-333333333333'); set role authenticated;
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select pg_temp.t('admin: a password alone is not enough', pg_temp.says($q$select * from admin_teams('',0)$q$,'Only site admins') and pg_temp.says($q$select admin_team(my_team())$q$,'Only site admins') and pg_temp.says($q$select admin_suspend(my_team(),true,'x')$q$,'Only site admins') and pg_temp.says($q$select * from admin_errors()$q$,'Only site admins') and pg_temp.says($q$select admin_fix_error(gen_random_uuid(),true)$q$,'Only site admins') and pg_temp.says($q$select * from admin_activity()$q$,'Only site admins') and (my_admin()->>'admin')::boolean and not (my_admin()->>'verified')::boolean);
+set request.jwt.claims = '{"aal":"aal1"}';
+select pg_temp.t('admin: nor is the first sign-in step', pg_temp.fails('select * from admin_activity()'));
+set request.jwt.claims = '{"aal":"aal2"}'; set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('admin: nor is a code without being on the list', pg_temp.says($q$select * from admin_teams('',0)$q$,'Only site admins') and pg_temp.says($q$select admin_team(my_team())$q$,'Only site admins') and pg_temp.says($q$select admin_suspend(my_team(),true,'x')$q$,'Only site admins') and pg_temp.says($q$select * from admin_errors()$q$,'Only site admins') and pg_temp.says($q$select admin_fix_error(gen_random_uuid(),true)$q$,'Only site admins') and pg_temp.says($q$select * from admin_activity()$q$,'Only site admins'));
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select set_config('t.id',(select id::text from admin_teams('acme',0)),false) \g /dev/null
+select pg_temp.t('admin: sees every team, with its owner and size', (select count(*)>=2 and bool_and(total=(select count(*) from admin_teams('',0))) from admin_teams('',0)) and (select owner_email='a@x.com' and people=2 and boards>0 and plan='team20' and suspended_at is null from admin_teams('acme',0)));
+select pg_temp.t('admin: search finds people, and treats % as a character', (select name='Acme' from admin_teams('B@X',0)) and not exists(select 1 from admin_teams('%',0)) and not exists(select 1 from admin_teams('',1)));
+select pg_temp.t('admin: sees people but no board names, tickets or comments', (select jsonb_array_length(admin_team(current_setting('t.id')::uuid)->'people')=2) and admin_team(current_setting('t.id')::uuid)::text !~* 'work stuff|b board|for a|hi back' and not exists(select 1 from tickets where board_id=current_setting('w.id')::uuid) and not exists(select 1 from boards where name='Work stuff'));
+select pg_temp.t('admin: suspending needs a reason', pg_temp.says($q$select admin_suspend(current_setting('t.id')::uuid,true,' ')$q$,'Give a reason'));
+select admin_suspend(current_setting('t.id')::uuid,true,'Spam') \g /dev/null
+select pg_temp.t('admin: cannot suspend twice', pg_temp.says($q$select admin_suspend(current_setting('t.id')::uuid,true,'again')$q$,'already been changed') and (select suspended_at is not null from admin_teams('acme',0)));
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('suspended: can still read everything', (select count(*) from boards)>1 and (select count(*) from tickets)>1 and (select bool_and(not can_edit) from my_boards()) and (my_access()->>'suspended')::boolean and not can_add_board());
+select pg_temp.t('suspended: boards and tickets cannot change', pg_temp.says($q$insert into boards(name) values('n')$q$,'suspended') and pg_temp.fails($q$insert into tickets(board_id,title) values (current_setting('w.id')::uuid,'n')$q$) and pg_temp.says('delete from tickets','suspended') and pg_temp.says($q$select delete_board(current_setting('h.id')::uuid)$q$,'suspended') and (select count(*) from tickets)>1);
+update tickets set title='hacked'; update boards set name='hacked';
+select pg_temp.t('suspended: nor can comments and files', not exists(select 1 from tickets where title='hacked') and not exists(select 1 from boards where name='hacked') and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) select id,'n' from tickets limit 1$q$) and pg_temp.says('delete from ticket_comments','suspended') and pg_temp.fails($q$insert into ticket_attachments(ticket_id,name,size) select id,'n',1 from tickets limit 1$q$));
+select pg_temp.t('suspended: no invitations, renaming or handing over', pg_temp.says($q$select add_invite('new@x.com')$q$,'suspended') and pg_temp.says($q$select rename_team('n')$q$,'suspended') and pg_temp.says($q$select make_owner('22222222-2222-2222-2222-222222222222')$q$,'suspended'));
+select pg_temp.t('suspended: opening the site still works', not pg_temp.fails('select * from stray_files()') and not pg_temp.fails($q$select save_profile('Ann','green',null,false)$q$));
+reset role; set request.jwt.claim.sub = ''; insert into team_invites(team_id,email) values (current_setting('t.id')::uuid,'c@x.com'); delete from team_members where user_id='33333333-3333-3333-3333-333333333333'; set role authenticated;
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select pg_temp.t('suspended: nobody can join', pg_temp.says($q$select accept_invite((select id from my_invites()),'C')$q$,'suspended'));
+reset role; delete from team_invites where email='c@x.com'; insert into team_members(user_id,team_id,name,email) select owner_id,id,'Cy','c@x.com' from teams where owner_id='33333333-3333-3333-3333-333333333333'; begin; set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select leave_team() \g /dev/null
+reset role; select pg_temp.t('suspended: people can still leave', not exists(select 1 from team_members where user_id='22222222-2222-2222-2222-222222222222')); rollback; set role authenticated;
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select admin_suspend(current_setting('t.id')::uuid,false,'') \g /dev/null
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.t('suspension lifted: changes work again', can_edit_board(current_setting('w.id')::uuid) and not (my_access()->>'suspended')::boolean);
+set role anon; set request.jwt.claim.sub = ''; set request.jwt.claims = '';
+select pg_temp.t('signed-out visitors reach no admin function', pg_temp.fails($q$select * from admin_teams('',0)$q$) and pg_temp.fails('select my_admin()') and pg_temp.fails('select * from admin_errors()') and pg_temp.fails($q$select clean_report('x',5)$q$));
+select report_error('Oops','app.js:1:2','sign in','Chrome 1 on Mac') \g /dev/null
+set role authenticated; set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select report_error('Oops','app.js:1:2','board','Safari 2 on iPhone') \g /dev/null
+select report_error('Oops','app.js:1:2','board','Safari 2 on iPhone') \g /dev/null
+select report_error(E'bad value "My secret plan" for ann@x.com at 11111111-1111-1111-1111-111111111111, \'two words\' but not (reading \'title\') isn\'t 1234567','p','<b>x</b>','<script>') \g /dev/null
+select report_error('cut "never closed secret','p','board','x') \g /dev/null
+set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+set request.jwt.claims = '{"aal":"aal2"}';
+select pg_temp.t('errors: the same one is counted, not repeated', (select times=3 and people=1 and page='board' from admin_errors() where message='Oops'));
+select pg_temp.t('errors: nothing typed is kept', (select message='bad value "…" for [email] at [id], ''…'' but not (reading ''title'') isn''t [number]' and page='unknown' and browser='unknown' from admin_errors() where message like 'bad value%') and exists(select 1 from admin_errors() where message='cut "…"'));
+select admin_fix_error((select id from admin_errors() where message='Oops'),true) \g /dev/null
+select pg_temp.t('errors: marked as fixed', (select fixed_at is not null from admin_errors() where message='Oops'));
+select report_error('Oops','app.js:1:2','board','x') \g /dev/null
+select pg_temp.t('errors: opens again if it comes back', (select fixed_at is null and times=4 from admin_errors() where message='Oops'));
+select pg_temp.t('activity records who did what and why', (select string_agg(action||':'||about||':'||reason,',' order by created_at)='Suspended a team:Acme:Spam,Lifted a suspension:Acme:,Marked an error as fixed:Oops:' and bool_and(admin_email='c@x.com') from admin_activity()));
+set role anon; set request.jwt.claim.sub = ''; select count(report_error('flood '||chr(97+i/26)||chr(97+i%26),'p','board','x')) from generate_series(0,80) i \g /dev/null
+set role authenticated; set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select report_error('Real problem','p','board','x') \g /dev/null
+reset role; select pg_temp.t('errors: a flood from signed-out visitors is cut off, real ones still arrive', (select count(*) from error_reports where message like 'flood%')=49 and exists(select 1 from error_reports where message='Real problem'));
+update error_reports set last_seen=now()-interval '31 days' where message<>'Real problem'; set role authenticated; select report_error('Real problem','p','board','x') \g /dev/null
+reset role; select pg_temp.t('errors: forgotten after 30 days', (select count(*) from error_reports)=1); delete from site_admins; set role authenticated;
+set request.jwt.claims = '{"aal":"aal2"}'; set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select pg_temp.t('admin: taken off the list, shut out at once', pg_temp.fails('select * from admin_activity()'));
+set request.jwt.claims = ''; set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+
 -- limits on invitations and emails
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 reset role; delete from email_log; delete from notifications; set role authenticated;

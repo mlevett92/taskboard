@@ -56,6 +56,7 @@
     <form id="newpw-form" class="stack" hidden>
       <h1>Choose a new password</h1>
       <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label id="newpw-code-box" hidden>6-digit code<input id="newpw-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
       <p id="newpw-msg" class="msg" role="status" hidden></p>
       <button class="primary">Save password</button>
     </form>
@@ -154,6 +155,7 @@
         <a href="#/" class="back">&larr; All boards</a>
         <h1>Account settings</h1>
       </div>
+      <a id="to-admin" href="admin.html" hidden>Site admin</a>
     </div>
     <nav id="tabs" class="tabnav" aria-label="Account settings">
       <a href="#/account/profile" data-tab="profile">Profile</a>
@@ -410,8 +412,9 @@
   </form>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="vendor/supabase.js"></script>
 <script src="config.js"></script>
+<script src="report.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

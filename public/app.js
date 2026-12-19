@@ -136,7 +136,9 @@ async function start() {
     $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js.";
     return;
   }
-  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch } });
+  Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
+    () => ["auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
 
   sb.auth.onAuthStateChange((event, s) => {
     session = s;
@@ -480,8 +482,19 @@ $("newpw-form").onsubmit = async e => {
   e.preventDefault();
   const pw = $("newpw").value;
   if (pw.length < 8) return say($("newpw-msg"), "Choose a password of at least 8 characters.", true);
+  // Site admins have a second sign-in step, and need its code to change their password.
+  if (!$("newpw-code-box").hidden) {
+    const { data } = await sb.auth.mfa.listFactors(), app = data && data.totp[0];
+    const { error } = app ? await sb.auth.mfa.challengeAndVerify({ factorId: app.id, code: $("newpw-code").value.replace(/\D/g, "") }) : { error: true };
+    if (error) return say($("newpw-msg"), "That code isn't right, or it has just changed. Try the new one.", true);
+  }
   const { error } = await sb.auth.updateUser({ password: pw });
+  if (error && error.code === "insufficient_aal") {
+    $("newpw-code-box").hidden = false; $("newpw-code").focus();
+    return say($("newpw-msg"), "Enter the 6-digit code from your authenticator app too.");
+  }
   if (error) return say($("newpw-msg"), niceError(error), true);
+  $("newpw-code-box").hidden = true; $("newpw-code").value = "";
   needPassword = false;
   $("newpw-form").hidden = true; $("auth-form").hidden = false; $("newpw").value = "";
   await route("USER_UPDATED");
@@ -586,7 +599,9 @@ function offline(err) {
 }
 const OUR_SIDE = " because of a problem on our side. Please try again later.";
 
+const SUSPENDED = "Your team has been suspended. You can still read and download everything, but nothing can be changed.";
 function whyNot(err) {
+  if (access.suspended || (err && /team is suspended/.test(err.message || ""))) return SUSPENDED;
   if (err && (err.code === "42501" || /row-level security|permission denied/i.test(err.message || "")))
     return "That change wasn't saved because your team's plan doesn't allow it.";
   if (err && /board limit/i.test(err.message || ""))
@@ -933,7 +948,13 @@ function renderAccess() {
   $("account-plan").hidden = !a.is_owner || !a.billing_enabled;
   $("account-plan").textContent = free ? "See plans" : "Change plan";
 
+  $("to-admin").hidden = !a.site_admin;
   if (!a.team_id) return;
+  if (a.suspended) {
+    banner.hidden = false; $("subscribe").hidden = true;
+    $("banner-text").textContent = SUSPENDED + (CFG.SUPPORT_EMAIL ? ` Email ${CFG.SUPPORT_EMAIL} if you think this is a mistake.` : "");
+    return;
+  }
   if (!a.billing_enabled) { $("plan").textContent = "Free while we're in testing."; return; }
   if (live) {
     $("plan").textContent = a.cancel_at_period_end

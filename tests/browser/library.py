@@ -1,0 +1,68 @@
+"""Signs in with the real Supabase library in public/vendor, with the site's security
+rules on and every other website blocked. Supabase's replies are made up here.
+    python3 tests/browser/library.py
+"""
+import base64, functools, hashlib, http.server, json, os, sys, threading, time
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public')
+# Version 2.45.4, the same file as on npm. Change this when you update the library.
+SHA256 = '8596965fe918e656600a1b568d3a168f5c0d3d22a600886bb6f44a6555db01e7'
+CSP = [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0]
+BOARD = '00000000-0000-4000-9000-000000000001'
+failed = []
+
+def check(name, ok):
+    print('PASS' if ok else 'FAIL', name)
+    if not ok: failed.append(name)
+
+class Site(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def end_headers(self): self.send_header('Content-Security-Policy', CSP); super().end_headers()
+
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Site, directory=ROOT))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+URL = f'http://127.0.0.1:{server.server_port}/'
+
+enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
+user = dict(id='11111111-1111-1111-1111-111111111111', email='a@x.com', aud='authenticated', user_metadata={}, app_metadata={})
+exp = int(time.time()) + 3600
+login = dict(access_token=f"{enc(dict(alg='HS256', typ='JWT'))}.{enc(dict(sub=user['id'], exp=exp))}.x", refresh_token='r', token_type='bearer', expires_in=3600, expires_at=exp, user=user)
+cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*'}
+
+def api(route):
+    path = route.request.url
+    if route.request.method == 'OPTIONS': return route.fulfill(status=200, headers=cors)
+    if '/auth/v1/token' in path: body = login
+    elif '/auth/v1/user' in path: body = user
+    elif 'my_access' in path: body = dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=True, status=None)
+    elif 'my_boards' in path: body = [dict(id=BOARD, name='Work', created_at='2026-01-01', last_activity='2026-01-01', total=1, backlog=0, todo=1, doing=0, review=0, done=0, can_edit=True, can_delete=True, colour='blue', archived=0)]
+    elif '/tickets' in path and 'board_id=eq.' in path: body = [dict(id='t1', board_id=BOARD, num=1, title='First ticket', description='', status='todo', priority='Medium', assignee='', assignee_id=None, due_date=None, archived=False, created_at='2026-01-01', updated_at='2026-01-01', ticket_attachments=[dict(count=0)])]
+    else: body = []
+    route.fulfill(status=200, headers=cors, content_type='application/json', body=json.dumps(body))
+
+check('the library is the file we checked', hashlib.sha256(open(ROOT + '/vendor/supabase.js', 'rb').read()).hexdigest() == SHA256)
+with sync_playwright() as p:
+    browser = p.chromium.launch(args=['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+    page = browser.new_page()
+    asked, problems = [], []
+    page.on('request', lambda r: asked.append(r.url))
+    page.on('pageerror', lambda e: problems.append(str(e)))
+    page.on('console', lambda m: problems.append(m.text) if 'Content Security Policy' in m.text else None)
+    page.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};', content_type='application/javascript'))
+    page.route('https://abc.supabase.co/**', api)
+    page.goto(URL); page.wait_for_selector('#auth:not([hidden])')
+    page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit')
+    page.wait_for_selector('.bcard'); check('signing in shows the boards', 'Work' in page.inner_text('#boards'))
+    page.click('.bcard h2 a'); page.wait_for_selector('#board .card'); check('a board opens with its tickets', 'First ticket' in page.inner_text('#board'))
+    page.reload(); page.wait_for_selector('#board .card'); check('still signed in after reloading', True)
+    other = [u for u in asked if not u.startswith((URL, 'https://abc.supabase.co/', 'data:', 'blob:'))]
+    check('nothing is loaded from any other website', not other)
+    page.evaluate("new Promise(r=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/x.js';s.onload=s.onerror=r;document.body.append(s)})")
+    blocked = [x for x in problems if 'jsdelivr' in x]
+    check('scripts from other websites are refused', bool(blocked))
+    rest = [x for x in problems if x not in blocked]
+    check('no errors', not rest)
+    if other or rest: print(other, rest)
+    browser.close()
+sys.exit(1 if failed else 0)

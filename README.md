@@ -14,7 +14,7 @@ While payments are switched off, every team has the largest plan for free.
 
 - `public/` is the website (plain HTML, CSS and JavaScript, no build step).
 - `supabase/schema.sql` creates the database and its security rules (new projects).
-- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails.
+- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports.
 - `supabase/functions/` holds the small server programs for invitations, notification emails, payments and account deletion.
 
 Costs while testing: £0. Payments stay switched off until you turn them on (Part 4).
@@ -37,6 +37,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `009_lighter_updates.sql` makes live updates much smaller. The website works without it, but downloads people's pictures after every change, and file counts on other people's boards can be out of date until they reload.
    - `010_bin.sql` adds the bin. Boards can't be deleted until it has been run.
    - `011_email_limits.sql` limits how many invitations and emails can be sent. Deploy `invite-member` again too if you had already deployed it.
+   - `012_admin.sql` is needed for the admin page and error reports. Then follow "The admin page" below. Deploy `create-checkout` again if you had already deployed it.
 3. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key into `public/config.js`.
    The anon key is meant to be public. The database rules in step 2 are what keep each team's tickets private.
 4. Open **Authentication > Sign In / Providers > Email** and set the minimum password length to **8**. Keep "Confirm email" switched on.
@@ -73,9 +74,26 @@ Or from a terminal inside this folder: `npx wrangler pages deploy public --proje
 
 Then **Custom domains > Set up a domain** to use your own address. Update the Site URL in Supabase (Part 1, step 5) to match.
 
-The file `public/_headers` adds security headers. It only allows scripts from the site itself and from the Supabase library on jsdelivr. If you move the library onto your own site, remove jsdelivr from that file.
+The file `public/_headers` adds security headers. It only allows scripts from the site itself. The Supabase library is included in `public/vendor`, so nothing is loaded from other websites.
 
 To try it on your own computer first: `cd public && python3 -m http.server 8000`, then open http://localhost:8000.
+
+## The admin page
+
+`admin.html` is for the people who run the website. It lists every team, the errors people ran into, and what admins have changed. Nobody can become an admin from the website. To add one, they first create a normal account, then you run this in Supabase **SQL Editor** with their email address:
+
+```sql
+insert into site_admins (user_id) select id from auth.users where email = 'you@example.com';
+```
+
+It should say one row was added. **Then open `/admin.html`, sign in and set up an authenticator app straight away.** Until that's done, someone with that password could set up their own.
+
+- To remove an admin: `delete from site_admins where user_id = (select id from auth.users where email = 'you@example.com');`
+- If an admin loses their phone: `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');` They set up a new app the next time they open the admin page, so do this only when they're ready to.
+- Codes need **Authentication > Multi-Factor** to allow app codes (TOTP) in Supabase. It's on unless you've turned it off.
+- Admins can't see board names, tickets, comments or files, and can't change plans or payments. The person who owns the Supabase project can still see everything there.
+- A suspended team can read and download its work, but not change it, invite people or choose a plan. Its people can still leave or delete their accounts. A paid plan keeps renewing, so cancel it in Stripe if you don't want to charge them.
+- Error reports hold the message, which part of the site it was, the browser, and which signed-in people it affected. Anything in quotation marks, email addresses and IDs are removed. They're deleted 30 days after the error last happened.
 
 ## Part 3. Test it free
 
@@ -137,7 +155,7 @@ From then on, every team without a subscription is on the free plan. If a team h
 
 I'm not a lawyer or accountant. Check these with one.
 
-- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare, Stripe and your email provider, and mention profile pictures, comments, attachments and notification emails.
+- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare, Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.

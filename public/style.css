@@ -358,3 +358,4 @@ legend{padding:0;margin-bottom:5px}
   .steps label:nth-child(n+4){grid-column:span 3}
 }
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+#to-admin{color:var(--fg);padding:8px 0}

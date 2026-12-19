@@ -39,6 +39,10 @@ Deno.serve(async (req) => {
     const team = await ownedTeam(user.id);
     if (!team) return json({ error: "Only the team owner can choose a plan." }, 403);
 
+    const { data: state, error: stateError } = await admin.from("teams").select("suspended_at").eq("id", team.id).single();
+    if (stateError) throw stateError;
+    if (state.suspended_at) return json({ error: "Your team is suspended, so you can't choose a plan." }, 403);
+
     const body = await req.json().catch(() => ({}));
     const { data: plan, error: planError } = await admin.from("plans")
       .select("id,seats,price_pence,stripe_price_id").eq("id", String(body?.plan ?? "")).maybeSingle();

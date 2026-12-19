@@ -197,6 +197,10 @@ await test("changing plan keeps the one subscription", async () => {
   const a = pay((await open()).url)!; await told(a); const r = await open("team8"); await tell("customer.subscription.updated", { id: a.id });
   return r.changed && live().length === 1 && record().plan === "team8" && !stripeData.refunds.length;
 });
+await test("a suspended team can't start paying", async () => {
+  db.teams[0].suspended_at = "2026-01-01"; const r = await open();
+  return r.status === 403 && !stripeData.sessions.length;
+});
 await test("deleting the account closes open payment pages", async () => {
   const a = await open(); const r = await call("delete-account");
   return r.ok && pay(a.url) === null;

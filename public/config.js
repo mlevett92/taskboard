@@ -9,5 +9,7 @@ window.APP_CONFIG = {
   // Add links once you have written these pages, for example "/privacy.html".
   PRIVACY_URL: "privacy.html",
   TERMS_URL: "terms.html",
+  // Your Patreon or Ko-fi page, starting https://. Nothing about donations shows on the site while it's empty.
+  DONATE_URL: "",
   SUPPORT_EMAIL: "support@kanbarn.com"
 };

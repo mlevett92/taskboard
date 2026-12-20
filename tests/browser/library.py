@@ -74,7 +74,7 @@ with sync_playwright() as p:
     def checked(path=''):
         pg = browser.new_context().new_page(); pg.set_default_timeout(8000)
         pg.on('pageerror', lambda e: problems.append(str(e))); pg.on('console', lambda m: problems.append(m.text) if 'Content Security Policy' in m.text else None)
-        pg.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k",TURNSTILE_SITE_KEY:"site",PRIVACY_URL:"privacy.html",TERMS_URL:"terms.html"};', content_type='application/javascript'))
+        pg.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k",TURNSTILE_SITE_KEY:"site",PRIVACY_URL:"privacy.html",TERMS_URL:"terms.html",DONATE_URL:"https://donate.test/kanbarn"};', content_type='application/javascript'))
         pg.route('https://challenges.cloudflare.com/**', lambda r: r.abort() if mode['how'] == 'blocked' else r.fulfill(body=FAKE, content_type='application/javascript'))
         def replies(r):
             q = r.request
@@ -93,6 +93,7 @@ with sync_playwright() as p:
         return False
     pg = checked(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot')
     check('a password reset sends a token', said(pg, 'reset link') and sent == [('recover', 'token-1')])
+    check('the footer links to both pages and donations, at the bottom', [a.get_attribute('href') for a in pg.query_selector_all('#site-links a')] == ['privacy.html', 'terms.html', 'https://donate.test/kanbarn'] and pg.evaluate('document.querySelector("#site-foot").getBoundingClientRect().bottom>=innerHeight-1'))
     before = pg.is_visible('#agree'); pg.click('#tab-up'); check('signing up links to the terms and privacy policy', not before and pg.get_attribute('#agree-terms', 'href') == 'terms.html' and pg.get_attribute('#agree-privacy', 'href') == 'privacy.html' and pg.is_visible('#agree')); pg.fill('#up-name', 'Ann'); pg.fill('#up-team', 'Acme'); pg.fill('#password', 'password123'); pg.click('#auth-submit')
     check('signing up sends a new one', said(pg, 'emailed you a link') and sent[-1] == ('signup', 'token-2'))
     pg.click('#tab-in'); mode['refuse'] = True; pg.click('#auth-submit'); check('a refused token is explained', said(pg, 'Reload the page') and pg.is_enabled('#auth-submit')); mode['refuse'] = False
@@ -103,7 +104,7 @@ with sync_playwright() as p:
     pg = checked('admin.html'); pg.wait_for_selector('#signin'); n = len(sent); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#signin .primary'); pg.wait_for_selector('#signin', state='hidden'); check('the admin page sends one too', sent[n:] == [('token', 'token-1')])
     for name in ('privacy', 'terms'):
         pg = checked(name + '.html'); pg.set_viewport_size(dict(width=390, height=844))
-        check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
+        check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and pg.locator('.site-foot a').count() == 3 and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
     check('no errors with the check on', not problems)
     if problems: print(problems)
     browser.close()

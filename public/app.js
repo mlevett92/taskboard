@@ -86,17 +86,15 @@ function show(view) {
   $("auth").hidden = view !== "auth";
   $("setup").hidden = view !== "setup";
   $("app").hidden = view !== "app";
+  $("site-foot").hidden = view === "boot";
 }
-function legalLinks(node) {
-  node.replaceChildren();
+function footerLinks() {
   const bits = [];
   if (CFG.PRIVACY_URL) bits.push(["Privacy policy", CFG.PRIVACY_URL]);
   if (CFG.TERMS_URL) bits.push(["Terms", CFG.TERMS_URL]);
   if (CFG.SUPPORT_EMAIL) bits.push(["Contact", "mailto:" + CFG.SUPPORT_EMAIL]);
-  bits.forEach(([label, href], i) => {
-    if (i) node.append(" · ");
-    const a = el("a", null, label); a.href = href; node.append(a);
-  });
+  if (CFG.DONATE_URL) bits.push(["Donate", CFG.DONATE_URL]);
+  bits.forEach(([label, href]) => { const a = el("a", null, label); a.href = href; $("site-links").append(a); });
 }
 const BANNED = "This account has been banned." + (CFG.SUPPORT_EMAIL ? ` Email ${CFG.SUPPORT_EMAIL} if you think this is a mistake.` : "");
 const niceError = e => {
@@ -125,7 +123,7 @@ const pickedColour = name => document.querySelector(`input[name=${name}]:checked
 
 // -------------------------------------------------------------------- start
 async function start() {
-  legalLinks($("legal-auth")); legalLinks($("legal-app"));
+  footerLinks();
   PRI.forEach(p => { $("filter").add(new Option(p, p)); $("priority").add(new Option(p, p)); });
   COLS.forEach(([v, l]) => {
     const pick = el("input"), label = el("label", null, l);
@@ -968,7 +966,9 @@ function renderAccess() {
   banner.hidden = true;
   $("manage").hidden = !(a.is_owner && a.billing_enabled && a.status && a.status !== "incomplete");
   $("plan").textContent = "";
-  $("invoice-box").hidden = !a.is_owner;
+  $("invoice-box").hidden = !a.is_owner || !(a.billing_enabled || a.status);
+  $("donate").hidden = a.billing_enabled || !CFG.DONATE_URL;
+  $("donate-link").href = CFG.DONATE_URL || "";
   $("account-plan").hidden = !a.is_owner || !a.billing_enabled;
   $("account-plan").textContent = free ? "See plans" : "Change plan";
 
@@ -983,7 +983,7 @@ function renderAccess() {
     $("plan").textContent = `Free for life, for up to ${plural(a.seats, "account")}.`; $("account-plan").hidden = true;
     return;
   }
-  if (!a.billing_enabled) { $("plan").textContent = "Free while we're in testing."; return; }
+  if (!a.billing_enabled) { $("plan").textContent = `Kanbarn is free, for teams of up to ${a.seats} people and ${plural(a.max_boards, "board")}.`; return; }
   if (live) {
     $("plan").textContent = a.cancel_at_period_end
       ? `Plan for up to ${plural(a.seats, "account")}. Ends on ` + fmtDate(a.current_period_end) + "."

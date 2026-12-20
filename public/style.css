@@ -409,4 +409,27 @@ legend{padding:0;margin-bottom:5px}
   .steps label:nth-child(n+4){grid-column:span 3}
 }
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+/* Movement: short and quiet, and none at all for people who asked their device for
+   less. Tickets sliding between columns is done in app.js (glide). */
+@media (prefers-reduced-motion:no-preference){
+  button,.btn,a,.bcard,.card,.col,input,select,textarea{transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .15s}
+  button:enabled:active,.btn:active{transform:translateY(1px)}
+  .bcard:hover{box-shadow:0 4px 14px rgba(15,22,30,.1);transform:translateY(-2px)}
+  .card:hover{box-shadow:0 2px 8px rgba(15,22,30,.1)}
+  .col.over{background:color-mix(in srgb,var(--green) 8%,var(--lane))}
+  dialog[open]{animation:k-fade .16s ease-out}   /* fade only: nothing inside should move while someone taps it */
+  dialog[open]::backdrop{animation:k-fade .18s ease-out}
+  .menu:popover-open,.banner{animation:k-fade .12s ease-out}   /* fade only: menus close if anything scrolls, so their buttons must not move */
+  .notice{animation:k-drop .2s ease-out}
+  #home,#mine,#board-view,#account,#welcome,#auth,#setup{animation:k-fade .2s ease-out}
+  .demo>div>div{animation:k-rise .45s cubic-bezier(.2,.8,.2,1) both}
+  .demo>div:nth-child(2)>div{animation-delay:.08s}
+  .demo>div:nth-child(3)>div{animation-delay:.16s}
+  .demo>div:nth-child(4)>div{animation-delay:.24s}
+  .demo>div>div+div{animation-duration:.55s}
+}
+@keyframes k-fade{from{opacity:0}}
+@keyframes k-rise{from{opacity:0;transform:translateY(8px)}}
+@keyframes k-drop{from{opacity:0;transform:translateY(-4px)}}
 #to-admin{color:var(--fg);padding:8px 0}

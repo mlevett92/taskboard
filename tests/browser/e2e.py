@@ -132,6 +132,19 @@ with sync_playwright() as p:
     fp=setup(ctx); fp.goto(U+'#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid'); fp.wait_for_selector('#auth:not([hidden])'); check('an expired email link is explained', 'has expired' in fp.inner_text('#auth-msg') and where()=='#/login')
     for w in (320,390,700,1000):
         fp=setup(ctx); fp.set_viewport_size({'width':w,'height':844}); fp.goto(U); fp.wait_for_selector('#welcome:not([hidden])'); check(f'homepage fits {w}px', fp.evaluate('document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll("#front-top .btn")].every(a=>a.getBoundingClientRect().height<50)'))
+    # movement: tickets slide to their new column, unless the device asks for less movement
+    B='00000000-0000-4000-9000-000000000077'
+    seed='__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");__fake.boards.push({id:"'+B+'",name:"Motion",colour:"grey",ticket_counter:1,created_at:"2026-10-01T00:00:00Z",updated_at:"2026-12-01T00:00:00Z"});__fake.tickets.push({id:"m1",board_id:"'+B+'",num:1,title:"Slide me",status:"todo",priority:"Medium",assignee:"",description:"",created_at:"2026-12-01T00:00:00Z",updated_at:"2026-12-01T00:00:00Z"});'
+    moving='document.getAnimations().some(a=>a.effect&&a.effect.target&&a.effect.target.matches&&a.effect.target.matches("#board .card"))'
+    for motion in ('no-preference','reduce'):
+        c2=b.new_context(viewport={'width':1280,'height':800},reduced_motion=motion); mp=setup(c2,seed)
+        mp.goto(U+'#/login'); mp.fill('#email','a@x.com'); mp.fill('#password','password123'); mp.click('#auth-submit'); mp.wait_for_selector('#home:not([hidden])')
+        mp.evaluate(f'location.hash="#/b/{B}"'); mp.wait_for_selector('.col-todo .card')
+        mp.click('.col-todo .card [data-act=next]'); mp.wait_for_selector('.col-doing .card'); slid=mp.evaluate(moving)
+        mp.click('.col-doing .card .title'); mp.wait_for_selector('#dlg[open]'); fades=mp.evaluate('getComputedStyle(document.querySelector("#dlg")).animationName')
+        if motion=='reduce': check('less movement: nothing slides or fades', not slid and fades=='none')
+        else: check('a moved ticket slides to its new column, and the ticket fades in', slid and fades!='none')
+        c2.close()
     b.close()
     # ---------------------------------------------------------------- teams
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800}); pg=setup(ctx)

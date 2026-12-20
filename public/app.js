@@ -9,6 +9,7 @@ const PRI = ["Urgent","High","Medium","Low"];
 const PHONE_ORDER = ["doing","review","todo","backlog","done"];
 const NEXT_STEP = { backlog: "Plan it", todo: "Start", doing: "Send to review", review: "Finish" };
 const phone = window.matchMedia("(max-width:600px)");
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const key = t => "TKT-" + String(t.num).padStart(3, "0");
@@ -834,7 +835,7 @@ function render() {
   const shown = tickets.filter(t => (!f || t.priority === f) &&
     (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)}`.toLowerCase().includes(q)));
 
-  const spot = focusSpot();
+  const spot = focusSpot(), was = cardSpots();
   const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]);
   $("board").replaceChildren(...order.map(k => {
     const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
@@ -881,7 +882,25 @@ function render() {
     if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f ? "No matches" : "No tickets"));
     return c;
   }));
+  glide(was);
   spot();
+}
+// Where each ticket is on screen, so a redraw can slide them from there to their new
+// places instead of jumping. Skipped for big boards and for people who want less movement.
+function cardSpots() {
+  const cards = document.querySelectorAll("#board .card"), spots = new Map();
+  if (calm.matches || cards.length > 200) return spots;
+  cards.forEach(c => spots.set(c.dataset.id, c.getBoundingClientRect()));
+  return spots;
+}
+function glide(was) {
+  if (!was.size || !Element.prototype.animate) return;
+  document.querySelectorAll("#board .card").forEach(c => {
+    const old = was.get(c.dataset.id), now = c.getBoundingClientRect();
+    if (!old) return c.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "ease-out" });
+    const dx = old.left - now.left, dy = old.top - now.top;
+    if (Math.abs(dx) + Math.abs(dy) > 1) c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  });
 }
 // Redrawing the board replaces its buttons, which would send someone using a
 // keyboard back to the top of the page. This remembers the button they were on and

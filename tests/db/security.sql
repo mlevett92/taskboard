@@ -488,4 +488,55 @@ set role supabase_auth_admin; set search_path = auth;
 delete from auth.users where id = '99999999-9999-9999-9999-999999999999';
 reset role; reset search_path;
 select pg_temp.t('server: the sign-in server can delete an owner, and the team goes too', not exists (select 1 from teams where name='Leaving') and not exists (select 1 from boards where name='Last') and not exists (select 1 from team_members where email='gone@x.com'));
+
+-- labels: each board has its own, tickets keep only that board's, and they follow the board
+reset role; set request.jwt.claim.sub = ''; update app_settings set billing_enabled = false;
+insert into auth.users(id,email) values ('88888888-8888-8888-8888-888888888888','lab@x.com'),('77777777-7777-7777-7777-777777777777','other@x.com');
+set role authenticated; set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+select create_team('Others','Olu') \g /dev/null
+insert into boards(name) values ('Theirs');
+insert into labels(board_id,name,colour) select id,'Theirs','red' from boards;
+set request.jwt.claim.sub = '88888888-8888-8888-8888-888888888888';
+select create_team('Labelled','Lee') \g /dev/null
+insert into boards(name) values ('L1'),('L2');
+insert into labels(board_id,name,colour) select id,'  Bug   fix ','red' from boards where name='L1';
+select pg_temp.t('labels: added to your own board, with the name tidied', (select name from labels)='Bug fix' and (select count(*) from labels)=1);
+select pg_temp.t('labels: another team''s are hidden, and can''t be added to', (select count(*) from labels where name='Theirs')=0
+  and pg_temp.fails($q$insert into labels(board_id,name) select id,'Sneaky' from boards where false union all select '00000000-0000-0000-0000-000000000001'::uuid,'Sneaky'$q$));
+reset role; select set_config('l.theirs',(select id::text from labels where name='Theirs'),false), set_config('l.theirboard',(select id::text from boards where name='Theirs'),false); set role authenticated;
+select pg_temp.t('labels: not on another team''s board', pg_temp.fails($q$insert into labels(board_id,name) values (current_setting('l.theirboard')::uuid,'Mine now')$q$));
+select pg_temp.t('labels: names are unique on a board, ignoring case', pg_temp.says($q$insert into labels(board_id,name) select id,'BUG FIX' from boards where name='L1'$q$,'already has a label'));
+insert into labels(board_id,name) select id,'Bug fix' from boards where name='L2';
+select pg_temp.t('labels: the same name is fine on another board', (select count(*) from labels where name='Bug fix')=2);
+insert into labels(board_id,name) select b.id,'L'||i from boards b, generate_series(2,20) i where b.name='L1';
+select pg_temp.t('labels: 20 on a board at most', (select count(*) from labels l join boards b on b.id=l.board_id where b.name='L1')=20
+  and pg_temp.says($q$insert into labels(board_id,name) select id,'One more' from boards where name='L1'$q$,'up to 20'));
+insert into tickets(board_id,title,label_ids) select b.id,'labelled', array(select l.id from labels l where l.board_id=b.id and l.name in ('Bug fix','L2'))
+  || array(select l.id from labels l where l.name='Bug fix' and l.board_id=b.id) || array(select l.id from labels l join boards o on o.id=l.board_id where o.name='L2') || current_setting('l.theirs')::uuid from boards b where b.name='L1';
+select pg_temp.t('labels: a ticket keeps only its own board''s, each once', (select cardinality(label_ids) from tickets where title='labelled')=2);
+select pg_temp.t('labels: 5 on a ticket at most', pg_temp.says($q$update tickets set label_ids = array(select l.id from labels l join boards b on b.id=l.board_id where b.name='L1' limit 6) where title='labelled'$q$,'up to 5'));
+reset role; alter table tickets disable trigger tickets_before_write; update tickets set updated_at='2026-01-01' where title='labelled'; alter table tickets enable trigger tickets_before_write; set role authenticated;
+delete from labels where name='L2' and board_id=(select id from boards where name='L1');
+select pg_temp.t('labels: deleting one takes it off tickets, and marks them as changed', (select cardinality(label_ids)=1 and updated_at > '2026-01-02' from tickets where title='labelled'));
+update labels set name='Defect', colour='purple' where name='Bug fix' and board_id=(select id from boards where name='L1');
+select pg_temp.t('labels: can be renamed and recoloured', exists(select 1 from labels where name='Defect' and colour='purple'));
+select pg_temp.t('labels: a board and team can''t be swapped', pg_temp.fails($q$update labels set board_id=(select id from boards where name='L2') where name='Defect'$q$) and pg_temp.fails($q$update labels set team_id=gen_random_uuid() where name='Defect'$q$));
+select delete_board((select id from boards where name='L1')) \g /dev/null
+select pg_temp.t('labels: hidden while their board is in the bin', not exists(select 1 from labels where name='Defect') and (select count(*) from labels)=1);
+select restore_board((select id from my_bin() limit 1)) \g /dev/null
+select pg_temp.t('labels: back with the board', exists(select 1 from labels where name='Defect'));
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.t('labels: visitors can''t see or add any', pg_temp.fails('select 1 from labels') and pg_temp.fails($q$insert into labels(board_id,name) values (gen_random_uuid(),'x')$q$));
+reset role; update teams set suspended_at=now() where name='Labelled'; set role authenticated; set request.jwt.claim.sub = '88888888-8888-8888-8888-888888888888';
+delete from labels where name='Defect'; update labels set name='Changed' where name='Defect';
+select pg_temp.t('labels: a suspended team can''t change them', pg_temp.says($q$insert into labels(board_id,name) select id,'New' from boards where name='L2'$q$,'suspended') and exists(select 1 from labels where name='Defect'));
+reset role; update teams set suspended_at=null where name='Labelled'; set role authenticated;
+select delete_board((select id from boards where name='L1')) \g /dev/null
+select purge_board((select id from my_bin() limit 1)) \g /dev/null
+select pg_temp.t('labels: clearing a board from the bin takes its labels', (select count(*) from labels)=1);
+reset role; set role supabase_auth_admin; set search_path = auth;
+delete from auth.users where id in ('88888888-8888-8888-8888-888888888888','77777777-7777-7777-7777-777777777777');
+reset role; reset search_path;
+select pg_temp.t('labels: deleting the owner takes the team''s labels too', not exists(select 1 from labels));
+select pg_temp.t('labels: the server functions can use them', has_table_privilege('service_role','public.labels','select') and has_table_privilege('service_role','public.labels','delete'));
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

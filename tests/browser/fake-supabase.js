@@ -34,7 +34,7 @@
   const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
   // Live updates: every change tells the open page, as Supabase would. Tests that
   // change data directly call __fake.ping().
-  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.channels = []; S.peopleAt = 0; S.sent = [];
+  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.labels = []; S.channels = []; S.peopleAt = 0; S.sent = [];
   // The database stamps every change. Tests change rows directly, so work out which
   // ones changed since last time and stamp those.
   let last = null, people = "";
@@ -84,10 +84,13 @@
     leave_team: () => { S.members = S.members.filter(m => m.user_id !== me()); return ok(null); },
   };
   const used = () => Object.values(S.stored).reduce((n, b) => n + b.size, 0);
+  // Labels: a ticket keeps only its board's, each once, five at most, as tickets_before_write does.
+  const tidy = t => { if (t.label_ids) t.label_ids = S.labels.filter(l => l.board_id === t.board_id && t.label_ids.includes(l.id)).map(l => l.id); return !t.label_ids || t.label_ids.length <= 5; };
+  const clean = n => n.replace(/\s+/g, " ").trim();
   const nameIt = t => { const m = t.assignee_id && S.members.find(x => x.user_id === t.assignee_id); if (m) t.assignee = m.name; };
   function from(table) {
     let op = "select", payload, filt = null, tests = [], cut = null, single = false, counts = false;
-    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : S.boards;
+    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : table === "labels" ? S.labels : S.boards;
     if (table === "tickets") S.tickets.forEach(t => { t.archived = !!t.archived; });
     const q = {
       select(c) { counts = /ticket_attachments\(count\)/.test(c || ""); return q; }, order() { return q; }, single() { single = true; return q; },
@@ -105,6 +108,16 @@
       if (op === "update") S.calls.push(["update", table, payload]);
       if (op === "insert" && table === "boards" && !canAdd()) return { data: null, error: err("Board limit reached", "P0001") };
       if (op === "insert" && table === "tickets" && !canEdit(payload.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
+      if (table === "labels") {
+        tests.push(r => S.boards.some(b => b.id === r.board_id));   // hidden with their board in the bin
+        const board = op === "insert" ? payload.board_id : (S.labels.find(l => l.id === (filt || [])[1]) || {}).board_id;
+        if (op !== "select" && !canEdit(board)) return { data: null, error: err("new row violates row-level security policy", "42501") };
+        if (op === "insert" && S.labels.filter(l => l.board_id === board).length >= 20) return no("A board can have up to 20 labels.");
+        const name = payload && payload.name && clean(payload.name);
+        if (name && S.labels.some(l => l.board_id === board && l.id !== filt?.[1] && l.name.toLowerCase() === name.toLowerCase())) return no("This board already has a label with that name.");
+        if (name) payload.name = name;
+      }
+      if (table === "tickets" && payload && payload.label_ids && payload.label_ids.length > 5) return no("A ticket can have up to 5 labels.");
       if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
       S.ping();
       if (op === "insert") {
@@ -112,25 +125,27 @@
         if (table === "ticket_attachments") {
           if (used() + payload.size > plan().storage_mb * 1048576) return no("There isn't enough room left in your team's file storage.");
           row = { id: "f" + (++S.n), team_id: "team", uploaded_by: me(), uploader_name: S.members.find(m => m.user_id === me()).name, ready: false, created_at: now(), ...payload };
-        } else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), ...payload };
+        } else if (table === "labels") row = { id: "l" + (++S.n), team_id: "team", colour: "grey", created_at: now(), ...payload };
+        else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), ...payload };
         else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), ticket_counter: 0, created_at: now(), updated_at: now() };
         else {
           const b = S.boards.find(b => b.id === payload.board_id);
           if (!b) return { data: null, error: err("Board not found") };
           row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, due_date: null, created_at: now(), updated_at: now(), ...payload };
-          nameIt(row);
+          nameIt(row); tidy(row);
         }
         rows().push(row); return { data: { ...row }, error: null };
       }
       const i = rows().findIndex(t => t.id === filt[1]);
       if (op === "update") {
         const hit = rows().filter(r => tests.every(f => f(r)));
-        hit.forEach(r => { Object.assign(r, payload, { updated_at: now() }); nameIt(r); if (r.status && r.status !== "done") r.archived = false; });
+        hit.forEach(r => { Object.assign(r, payload, table === "labels" ? {} : { updated_at: now() }); nameIt(r); if (table === "tickets") tidy(r); if (r.status && r.status !== "done") r.archived = false; });
         return { data: hit.map(r => ({ id: r.id })), count: hit.length, error: null };
       }
       if (op === "delete") {
         const [gone] = rows().splice(i, 1);
         if (table === "boards") S.tickets = S.tickets.filter(t => t.board_id !== gone.id);
+        if (table === "labels") S.tickets.forEach(t => { if ((t.label_ids || []).includes(gone.id)) { t.label_ids = t.label_ids.filter(x => x !== gone.id); t.updated_at = now(); } });
         return { data: null, error: null };
       }
     }

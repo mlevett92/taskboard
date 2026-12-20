@@ -7,7 +7,7 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 - `public/admin.html`, `admin.js`, `admin.css` the site admin page, separate from the app. `public/report.js` sends error reports and `public/human.js` runs Cloudflare Turnstile, for both pages.
 - `public/privacy.html`, `terms.html` the legal pages: plain HTML, not yet checked by a professional. Anything new that's stored, kept for a different time or sent to another company must be added to the privacy policy.
 - `public/vendor/supabase.js` the Supabase library, version 2.45.4, copied unchanged from npm (`@supabase/supabase-js`, `dist/umd/supabase.js`). Never edit it. To update it, replace the file, change the version here and the SHA-256 in `tests/browser/library.py`, and run both browser tests.
-- `supabase/schema.sql` the full database for a new project. `supabase/migrations/` upgrades existing projects (`001_boards.sql`, `002_teams.sql`, `003_profiles.sql`, `004_board_colours.sql`, `005_teamwork.sql`, `006_archive.sql`, `007_attachments.sql`, `008_previews.sql`, `009_lighter_updates.sql`, `010_bin.sql`, `011_email_limits.sql`, `012_admin.sql`, `013_manage_accounts.sql`, `014_server_access.sql`, `015_storage_limit.sql`, in order). Any schema change needs BOTH a new migration file and the same change in `schema.sql`.
+- `supabase/schema.sql` the full database for a new project. `supabase/migrations/` upgrades existing projects (`001_boards.sql`, `002_teams.sql`, `003_profiles.sql`, `004_board_colours.sql`, `005_teamwork.sql`, `006_archive.sql`, `007_attachments.sql`, `008_previews.sql`, `009_lighter_updates.sql`, `010_bin.sql`, `011_email_limits.sql`, `012_admin.sql`, `013_manage_accounts.sql`, `014_server_access.sql`, `015_storage_limit.sql`, `016_labels.sql`, in order). Any schema change needs BOTH a new migration file and the same change in `schema.sql`.
 - `supabase/functions/` Deno edge functions: `invite-member`, `create-checkout`, `billing-portal`, `list-invoices`, `notify`, `stripe-webhook` (deploy with `--no-verify-jwt`), `delete-account`, `admin-account`. `_shared/accounts.ts` deletes accounts for both of the last two.
 - `tests/` database and browser tests (see below).
 
@@ -39,8 +39,9 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 - The footer (`#site-foot`) is one element on every view of `index.html`, filled from `config.js` by `footerLinks()`. `privacy.html` and `terms.html` have no script, so they hold their own copy: change all three together.
 - Kanbarn is free for now, with optional donations (`DONATE_URL`, hidden while empty). Payments stay off (`billing_enabled`), which gives every team the largest plan, with 100 MB for files (`storage_max()`). Don't remove the Stripe code.
 - The owner is `access.owner_id`, not the first member.
-- People's name, colour, picture and email setting live in `team_members` and are set only through `save_profile()`. Pictures are small data URLs (the CSP allows `img-src data:`), shrunk by `shrink()` in `app.js`. The eight colour names are shared with `boards.colour` and listed in both database checks, `COLOURS` in `app.js` and the `.p-*` classes: change them all together.
+- People's name, colour, picture and email setting live in `team_members` and are set only through `save_profile()`. Pictures are small data URLs (the CSP allows `img-src data:`), shrunk by `shrink()` in `app.js`. The eight colour names are shared with `boards.colour` and `labels.colour` and listed in the database checks, `COLOURS` in `app.js` and the `.p-*` classes: change them all together.
 - Logged out, `showSignedOut()` picks the page: `#/` is the public homepage (`#welcome`), `#/login` and `#/signup` are the two forms in `#auth`, and a link into the app shows the log in form but keeps its address. The homepage loads nothing from Cloudflare. Its wording (free, 20 people, 50 boards, 30-day bin) is written into `index.html`, so change it if those change. Say "log in", not "sign in", in anything people see.
+- Labels belong to a board (`labels`, up to 20). A ticket lists its labels in `tickets.label_ids` (up to 5); `tickets_before_write()` drops any that aren't its board's, and deleting a label takes it off its tickets, which moves their `updated_at`. Labels use the eight shared colour names, and a card always shows the label's name, not just its colour.
 - Routes use the hash: `#/` your boards, `#/b/<board-uuid>` a board, `#/b/<board-uuid>/<ticket number>` opens that ticket on it, `#/mine` My tickets, `#/account/<profile|team|plan|data>` the account settings tabs (team tools and invoices are for the owner only).
 
 ## Tests
@@ -55,7 +56,7 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 `notify`, `billing-portal` and `list-invoices` have only been type-checked, and the other Stripe functions only run against stand-ins. (The owner tried live updates, attachments and the bin on the real project on 2026-12-19, and they worked.) Test the Stripe functions in Stripe test mode before charging anyone.
 
 ## Next
-Phone apps (Capacitor wrapper plus Apple/Google in-app purchase), paid terms, labels.
+Phone apps (Capacitor wrapper plus Apple/Google in-app purchase), paid terms.
 
 ## Background
 See `HANDOFF.md` for what was built so far, what is untested, and decisions made.

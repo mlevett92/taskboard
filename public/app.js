@@ -58,6 +58,7 @@ let boardsLoaded = false;
 let doing = null;                      // in-progress tickets on every board, or null if not loaded
 let board = null;                      // the board open right now
 let tickets = [];                      // tickets on that board
+let labels = [];                       // that board's labels
 let access = {};                       // the team, its plan and what this person may do (my_access)
 let members = [], invites = [];        // people in the team, and invitations not used yet
 let picked = null;                     // the picture in the profile dialog, or null for initials
@@ -326,7 +327,7 @@ async function openBoard(id, num) {
   const seq = ++navSeq;
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -632,8 +633,10 @@ async function loadDoing() {
     .eq("status", "doing").order("num", { ascending: true }).order("id", { ascending: true }));
   doing = error ? null : data;
 }
+const labelsOn = id => sb.from("labels").select("id,name,colour").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
 async function loadTickets(boardId) {
-  const { data, error } = await boardTickets(boardId);
+  const [{ data, error }, tags] = await Promise.all([boardTickets(boardId), labelsOn(boardId)]);
+  if (!tags.error && board && board.id === boardId) setLabels(tags.data);
   if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE); return; }
   tickets = data; loaded = true; seenAt = newest(data);
 }
@@ -811,10 +814,10 @@ const newest = (rows, from = "") => rows.reduce((at, t) => t.updated_at > at ? t
 // Returns { sums, list, seen }, or null if it couldn't be fetched.
 async function catchUp(id) {
   const part = loaded && seenAt, since = part && new Date(Date.parse(seenAt) - 20000).toISOString();
-  const [sums, rows] = await Promise.all([sb.rpc("my_boards"),
-    part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id)]);
-  if (sums.error || rows.error) return null;
-  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : "") };
+  const [sums, rows, tags] = await Promise.all([sb.rpc("my_boards"),
+    part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id), labelsOn(id)]);
+  if (sums.error || rows.error || tags.error) return null;
+  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : ""), labels: tags.data };
   if (!part || !found) return done;
   const all = new Map(tickets.map(t => [t.id, t]));
   rows.data.forEach(t => { if (t.archived) all.delete(t.id); else all.set(t.id, t); });
@@ -825,15 +828,15 @@ async function catchUp(id) {
   if (ids.error) return null;
   if (ids.data.every(t => all.has(t.id))) { done.list = ids.data.map(t => all.get(t.id)); return done; }
   const full = await boardTickets(id);
-  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen) };
+  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data };
 }
 const fileCount = t => t.ticket_attachments && t.ticket_attachments[0] ? t.ticket_attachments[0].count : 0;
 function render() {
-  const q = $("search").value.trim().toLowerCase(), f = $("filter").value;
+  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value;
   const writable = canWrite();
   $("new").disabled = !writable;
-  const shown = tickets.filter(t => (!f || t.priority === f) &&
-    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)}`.toLowerCase().includes(q)));
+  const shown = tickets.filter(t => (!f || t.priority === f) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
+    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 
   const spot = focusSpot(), was = cardSpots();
   const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]);
@@ -875,11 +878,12 @@ function render() {
       }
       meta.append(flag(t));
       card.append(meta, title);
+      if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
       if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", t.description));
       if (dueText(t)) card.append(dueLine(t));
       card.append(foot); c.append(card);
     });
-    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f ? "No matches" : "No tickets"));
+    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf ? "No matches" : "No tickets"));
     return c;
   }));
   glide(was);
@@ -1213,6 +1217,7 @@ function openBoardDialog(m) {
   pickColour("bcolour", m === "new" ? "grey" : board.colour);
   $("bdel").hidden = m === "new" || board.can_delete === false; $("bdel").textContent = "Delete board";
   $("bsave").disabled = m === "new" ? !canAddBoard() : !canWrite();
+  $("blabels").hidden = m !== "edit" || !canWrite();
   $("bdlg").showModal();
 }
 $("new-board").onclick = $("first-board").onclick = () => openBoardDialog("new");
@@ -1278,6 +1283,7 @@ function openEditor(t) {
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
   $("due").value = t && t.due_date || "";
+  showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
   if (t) loadComments();
@@ -1296,7 +1302,7 @@ function openEditor(t) {
 $("new").onclick = () => openEditor(null);
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
-const formNow = () => JSON.stringify([$("title").value, $("desc").value, document.querySelector("input[name=status]:checked").value, $("priority").value, $("assignee").value, $("due").value]);
+const formNow = () => JSON.stringify([$("title").value, $("desc").value, document.querySelector("input[name=status]:checked").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
 const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext"));
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
@@ -1312,7 +1318,7 @@ $("dlg").addEventListener("keydown", e => {
   e.preventDefault(); leaveTicket();
 });
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
-$("search").oninput = $("filter").onchange = render;
+$("search").oninput = $("filter").onchange = $("lfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
   const done = document.querySelector("input[name=status]:checked").value === "done";
   $("archive-one").disabled = !done || !canWrite();
@@ -1355,7 +1361,7 @@ async function saveTicket(title, archive) {
   const id = editing, boardId = board.id;
   // A comment that was typed but not added yet is saved too.
   if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
-  const data = { title, description: $("desc").value.trim(), status: document.querySelector("input[name=status]:checked").value, priority: $("priority").value, due_date: $("due").value || null };
+  const data = { title, description: $("desc").value.trim(), status: document.querySelector("input[name=status]:checked").value, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
   const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
@@ -1376,7 +1382,8 @@ async function saveTicket(title, archive) {
   const t = tickets.find(x => x.id === id), gone = "This ticket has been deleted, or you can't change it any more. Copy anything you want to keep.";
   if (!t) return gone;
   // Only send what changed, so a team-mate's edit to another field isn't undone.
-  const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== (k === "status" ? statusOf(t) : t[k] || (v === null ? null : ""))));
+  const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => k === "label_ids" ? v.join() !== (t.label_ids || []).join()
+    : v !== (k === "status" ? statusOf(t) : t[k] || (v === null ? null : ""))));
   if (archive && data.status === "done") changed.archived = true;
   if (!Object.keys(changed).length) { close(); return ""; }
   let found = true;
@@ -1627,17 +1634,126 @@ async function refresh() {
   if (at !== writes || writing) { stale = true; if (!writing) refreshSoon(); return; }
   if (onAccount && was !== JSON.stringify([access, members, invites])) renderTeam();
   if (!news) return;
-  const before = JSON.stringify([boards, tickets]);
+  const before = JSON.stringify([boards, tickets, labels]);
   boards = news.sums; boardsLoaded = true;
   if (b) {
     const found = boards.find(x => x.id === b.id);
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
-    board = found; tickets = news.list; seenAt = news.seen; loaded = true;
-    if (before !== JSON.stringify([boards, tickets])) { paintBoardName(); render(); }
+    board = found; tickets = news.list; seenAt = news.seen; loaded = true; setLabels(news.labels);
+    if (before !== JSON.stringify([boards, tickets, labels])) { paintBoardName(); render(); }
   } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
   else renderHome();
 }
 document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => { if (stale) refreshSoon(); }));
+
+// ------------------------------------------------------------------- labels
+// Each board has its own. A ticket keeps their IDs in label_ids, in the order the
+// labels were made, and the database drops any that aren't this board's.
+const MAX_LABELS = 5;
+const labelsOf = t => (t.label_ids || []).map(id => labels.find(l => l.id === id)).filter(Boolean);
+const colourName = c => c[0].toUpperCase() + c.slice(1);
+function labelTags(list) {
+  const box = el("div", "labels");
+  list.forEach(l => { const s = el("span", "label"); s.append(el("i", tint(l)), l.name); box.append(s); });
+  return box;
+}
+function setLabels(list) {
+  labels = list;
+  const pick = $("lfilter").value;
+  $("lfilter").replaceChildren(new Option("All labels", ""), ...labels.map(l => new Option(l.name, l.id)));
+  $("lfilter").value = labels.some(l => l.id === pick) ? pick : "";
+  $("lfilter").hidden = !labels.length;
+}
+const pickedLabels = () => [...document.querySelectorAll("#tlabel-list input:checked")].map(i => i.value);
+// The ticks in the ticket form. `chosen` is the ticket's labels, or what was ticked
+// before the labels were changed.
+function showTicketLabels(chosen) {
+  const writable = canWrite();
+  $("tlabel-list").replaceChildren(...labels.map(l => {
+    const tag = el("label", "tag"), box = el("input");
+    box.type = "checkbox"; box.value = l.id; box.checked = chosen.includes(l.id); box.disabled = !writable; box.onchange = capLabels;
+    tag.append(box, el("i", tint(l)), l.name);
+    return tag;
+  }));
+  $("tlabel-hint").textContent = labels.length ? "" : "This board has no labels yet.";
+  $("tlabel-hint").hidden = !!labels.length;
+  $("labels-edit").hidden = !writable;
+  $("labels-edit").textContent = labels.length ? "Edit labels" : "Add labels";
+  capLabels();
+}
+// Five at most: the rest can't be ticked until one is unticked.
+function capLabels() {
+  const full = pickedLabels().length >= MAX_LABELS;
+  document.querySelectorAll("#tlabel-list input").forEach(i => { if (!i.checked) i.disabled = full || !canWrite(); });
+  if (labels.length) { $("tlabel-hint").textContent = full ? `A ticket can have up to ${MAX_LABELS} labels.` : ""; $("tlabel-hint").hidden = !full; }
+}
+const labelError = err => err && err.code === "P0001" ? err.message : whyNot(err);
+async function reloadLabels() {
+  if (!board) return;
+  const id = board.id, { data, error } = await labelsOn(id);
+  if (error || !board || board.id !== id) return;
+  setLabels(data);
+  render();
+}
+function openLabels() {
+  if (!board || !canWrite()) return;
+  say($("lmsg"), ""); $("lname").value = ""; $("lcolour").value = COLOURS[labels.length % COLOURS.length];
+  listLabels();
+  $("ldlg").showModal();
+  $("lname").focus();
+}
+function listLabels() {
+  $("llist").replaceChildren(...labels.map(l => {
+    const li = el("li"), name = el("input"), colour = el("select"), del = el("button", "danger", "Delete"), dot = el("i", tint(l));
+    name.value = l.name; name.maxLength = 30; name.setAttribute("aria-label", "Label name");
+    COLOURS.forEach(c => colour.add(new Option(colourName(c), c)));
+    colour.value = l.colour; colour.setAttribute("aria-label", "Colour of " + l.name);
+    const save = async () => {
+      const changes = {}, typedName = name.value.replace(/\s+/g, " ").trim();
+      if (!typedName) { name.value = l.name; return; }
+      if (typedName !== l.name) changes.name = typedName;
+      if (colour.value !== l.colour) changes.colour = colour.value;
+      if (!Object.keys(changes).length) return;
+      const err = await attempt("label:" + l.id, async () => { const { error } = await sb.from("labels").update(changes).eq("id", l.id); if (error) throw error; });
+      if (err) { say($("lmsg"), labelError(err), true); name.value = l.name; colour.value = l.colour; return; }
+      Object.assign(l, changes); dot.className = tint(l); say($("lmsg"), `Saved ${l.name}.`);
+      await reloadLabels();
+    };
+    name.onchange = colour.onchange = save;
+    name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); name.blur(); } };
+    const used = tickets.filter(t => (t.label_ids || []).includes(l.id)).length;
+    del.type = "button"; del.append(el("span", "sr", " " + l.name));
+    twoStep(del, used ? `Confirm: remove from ${plural(used, "ticket")}` : "Confirm: delete", async () => {
+      const err = await attempt("label:" + l.id, async () => { const { error } = await sb.from("labels").delete().eq("id", l.id); if (error) throw error; });
+      if (err) return say($("lmsg"), labelError(err), true);
+      tickets.forEach(t => { if (t.label_ids) t.label_ids = t.label_ids.filter(x => x !== l.id); });
+      say($("lmsg"), `Deleted ${l.name}.`);
+      await reloadLabels(); listLabels();
+    });
+    li.append(dot, name, colour, del);
+    return li;
+  }));
+  $("llist").hidden = !labels.length;
+  $("ladd").disabled = labels.length >= 20;
+}
+COLOURS.forEach(c => $("lcolour").add(new Option(colourName(c), c)));
+$("lform").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("lname").value.replace(/\s+/g, " ").trim();
+  if (!name) return say($("lmsg"), "Type a name for the label.", true);
+  if (!board) return;
+  $("ladd").disabled = true;
+  const err = await attempt("labels", async () => { const { error } = await sb.from("labels").insert({ board_id: board.id, name, colour: $("lcolour").value }); if (error) throw error; });
+  $("ladd").disabled = false;
+  if (err) return say($("lmsg"), labelError(err), true);
+  say($("lmsg"), `Added ${name}.`); $("lname").value = ""; $("lcolour").value = COLOURS[(labels.length + 1) % COLOURS.length];
+  await reloadLabels(); listLabels(); $("lname").focus();
+};
+$("lclose").onclick = () => $("ldlg").close();
+// Back in the ticket form, keep what was ticked, minus any label just deleted.
+$("ldlg").addEventListener("close", () => { if ($("dlg").open) showTicketLabels(pickedLabels().filter(id => labels.some(l => l.id === id))); });
+$("labels-edit").onclick = openLabels;
+$("blabels").onclick = () => { $("bdlg").close(); openLabels(); };
 
 // ------------------------------------------------------------------ account
 async function every(table, order) {
@@ -1647,13 +1763,14 @@ async function every(table, order) {
 }
 
 $("export").onclick = async () => {
-  let b, t, c, f;
-  try { [b, t, c, f] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at")]); }
+  let b, t, c, f, l;
+  try { [b, t, c, f, l] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at")]); }
   catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
-    name: x.name, created_at: x.created_at,
+    name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
       number: key(k), title: k.title, description: k.description, status: k.status,
+      labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       comments: c.filter(m => m.ticket_id === k.id).map(m => ({ by: (members.find(p => p.user_id === m.author_id) || { name: m.author_name }).name, body: m.body, created_at: m.created_at })),
       attachments: f.filter(m => m.ticket_id === k.id && m.ready).map(m => ({ name: m.name, size: m.size, by: addedBy(m), created_at: m.created_at })) })) })) };

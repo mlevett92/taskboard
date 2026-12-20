@@ -178,6 +178,7 @@
       <div class="row">
         <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets">
         <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
+        <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
         <button id="board-settings">Board settings</button>
         <button id="new" class="primary">New ticket</button>
       </div>
@@ -295,6 +296,12 @@
       <label>Assignee<select id="assignee"></select></label>
       <label>Due date<input id="due" type="date"></label>
     </div>
+    <fieldset id="tlabels">
+      <legend class="field">Labels</legend>
+      <div id="tlabel-list" class="tags"></div>
+      <p id="tlabel-hint" class="hint"></p>
+      <button type="button" class="link" id="labels-edit">Edit labels</button>
+    </fieldset>
     <p id="tmsg" class="msg" role="status" hidden></p>
     <div class="row end">
       <button type="button" id="cancel" class="plain">Cancel</button>
@@ -349,11 +356,28 @@
 </dialog>
 
 <!-- Create or change a board -->
+<!-- The labels on one board -->
+<dialog id="ldlg" aria-labelledby="ltitle">
+  <div class="stack">
+    <strong id="ltitle">Labels on this board</strong>
+    <p class="hint">Up to 20 on a board, and 5 on a ticket. Deleting a label takes it off every ticket.</p>
+    <ul id="llist" class="llist"></ul>
+    <form id="lform" class="ladd" novalidate>
+      <label>New label<input id="lname" maxlength="30" autocomplete="off" placeholder="For example: Bug"></label>
+      <label>Colour<select id="lcolour"></select></label>
+      <button class="primary" id="ladd">Add label</button>
+    </form>
+    <p id="lmsg" class="msg" role="status" hidden></p>
+    <div class="row end"><button type="button" id="lclose">Done</button></div>
+  </div>
+</dialog>
+
 <dialog id="bdlg">
   <form id="bform" class="stack">
     <strong id="bdtitle"></strong>
     <label>Board name<input id="bname" required maxlength="80" placeholder="For example: Website redesign"></label>
     <fieldset><legend class="field">Colour</legend><div id="bcolours" class="colours"></div></fieldset>
+    <button type="button" class="link" id="blabels">Edit this board's labels</button>
     <div class="row end">
       <button type="button" id="bdel" class="danger first">Delete board</button>
       <button type="button" id="bcancel">Cancel</button>

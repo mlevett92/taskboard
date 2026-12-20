@@ -173,6 +173,22 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
 /* Priority gets louder as it matters more: one to three bars, then a solid tag. */
+.labels{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0}
+.label,.tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere}
+.label{font-size:12px;line-height:18px;padding:0 8px;border-radius:9px;background:var(--lane);color:var(--fg)}
+.label i,.tag i,.llist li>i{flex:none;width:8px;height:8px;border-radius:50%}
+.tags{display:flex;flex-wrap:wrap;gap:8px}
+.tag{min-height:36px;padding:0 12px 0 8px;border:1px solid var(--field);border-radius:18px;font-size:14px;color:var(--fg);cursor:pointer}
+.tag input{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--primary)}
+.tag:has(:checked){background:var(--lane);border-color:var(--primary)}
+.tag:has(:disabled:not(:checked)){opacity:.55;cursor:default}
+.tag:has(:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
+#tlabels{display:grid;gap:8px}
+#tlabels .link{min-height:0;font-size:14px}
+.llist{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.llist li{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:8px;align-items:center}
+.ladd{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:8px;align-items:end;border-top:1px solid var(--line);padding-top:16px}
+#ldlg{width:min(560px,calc(100% - 32px))}
 .flag{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px;line-height:20px;color:var(--muted)}
 .flag::before{content:"";width:13px;height:12px;flex:none;--off:color-mix(in srgb,currentColor 28%,transparent);--b2:var(--off);--b3:var(--off);
   background:linear-gradient(currentColor,currentColor) 0 100%/3px 5px no-repeat,linear-gradient(var(--b2),var(--b2)) 5px 100%/3px 8px no-repeat,linear-gradient(var(--b3),var(--b3)) 10px 100%/3px 12px no-repeat}
@@ -403,6 +419,11 @@ legend{padding:0;margin-bottom:5px}
   dialog:not(#dlg){padding:20px}
   #dlg{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0;padding:max(18px,env(safe-area-inset-top,0px)) 16px max(20px,env(safe-area-inset-bottom,0px))}
   .trio{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .llist li{grid-template-columns:auto minmax(0,1fr) auto}
+  .llist li input{grid-column:2/-1}
+  .llist li select{grid-column:2}
+  .ladd{grid-template-columns:minmax(0,1fr) 120px}
+  .ladd .primary{grid-column:1/-1}
   .trio label:last-child{grid-column:1/-1}
   .steps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
   .steps label{grid-column:span 2;padding:0 4px}

@@ -177,7 +177,7 @@ I'm not a lawyer or accountant. Check these with one.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.
-- **Donations.** While payments are off, every team gets the largest plan free. Put a Patreon or Ko-fi address in `DONATE_URL` in `public/config.js` to show a Donate link in the footer and under Account > Plan. `privacy.html` and `terms.html` have their own copy of the footer, so add the link there too.
+- **Donations.** While payments are off, every team gets the largest plan free. The Patreon address is in `DONATE_URL` in `public/config.js` (empty hides it) to show a Donate link in the footer and under Account > Plan. `privacy.html` and `terms.html` have their own copy of the footer, so add the link there too.
 - **Support email.** Put an address in `SUPPORT_EMAIL`, and have a plan for refund requests.
 
 ## Running costs

@@ -10,6 +10,6 @@ window.APP_CONFIG = {
   PRIVACY_URL: "privacy.html",
   TERMS_URL: "terms.html",
   // Your Patreon or Ko-fi page, starting https://. Nothing about donations shows on the site while it's empty.
-  DONATE_URL: "",
+  DONATE_URL: "https://www.patreon.com/c/forest_ml",
   SUPPORT_EMAIL: "support@kanbarn.com"
 };

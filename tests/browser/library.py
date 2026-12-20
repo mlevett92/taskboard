@@ -105,7 +105,7 @@ with sync_playwright() as p:
     pg = checked('admin.html'); pg.wait_for_selector('#signin'); n = len(sent); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#signin .primary'); pg.wait_for_selector('#signin', state='hidden'); check('the admin page sends one too', sent[n:] == [('token', 'token-1')])
     for name in ('privacy', 'terms'):
         pg = checked(name + '.html'); pg.set_viewport_size(dict(width=390, height=844))
-        check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and pg.locator('.site-foot a').count() == 3 and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
+        check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and pg.locator('.site-foot a').count() == 4 and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
     check('no errors with the check on', not problems)
     if problems: print(problems)
     browser.close()

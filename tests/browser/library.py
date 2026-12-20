@@ -64,5 +64,44 @@ with sync_playwright() as p:
     rest = [x for x in problems if x not in blocked]
     check('no errors', not rest)
     if other or rest: print(other, rest)
+
+    # The check that someone is a person. Cloudflare's script is made up here too.
+    sent, mode = [], dict(how='pass')
+    FAKE = """window.turnstile=(()=>{let n=0;return{remove(){},render(box,o){const id='w'+ ++n;setTimeout(()=>{
+      if(window.HOW==='fail')return o['error-callback']('600010');
+      if(window.HOW==='ask'){o['before-interactive-callback']();const b=document.createElement('button');b.type='button';b.id='tick';b.textContent='I am a person';b.onclick=()=>{b.remove();o.callback('token-'+n)};return box.append(b)}
+      o.callback('token-'+n)});return id}}})();"""
+    def checked(path=''):
+        pg = browser.new_context().new_page(); pg.set_default_timeout(8000)
+        pg.on('pageerror', lambda e: problems.append(str(e))); pg.on('console', lambda m: problems.append(m.text) if 'Content Security Policy' in m.text else None)
+        pg.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k",TURNSTILE_SITE_KEY:"site"};', content_type='application/javascript'))
+        pg.route('https://challenges.cloudflare.com/**', lambda r: r.abort() if mode['how'] == 'blocked' else r.fulfill(body=FAKE, content_type='application/javascript'))
+        def replies(r):
+            q = r.request
+            if q.method == 'POST' and any(x in q.url for x in ('/token?grant_type=password', '/signup', '/recover')):
+                sent.append((q.url.split('/v1/')[1].split('?')[0], (json.loads(q.post_data).get('gotrue_meta_security') or {}).get('captcha_token')))
+                if mode.get('refuse'): return r.fulfill(status=400, headers=cors, content_type='application/json', body=json.dumps(dict(code=400, error_code='captcha_failed', msg='captcha protection: request disallowed (timeout-or-duplicate)')))
+                if '/signup' in q.url: return r.fulfill(status=200, headers=cors, content_type='application/json', body=json.dumps(user))
+                if '/recover' in q.url: return r.fulfill(status=200, headers=cors, content_type='application/json', body='{}')
+            api(r)
+        pg.route('https://abc.supabase.co/**', replies); pg.goto(URL + path); return pg
+    del problems[:]
+    def said(pg, words, where='#auth-msg'):
+        for _ in range(200):
+            if words in (pg.text_content(where) or ''): return True
+            pg.wait_for_timeout(25)
+        return False
+    pg = checked(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot')
+    check('a password reset sends a token', said(pg, 'reset link') and sent == [('recover', 'token-1')])
+    pg.click('#tab-up'); pg.fill('#up-name', 'Ann'); pg.fill('#up-team', 'Acme'); pg.fill('#password', 'password123'); pg.click('#auth-submit')
+    check('signing up sends a new one', said(pg, 'emailed you a link') and sent[-1] == ('signup', 'token-2'))
+    pg.click('#tab-in'); mode['refuse'] = True; pg.click('#auth-submit'); check('a refused token is explained', said(pg, 'Reload the page') and pg.is_enabled('#auth-submit')); mode['refuse'] = False
+    pg.evaluate("window.HOW='fail'"); n = len(sent); pg.click('#auth-submit'); check('a failed check sends nothing, and can be tried again', said(pg, "couldn't check that you're a person. Please") and len(sent) == n and pg.is_enabled('#auth-submit') and pg.is_enabled('#forgot'))
+    pg.evaluate("window.HOW='ask'"); pg.click('#auth-submit'); asked_ok = said(pg, 'Tick the box'); pg.click('#tick'); pg.wait_for_selector('.bcard'); check('someone asked to tick a box is told, then signed in', asked_ok and sent[-1][1].startswith('token-'))
+    mode['how'] = 'blocked'; pg = checked(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#auth-submit'); blocked_ok = said(pg, 'ad blocker')
+    mode['how'] = 'pass'; pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); check('a blocked script is explained, and trying again works', blocked_ok)
+    pg = checked('admin.html'); pg.wait_for_selector('#signin'); n = len(sent); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#signin .primary'); pg.wait_for_selector('#signin', state='hidden'); check('the admin page sends one too', sent[n:] == [('token', 'token-1')])
+    check('no errors with the check on', not problems)
+    if problems: print(problems)
     browser.close()
 sys.exit(1 if failed else 0)

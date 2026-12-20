@@ -67,6 +67,8 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .entry>*{width:100%;max-width:380px;margin-inline:auto}
 .entry h1{font-size:26px}
 .entry .legal{padding:24px 0 0}
+.human{margin-top:-14px}                    /* takes no room until there's a box to tick */
+.human.on{margin-top:0}
 .swap{margin:6px 0 0;color:var(--muted)}
 .swap .link{display:inline;min-height:0;color:var(--fg);font-weight:500}
 .entry input,.entry .primary{min-height:44px}

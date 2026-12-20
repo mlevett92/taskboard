@@ -3,6 +3,9 @@
 window.APP_CONFIG = {
   SUPABASE_URL: "https://zexaljotirmoidvlvdma.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_m01lwj5CKt8OeznRAKogsw_Zzxm3khX",
+  // The public Site key from Cloudflare Turnstile, which keeps bots out of the sign-in
+  // forms. Leave it empty to turn the check off. The Secret key goes only in Supabase.
+  TURNSTILE_SITE_KEY: "0x4AAAAAAG5Omob85B0iG0-d",
   // Add links once you have written these pages, for example "/privacy.html".
   PRIVACY_URL: "",
   TERMS_URL: "",

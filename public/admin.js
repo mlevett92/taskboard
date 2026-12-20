@@ -25,6 +25,7 @@ function gate(which) {
   $("boot").hidden = true; $("app").hidden = true; $("gate").hidden = false;
   ["pdlg", "tdlg"].forEach(id => { if ($(id).open) $(id).close(); });
   ["signin", "code-form", "denied"].forEach(id => { $(id).hidden = id !== which; });
+  if (which === "signin") Human.ready();
   $("gate-out").hidden = which === "signin"; say($("gate-msg"), "");
 }
 
@@ -49,9 +50,15 @@ async function enter() {
   if (billing === undefined) note("The menus next to people need one more database script. Run supabase/migrations/013_manage_accounts.sql in Supabase.", true);
 }
 $("signin").onsubmit = async e => {
-  e.preventDefault(); say($("gate-msg"), "Signing in…");
-  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
-  if (error) return say($("gate-msg"), /invalid login/i.test(error.message) ? "That email and password don't match." : problem(error), true);
+  e.preventDefault();
+  const go = $("signin").querySelector(".primary"); if (go.disabled) return;
+  go.disabled = true; say($("gate-msg"), "Signing in…");
+  let captchaToken;
+  try { captchaToken = await Human.token($("human"), () => say($("gate-msg"), "Tick the box to show you're a person.")); }
+  catch (err) { go.disabled = false; return say($("gate-msg"), err.message, true); }
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value, options: { captchaToken } });
+  go.disabled = false;
+  if (error) return say($("gate-msg"), /invalid login/i.test(error.message) ? "That email and password don't match." : /captcha/i.test(error.message) ? "We couldn't check that you're a person. Reload the page and try again." : problem(error), true);
   $("password").value = ""; await enter();
 };
 // Someone with an authenticator app types its code. The first time, they add the app.

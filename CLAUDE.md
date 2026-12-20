@@ -4,7 +4,7 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 
 ## Layout
 - `public/` the website: `index.html`, `style.css`, `app.js` (all logic), `config.js` (Supabase URL and public anon key), `_headers` (security headers incl. a strict CSP).
-- `public/admin.html`, `admin.js`, `admin.css` the site admin page, separate from the app. `public/report.js` sends error reports, for both pages.
+- `public/admin.html`, `admin.js`, `admin.css` the site admin page, separate from the app. `public/report.js` sends error reports and `public/human.js` runs Cloudflare Turnstile, for both pages.
 - `public/vendor/supabase.js` the Supabase library, version 2.45.4, copied unchanged from npm (`@supabase/supabase-js`, `dist/umd/supabase.js`). Never edit it. To update it, replace the file, change the version here and the SHA-256 in `tests/browser/library.py`, and run both browser tests.
 - `supabase/schema.sql` the full database for a new project. `supabase/migrations/` upgrades existing projects (`001_boards.sql`, `002_teams.sql`, `003_profiles.sql`, `004_board_colours.sql`, `005_teamwork.sql`, `006_archive.sql`, `007_attachments.sql`, `008_previews.sql`, `009_lighter_updates.sql`, `010_bin.sql`, `011_email_limits.sql`, `012_admin.sql`, `013_manage_accounts.sql`, in order). Any schema change needs BOTH a new migration file and the same change in `schema.sql`.
 - `supabase/functions/` Deno edge functions: `invite-member`, `create-checkout`, `billing-portal`, `list-invoices`, `notify`, `stripe-webhook` (deploy with `--no-verify-jwt`), `delete-account`, `admin-account`. `_shared/accounts.ts` deletes accounts for both of the last two.
@@ -20,7 +20,8 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 - Banned people are rows in `banned_people`. `my_team()` and `is_owner()` stop counting them at once, and `getUser()` refuses them in the functions, as a sign-in can outlast a ban. A new security-definer function that doesn't use either needs `banned()`.
 - Suspended teams: the `a_stop_if_suspended` triggers refuse changes on every team table. A new team table needs one too. `can_edit_board()` and `can_add_board()` also return false.
 - Error reports must never hold what people typed. `report.js` sends only the message, place, page and browser, and `clean_report()` removes quoted text, emails and IDs.
-- The CSP in `public/_headers` only allows scripts from the site itself, and connections to `*.supabase.co` (https, and wss for live updates). Update it if you add a script host or API.
+- The CSP in `public/_headers` only allows scripts from the site itself and `challenges.cloudflare.com` (Turnstile, which also needs `frame-src`), and connections to `*.supabase.co` (https, and wss for live updates). Update it if you add a script host or API.
+- Turnstile: any call to `signInWithPassword`, `signUp`, `resetPasswordForEmail`, `signInWithOtp` or `resend` needs a `captchaToken` from `Human.token()`, a new one each time, or Supabase refuses it. Calls made with the service role key don't. An empty `TURNSTILE_SITE_KEY` turns it off, so Supabase's setting must go off first. Load Cloudflare's script only from its own address, and only for people who are signed out.
 - Build all DOM text with `textContent` (the `el()` helper), never `innerHTML` with user data.
 - UI: plain, traditional kanban. White and grey surfaces, dark slate (`--primary`) for buttons and selections, green (`--green`) only as a small accent (logo, Done, drop target). The owner asked for green not to be the main colour. System fonts, light and dark themes, works at 390px wide. Priority always has a written label. On phones (600px and under) `app.js` puts In progress first and swaps the arrows for worded buttons. UK English, plain wording.
 - A ticket's person is `assignee_id`. `assignee` is only their name, filled in by the database and kept after they leave: show names with `nameOf(t)`.
@@ -40,7 +41,7 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 
 ## Tests
 - Browser (needs `pip install playwright` and `playwright install chromium`): `python3 tests/browser/e2e.py`. It serves `public/` with a stand-in for Supabase (`fake-supabase.js`) and prints PASS/FAIL lines. If you change the data calls in `app.js`, update the stand-in too.
-- Real library (same needs): `python3 tests/browser/library.py`. It signs in with the file in `public/vendor`, with the CSP on and other websites blocked.
+- Real library (same needs): `python3 tests/browser/library.py`. It signs in with the file in `public/vendor`, with the CSP on and other websites blocked. It also tests Turnstile, with a stand-in for Cloudflare's script.
 - Admin page, error reports and suspension (same needs): `python3 tests/browser/admin.py`.
 - Database (needs a local Postgres 14+): load `tests/db/mock_supabase.sql` (fake `auth` schema and roles), then `supabase/schema.sql`, then run `tests/db/security.sql` with `psql -t -A -f`. Every line should say PASS. The roles `anon`, `authenticated` and `service_role` must exist first.
 

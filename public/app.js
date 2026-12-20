@@ -102,6 +102,7 @@ const BANNED = "This account has been banned." + (CFG.SUPPORT_EMAIL ? ` Email ${
 const niceError = e => {
   const m = (e && e.message) || "";
   if (/banned/i.test(m)) return BANNED;
+  if (/captcha/i.test(m)) return "We couldn't check that you're a person. Reload the page and try again.";
   if (/invalid login/i.test(m)) return "That email and password don't match.";
   if (/already registered|already been registered/i.test(m)) return "There's already an account with that email. Try signing in.";
   if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox for the link.";
@@ -162,6 +163,7 @@ async function route(event) {
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
+    Human.ready();
     inAs = null;
     access = {}; members = []; invites = [];
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
@@ -443,20 +445,25 @@ $("peek").onclick = () => peek($("password").type === "password");
 $("tab-in").onclick = () => { setMode("in"); $("email").focus(); };
 $("tab-up").onclick = () => { setMode("up"); $("up-name").focus(); };
 
+async function personCheck() {
+  const t = await Human.token($("human"), () => say($("auth-msg"), "Tick the box to show you're a person."));
+  say($("auth-msg"), ""); return t;
+}
 $("auth-form").onsubmit = async e => {
   e.preventDefault();
   const email = $("email").value.trim(), password = $("password").value;
   if (!email || !password) return say($("auth-msg"), "Enter your email and password.", true);
   if (mode === "up" && (!typed("up-name") || !typed("up-team"))) return say($("auth-msg"), "Enter your name and a team name.", true);
   if (mode === "up" && password.length < 8) return say($("auth-msg"), "Choose a password of at least 8 characters.", true);
-  $("auth-submit").disabled = true; peek(false);
+  $("auth-submit").disabled = $("forgot").disabled = true; peek(false);
   say($("auth-msg"), "");
   try {
+    const captchaToken = await personCheck();
     if (mode === "in") {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
+      const { error } = await sb.auth.signInWithPassword({ email, password, options: { captchaToken } });
       if (error) throw error;
     } else {
-      const { data, error } = await sb.auth.signUp({ email, password, options: {
+      const { data, error } = await sb.auth.signUp({ email, password, options: { captchaToken,
         emailRedirectTo: location.origin + "/", data: { person_name: typed("up-name"), team_name: typed("up-team") } } });
       if (error) throw error;
       if (!data.session) say($("auth-msg"), "Almost done. We've emailed you a link to confirm your address.");
@@ -464,16 +471,23 @@ $("auth-form").onsubmit = async e => {
   } catch (err) {
     say($("auth-msg"), niceError(err), true);
   } finally {
-    $("auth-submit").disabled = false;
+    $("auth-submit").disabled = $("forgot").disabled = false;
   }
 };
 
 $("forgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) return say($("auth-msg"), "Type your email above first, then choose this again.", true);
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" });
-  if (error) return say($("auth-msg"), niceError(error), true);
-  say($("auth-msg"), "If there's an account for that email, a reset link is on its way.");
+  $("auth-submit").disabled = $("forgot").disabled = true;
+  try {
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/", captchaToken: await personCheck() });
+    if (error) throw error;
+    say($("auth-msg"), "If there's an account for that email, a reset link is on its way.");
+  } catch (err) {
+    say($("auth-msg"), niceError(err), true);
+  } finally {
+    $("auth-submit").disabled = $("forgot").disabled = false;
+  }
 };
 
 function showNewPassword() {

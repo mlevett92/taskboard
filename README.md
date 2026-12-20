@@ -76,7 +76,15 @@ Or from a terminal inside this folder: `npx wrangler pages deploy public --proje
 
 Then **Custom domains > Set up a domain** to use your own address. Update the Site URL in Supabase (Part 1, step 5) to match.
 
-The file `public/_headers` adds security headers. It only allows scripts from the site itself. The Supabase library is included in `public/vendor`, so nothing is loaded from other websites.
+The file `public/_headers` adds security headers. It only allows scripts from the site itself and from Cloudflare Turnstile. The Supabase library is included in `public/vendor`.
+
+**Keep bots out (Cloudflare Turnstile, free).** It checks that a person is there before they sign in, sign up or reset a password. Do these in order, as nobody can sign in if step 3 comes before step 2:
+
+1. In Cloudflare, open **Turnstile** and add a widget for your domain and `localhost`, in **Managed** mode.
+2. Put its **Site key** in `public/config.js` as `TURNSTILE_SITE_KEY`, and put the website online.
+3. In Supabase, open **Authentication**, find the bot and abuse protection settings, turn on CAPTCHA protection, choose **Turnstile** and paste in the **Secret key**. Never put that key in `public/`.
+
+To turn it off, switch it off in Supabase first, then empty `TURNSTILE_SITE_KEY`.
 
 To try it on your own computer first: `cd public && python3 -m http.server 8000`, then open http://localhost:8000.
 
@@ -163,7 +171,7 @@ From then on, every team without a subscription is on the free plan. If a team h
 
 I'm not a lawyer or accountant. Check these with one.
 
-- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare, Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
+- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare (including Turnstile), Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.

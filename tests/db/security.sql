@@ -468,4 +468,20 @@ set role anon;
 select pg_temp.t('signed-out visitors blocked', pg_temp.fails('select * from boards') and pg_temp.fails('select * from tickets') and pg_temp.fails('select * from teams') and pg_temp.fails('select * from team_members') and pg_temp.fails('select * from ticket_comments') and pg_temp.fails('select * from notifications') and pg_temp.fails('select * from ticket_attachments') and pg_temp.fails('select stray_files()') and pg_temp.fails('select my_storage()') and (select count(*) from storage.objects)=0 and pg_temp.fails('select * from my_boards()') and pg_temp.fails($q$select create_team('a','b')$q$) and pg_temp.fails('select my_access()'));
 reset role; delete from auth.users where id='11111111-1111-1111-1111-111111111111';
 select pg_temp.t('deleting the owner removes the team', not exists(select 1 from teams where name='Acme') and not exists(select 1 from boards where name='B board'));
+
+-- server functions: their role can use every table, and deleting a login takes an owned team with it
+reset role; set request.jwt.claim.sub = '';
+select pg_temp.t('server: its role can use every table', bool_and(has_table_privilege('service_role', c.oid, 'select') and has_table_privilege('service_role', c.oid, 'insert') and has_table_privilege('service_role', c.oid, 'update') and has_table_privilege('service_role', c.oid, 'delete'))) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r';
+select pg_temp.t('server: visitors still cannot use the private ones', not bool_or(has_table_privilege(r, 'public.' || t, 'select'))) from unnest(array['anon','authenticated']) r, unnest(array['banned_people','site_admins','admin_log','error_reports','notifications','email_log']) t;
+do $$ begin create role supabase_auth_admin; exception when duplicate_object then null; end $$;
+grant usage on schema auth to supabase_auth_admin; grant all on all tables in schema auth to supabase_auth_admin;
+insert into auth.users(id,email) values ('99999999-9999-9999-9999-999999999999','gone@x.com');
+set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999999';
+select create_team('Leaving','Gail') \g /dev/null
+insert into boards(name) values ('Last'); insert into tickets(board_id,title,assignee_id) select id,'x',auth.uid() from boards;
+reset role; set request.jwt.claim.sub = '';
+set role supabase_auth_admin; set search_path = auth;
+delete from auth.users where id = '99999999-9999-9999-9999-999999999999';
+reset role; reset search_path;
+select pg_temp.t('server: the sign-in server can delete an owner, and the team goes too', not exists (select 1 from teams where name='Leaving') and not exists (select 1 from boards where name='Last') and not exists (select 1 from team_members where email='gone@x.com'));
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

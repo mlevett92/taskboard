@@ -14,7 +14,7 @@ While payments are switched off, every team has the largest plan for free.
 
 - `public/` is the website (plain HTML, CSS and JavaScript, no build step).
 - `supabase/schema.sql` creates the database and its security rules (new projects).
-- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports, `013_manage_accounts.sql` adds banning people and free-for-life plans.
+- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports, `013_manage_accounts.sql` adds banning people and free-for-life plans, `014_server_access.sql` lets the server functions use the tables on newer Supabase projects.
 - `supabase/functions/` holds the small server programs for invitations, notification emails, payments and account deletion.
 
 Costs while testing: £0. Payments stay switched off until you turn them on (Part 4).
@@ -38,6 +38,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `010_bin.sql` adds the bin. Boards can't be deleted until it has been run.
    - `011_email_limits.sql` limits how many invitations and emails can be sent. Deploy `invite-member` again too if you had already deployed it.
    - `012_admin.sql` is needed for the admin page and error reports. Then follow "The admin page" below. Deploy `create-checkout` again if you had already deployed it.
+   - `014_server_access.sql` is needed for every server function: invitations, notification emails, payments and deleting accounts. Nothing needs deploying again after it.
    - `013_manage_accounts.sql` is needed for the three-dot menus on the admin page. Run it before deploying any function: they all check for banned people now. Deploy `admin-account`, and deploy again any you had already deployed.
 3. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key into `public/config.js`.
    The anon key is meant to be public. The database rules in step 2 are what keep each team's tickets private.
@@ -171,7 +172,7 @@ From then on, every team without a subscription is on the free plan. If a team h
 
 I'm not a lawyer or accountant. Check these with one.
 
-- **Privacy policy and terms.** Write them and put the links in `public/config.js` (`PRIVACY_URL`, `TERMS_URL`). The privacy policy should name Supabase, Cloudflare (including Turnstile), Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
+- **Privacy policy and terms.** Drafts are in `public/privacy.html` and `public/terms.html`, linked from `public/config.js`. They cover the free service only, so add prices, renewals, cancelling and refunds before charging, and a business address where the files say `ADDRESS GOES HERE`. Change them whenever the site stores something new or uses another company. The privacy policy should name Supabase, Cloudflare (including Turnstile), Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.

@@ -5,14 +5,15 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 ## Layout
 - `public/` the website: `index.html`, `style.css`, `app.js` (all logic), `config.js` (Supabase URL and public anon key), `_headers` (security headers incl. a strict CSP).
 - `public/admin.html`, `admin.js`, `admin.css` the site admin page, separate from the app. `public/report.js` sends error reports and `public/human.js` runs Cloudflare Turnstile, for both pages.
+- `public/privacy.html`, `terms.html` the legal pages: plain HTML, not yet checked by a professional. Anything new that's stored, kept for a different time or sent to another company must be added to the privacy policy.
 - `public/vendor/supabase.js` the Supabase library, version 2.45.4, copied unchanged from npm (`@supabase/supabase-js`, `dist/umd/supabase.js`). Never edit it. To update it, replace the file, change the version here and the SHA-256 in `tests/browser/library.py`, and run both browser tests.
-- `supabase/schema.sql` the full database for a new project. `supabase/migrations/` upgrades existing projects (`001_boards.sql`, `002_teams.sql`, `003_profiles.sql`, `004_board_colours.sql`, `005_teamwork.sql`, `006_archive.sql`, `007_attachments.sql`, `008_previews.sql`, `009_lighter_updates.sql`, `010_bin.sql`, `011_email_limits.sql`, `012_admin.sql`, `013_manage_accounts.sql`, in order). Any schema change needs BOTH a new migration file and the same change in `schema.sql`.
+- `supabase/schema.sql` the full database for a new project. `supabase/migrations/` upgrades existing projects (`001_boards.sql`, `002_teams.sql`, `003_profiles.sql`, `004_board_colours.sql`, `005_teamwork.sql`, `006_archive.sql`, `007_attachments.sql`, `008_previews.sql`, `009_lighter_updates.sql`, `010_bin.sql`, `011_email_limits.sql`, `012_admin.sql`, `013_manage_accounts.sql`, `014_server_access.sql`, in order). Any schema change needs BOTH a new migration file and the same change in `schema.sql`.
 - `supabase/functions/` Deno edge functions: `invite-member`, `create-checkout`, `billing-portal`, `list-invoices`, `notify`, `stripe-webhook` (deploy with `--no-verify-jwt`), `delete-account`, `admin-account`. `_shared/accounts.ts` deletes accounts for both of the last two.
 - `tests/` database and browser tests (see below).
 
 ## Rules to keep
 - The database enforces everything: row level security per team (`my_team()`), ticket numbers per board (trigger), and plan limits from the `plans` table (`team_plan()`, `can_edit_board()`, `can_add_board()`). Never rely on the website for security.
-- One team per person. The website can't write to `teams`, `team_members` or `team_invites`; use the functions in `schema.sql` (`create_team`, `add_invite`, `accept_invite`, `make_owner`...). New functions need their own `grant execute`, because `schema.sql` revokes Supabase's default one.
+- One team per person. The website can't write to `teams`, `team_members` or `team_invites`; use the functions in `schema.sql` (`create_team`, `add_invite`, `accept_invite`, `make_owner`...). New functions need their own `grant execute`, because `schema.sql` revokes Supabase's default one. A new table needs a grant to `service_role` too, or every server function that uses it fails: newer Supabase projects don't give one.
 - Only the Stripe webhook records a plan or payment status in `subscriptions` (`create-checkout` only adds the customer ID). Never put the Stripe secret key or Supabase service role key in `public/` or commit them.
 - A team must never pay twice. `create-checkout` creates the payment page, then closes the others (`closeCheckouts()`), then asks Stripe for live subscriptions (`liveSubscriptions()`): keep that order. The webhook's `undoDuplicate()` refunds and ends a second subscription, and only touches ones with our `team_id` that are under 7 days old. Don't trust `subscriptions` alone before taking money, as it lags behind Stripe.
 - Site admins are rows in `site_admins`, added only with SQL. Every `admin_` function must start with `perform must_be_admin()`, which also needs the second sign-in step (`aal2`). Admins never see board names, tickets, comments or files. Anything an admin changes must call `log_admin()`.
@@ -51,7 +52,7 @@ Kanban ticket app. Plain HTML/CSS/JS website in `public/` (no build step), Supab
 `notify`, `billing-portal` and `list-invoices` have only been type-checked, and the other Stripe functions only run against stand-ins. (The owner tried live updates, attachments and the bin on the real project on 2026-12-19, and they worked.) Test the Stripe functions in Stripe test mode before charging anyone.
 
 ## Next
-Phone apps (Capacitor wrapper plus Apple/Google in-app purchase), legal pages (privacy policy, terms), labels.
+Phone apps (Capacitor wrapper plus Apple/Google in-app purchase), paid terms, labels.
 
 ## Background
 See `HANDOFF.md` for what was built so far, what is untested, and decisions made.

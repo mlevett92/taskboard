@@ -45,6 +45,12 @@ button:disabled{opacity:.45;cursor:default}
 .legal{padding:8px var(--gutter) max(24px,env(safe-area-inset-bottom,0px))}
 .legal:empty{display:none}
 .legal a{color:inherit}
+.doc{max-width:calc(680px + 2*var(--gutter));padding:32px var(--gutter) 24px;font-size:16px;line-height:1.6}
+.doc h2{font-size:19px;margin:32px 0 8px}
+.doc p{margin:0 0 12px}
+.doc ul{margin:0 0 12px;padding-left:22px}
+.doc li{margin-bottom:6px}
+.doc a{color:inherit}
 label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted);min-width:0}
 label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -69,6 +75,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .entry .legal{padding:24px 0 0}
 .human{margin-top:-14px}                    /* takes no room until there's a box to tick */
 .human.on{margin-top:0}
+#agree a{color:inherit}
 .swap{margin:6px 0 0;color:var(--muted)}
 .swap .link{display:inline;min-height:0;color:var(--fg);font-weight:500}
 .entry input,.entry .primary{min-height:44px}

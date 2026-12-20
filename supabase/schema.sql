@@ -1110,6 +1110,8 @@ grant execute on function public.my_admin(), public.admin_teams(text, int), publ
   public.admin_ban(uuid, boolean, text), public.admin_set_plan(uuid, text, text),
   public.admin_errors(), public.admin_fix_error(uuid, boolean), public.admin_activity() to authenticated;
 grant execute on function public.report_error(text, text, text, text) to anon, authenticated;
+-- The server functions' role. Newer Supabase projects don't give it the tables by themselves.
+grant select, insert, update, delete on all tables in schema public to service_role;
 grant execute on function public.release_files(uuid), public.set_free_plan(uuid, uuid, text, text), public.note_admin(uuid, text, text, text) to service_role;  -- server code only
 
 -- ------------------------------------------------------------- file storage

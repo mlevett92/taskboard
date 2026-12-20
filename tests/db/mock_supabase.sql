@@ -1,9 +1,10 @@
 -- A stand-in for the parts of Supabase that schema.sql relies on.
 grant usage on schema public to anon, authenticated, service_role;
--- Supabase gives these roles everything in public by default; copy that, so the
--- tests prove that schema.sql takes it away again.
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+-- Older Supabase projects give visitors and signed-in people everything in public by
+-- default: copy that, so the tests prove that schema.sql takes it away again. Newer ones
+-- don't give service_role anything: copy that too, so they prove schema.sql grants it.
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant execute on functions to anon, authenticated;
 create schema auth;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text, email_confirmed_at timestamptz default now(), created_at timestamptz default now(), banned_until timestamptz);
 create table auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid references auth.users on delete cascade);

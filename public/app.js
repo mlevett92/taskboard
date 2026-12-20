@@ -437,6 +437,8 @@ function setMode(m) {
   $("password").autocomplete = m === "in" ? "current-password" : "new-password";
   $("auth-hint").hidden = $("email-hint").hidden = $("up-fields").hidden = m === "in";
   $("forgot").hidden = m === "up";
+  $("agree").hidden = m === "in" || !CFG.TERMS_URL || !CFG.PRIVACY_URL;
+  $("agree-terms").href = CFG.TERMS_URL || ""; $("agree-privacy").href = CFG.PRIVACY_URL || "";
   peek(false);
   say($("auth-msg"), "");
 }

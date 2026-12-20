@@ -7,7 +7,7 @@ window.APP_CONFIG = {
   // forms. Leave it empty to turn the check off. The Secret key goes only in Supabase.
   TURNSTILE_SITE_KEY: "0x4AAAAAAG5Omob85B0iG0-d",
   // Add links once you have written these pages, for example "/privacy.html".
-  PRIVACY_URL: "",
-  TERMS_URL: "",
-  SUPPORT_EMAIL: ""
+  PRIVACY_URL: "privacy.html",
+  TERMS_URL: "terms.html",
+  SUPPORT_EMAIL: "support@kanbarn.com"
 };

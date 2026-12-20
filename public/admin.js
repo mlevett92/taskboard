@@ -29,7 +29,7 @@ function gate(which) {
   $("gate-out").hidden = which === "signin"; say($("gate-msg"), "");
 }
 
-// ------------------------------------------------------------------ signing in
+// ------------------------------------------------------------------ logging in
 async function start() {
   if (!window.supabase || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("YOUR-PROJECT")) { $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js."; return; }
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch } });
@@ -52,7 +52,7 @@ async function enter() {
 $("signin").onsubmit = async e => {
   e.preventDefault();
   const go = $("signin").querySelector(".primary"); if (go.disabled) return;
-  go.disabled = true; say($("gate-msg"), "Signing in…");
+  go.disabled = true; say($("gate-msg"), "Logging in…");
   let captchaToken;
   try { captchaToken = await Human.token($("human"), () => say($("gate-msg"), "Tick the box to show you're a person.")); }
   catch (err) { go.disabled = false; return say($("gate-msg"), err.message, true); }
@@ -228,9 +228,9 @@ function confirmChange(what, t, p) {
     free: [`Make ${t.name} free for life?`, "Make free for life", ["The whole team gets this plan and never pays for it.", ...(paying(t) ? ["Their Stripe plan is cancelled straight away. Nothing is refunded: do that in Stripe if you want to."] : []), ...later]],
     downgrade: [`Downgrade ${t.name}?`, "Downgrade", [...(t.free_for_life ? ["The team goes back to the free plan straight away."] : ["Nothing is refunded. A smaller size starts now and costs less from the next renewal."]),
       "Nothing is deleted, but boards over the smaller plan's limit can't be changed.", ...later]],
-    ban: [`Ban ${who}?`, "Ban account", ["They're signed out, and can't sign in or sign up again with this email address.", "Nothing is deleted, and you can lift the ban later.",
+    ban: [`Ban ${who}?`, "Ban account", ["They're logged out, and can't log in or sign up again with this email address.", "Nothing is deleted, and you can lift the ban later.",
       ...(p.owner ? [...(others ? ["The rest of the team can carry on, but nobody can manage it. To stop the whole team, suspend it instead."] : []), ...(paying(t) ? ["Their plan keeps renewing until you cancel it in Stripe."] : [])] : [])]],
-    unban: [`Lift the ban on ${who}?`, "Lift ban", ["They can sign in again, and everything is as they left it."]],
+    unban: [`Lift the ban on ${who}?`, "Lift ban", ["They can log in again, and everything is as they left it."]],
     delete: [`Delete ${who}'s account?`, "Delete account", [...(p.owner ? [`The whole team goes too: ${t.name}, with ${plural(t.boards, "board")} and every ticket and file.`,
       ...(others ? [`${others === 1 ? "1 other person loses" : `${others} other people lose`} access to that work.`] : []), ...(paying(t) ? ["Their Stripe plan is cancelled straight away. Nothing is refunded."] : [])] : ["Their boards and tickets stay with the team."]), "This can't be undone."]],
   }[what];
@@ -272,7 +272,7 @@ $("p-form").onsubmit = async e => {
   const who = p.name || p.email, slow = paying(t) ? " Stripe can take a minute to show here." : "";
   $("pdlg").close(); if ($("tdlg").open) $("tdlg").close();
   await loadTeams();
-  note({ free: `${t.name} is free for life.` + slow, downgrade: `${t.name} has been downgraded.` + slow, ban: `${who} is banned.`, unban: `${who} can sign in again.`, delete: `${who}'s account is deleted.` }[what]);
+  note({ free: `${t.name} is free for life.` + slow, downgrade: `${t.name} has been downgraded.` + slow, ban: `${who} is banned.`, unban: `${who} can log in again.`, delete: `${who}'s account is deleted.` }[what]);
   $("heading").focus();
 };
 
@@ -289,7 +289,7 @@ function paintErrors() {
       await loadErrors(); note(e.fixed_at ? "Error reopened." : "Marked as fixed. It opens again if it comes back."); $("heading").focus();
     };
     return [e.fixed_at ? two(e.message, "Fixed " + day(e.fixed_at)) : e.message, two(e.page[0].toUpperCase() + e.page.slice(1), e.place), e.browser,
-      two(plural(e.times, "time"), e.people ? (e.people === 1 ? "1 person" : `${e.people} people`) : "signed out"), two(moment(e.last_seen), "First " + day(e.first_seen)), b];
+      two(plural(e.times, "time"), e.people ? (e.people === 1 ? "1 person" : `${e.people} people`) : "logged out"), two(moment(e.last_seen), "First " + day(e.first_seen)), b];
   }), errors.length && !left ? "Nothing to fix. Every error has been marked as fixed." : "No errors reported in the last 30 days.");
 }
 $("show-fixed").onchange = paintErrors;

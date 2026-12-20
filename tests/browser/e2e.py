@@ -31,7 +31,7 @@ def setup(ctx, extra=''):
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800},accept_downloads=True)
     pg=setup(ctx, '__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");')
-    pg.goto(U); pg.wait_for_selector('#auth:not([hidden])')
+    pg.goto(U+'#/login'); pg.wait_for_selector('#auth:not([hidden])')
     pg.fill('#email','a@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('#home:not([hidden])'); pg.wait_for_timeout(150)
     check('signs in to homepage', pg.is_visible('#home') and not pg.is_visible('#board-view'))
     check('empty homepage invites first board', pg.is_visible('#home-empty') and 'No boards yet' in pg.inner_text('#home-empty'))
@@ -118,13 +118,28 @@ with sync_playwright() as p:
     check('plan ended: oldest board still works', not pg.is_disabled('#new'))
     b.close()
 
+    # ------------------------------------------------------------- homepage
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800}); fp=setup(ctx,'__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");')
+    where=lambda: fp.evaluate('location.hash')
+    fp.goto(U); fp.wait_for_selector('#welcome:not([hidden])'); check('homepage: visitors see it, not the log in form', not fp.is_visible('#auth') and fp.is_visible('#front-in') and 'small teams' in fp.title())
+    fp.click('#front-up'); fp.wait_for_selector('#auth:not([hidden])'); check('homepage: create account opens that form', where()=='#/signup' and fp.is_visible('#up-team') and not fp.is_visible('#front-in') and fp.evaluate('document.activeElement.id')=='up-name')
+    fp.click('#tab-in'); check('log in page: switching forms changes the address', where()=='#/login' and not fp.is_visible('#up-team') and fp.title().startswith('Log in'))
+    fp.go_back(); until(fp,'!document.querySelector("#up-fields").hidden'); check('log in page: back returns to the other form', where()=='#/signup')
+    fp.click('#front-top .brand'); fp.wait_for_selector('#welcome:not([hidden])'); check('log in page: the logo goes to the homepage', not fp.is_visible('#auth'))
+    fp.click('#front-in'); fp.fill('#email','a@x.com'); fp.fill('#password','password123'); fp.click('#auth-submit'); fp.wait_for_selector('#home:not([hidden])'); check('log in page: then your boards open', where()=='#/' and not fp.is_visible('#front-top') and not fp.is_visible('#welcome'))
+    fp.evaluate('location.hash="#/account/data"'); fp.wait_for_selector('[data-panel=data]:not([hidden])'); fp.evaluate('document.querySelector("#signout").click()'); fp.wait_for_selector('#welcome:not([hidden])'); check('logging out goes to the homepage', where()=='#/' and not fp.is_visible('#app'))
+    fp=setup(ctx,'__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");'); fp.goto(U+'#/account/team'); fp.wait_for_selector('#auth:not([hidden])'); fp.fill('#email','a@x.com'); fp.fill('#password','password123'); fp.click('#auth-submit'); fp.wait_for_selector('[data-panel=team]:not([hidden])'); check('a link into the app asks you to log in, then opens', where()=='#/account/team')
+    fp=setup(ctx); fp.goto(U+'#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid'); fp.wait_for_selector('#auth:not([hidden])'); check('an expired email link is explained', 'has expired' in fp.inner_text('#auth-msg') and where()=='#/login')
+    for w in (320,390,700,1000):
+        fp=setup(ctx); fp.set_viewport_size({'width':w,'height':844}); fp.goto(U); fp.wait_for_selector('#welcome:not([hidden])'); check(f'homepage fits {w}px', fp.evaluate('document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll("#front-top .btn")].every(a=>a.getBoundingClientRect().height<50)'))
+    b.close()
     # ---------------------------------------------------------------- teams
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800}); pg=setup(ctx)
     def sign_in(email): pg.wait_for_selector('#auth:not([hidden])'); pg.is_visible('#tab-in') and pg.click('#tab-in'); pg.fill('#email',email); pg.fill('#password','password123'); pg.click('#auth-submit')
     def tab(k): pg.click('#account-link'); pg.click(f'#tabs a[data-tab={k}]'); pg.wait_for_selector(f'[data-panel={k}]:not([hidden])')
-    def sign_out(): pg.evaluate('document.querySelector("#signout").click()'); pg.wait_for_selector('#auth:not([hidden])')
+    def sign_out(): pg.evaluate('document.querySelector("#signout").click()'); pg.wait_for_selector('#welcome:not([hidden])'); pg.click('#front-in'); pg.wait_for_selector('#auth:not([hidden])')
     def msg(sel,text): until(pg,f'document.querySelector("{sel}").textContent.includes("{text}")')
-    pg.goto(U); pg.wait_for_selector('#auth:not([hidden])'); check('sign in does not ask for a team', not pg.is_visible('#up-team'))
+    pg.goto(U+'#/login'); pg.wait_for_selector('#auth:not([hidden])'); check('log in does not ask for a team', not pg.is_visible('#up-team'))
     pg.fill('#password','secret12'); pg.click('#peek'); check('password can be shown', pg.get_attribute('#password','type')=='text' and pg.inner_text('#peek').startswith('Hide'))
     pg.click('#tab-up'); check('switching to create account hides the password again', pg.get_attribute('#password','type')=='password' and pg.inner_text('#auth-title')=='Create account' and pg.evaluate('document.activeElement.id')=='up-name' and not pg.is_visible('#tab-up')); pg.fill('#email','own@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit')
     check('sign up needs a name and team name', 'team name' in pg.inner_text('#auth-msg') and pg.evaluate('__fake.calls.length')==0)
@@ -328,7 +343,7 @@ with sync_playwright() as p:
     const mk=(b,n,st,pr)=>({id:"t"+b+"-"+n,board_id:B(b),num:n,title:"Ticket "+n,description:"",status:st,priority:pr,assignee:"",created_at:iso(5),updated_at:iso(b==1?2:9)});
     __fake.tickets=[mk(1,1,"done","High"),mk(1,2,"done","Low"),mk(1,3,"doing","Urgent"),mk(1,4,"todo","Medium"),mk(1,5,"todo","Medium"),mk(1,6,"review","High"),mk(1,7,"backlog","Low"),mk(2,1,"backlog","Low"),mk(2,2,"todo","Medium"),mk(2,3,"done","Low")];__fake.n=100;'''
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':844},device_scale_factor=2,color_scheme='dark'); pg=setup(ctx,seed)
-    pg.goto(U); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','b@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); pg.wait_for_timeout(200)
+    pg.goto(U+'#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','b@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); pg.wait_for_timeout(200)
     check('phone: three boards, no sideways scroll', pg.locator('.bcard').count()==3 and pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth'))
     check('empty board invites first ticket', 'Open it to add your first ticket' in pg.locator('.bcard',has_text='Reading list').inner_text())
     check('relative time shown', 'Updated 2 days ago' in pg.locator('.bcard').first.inner_text())

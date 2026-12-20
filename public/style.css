@@ -44,7 +44,7 @@ button:disabled{opacity:.45;cursor:default}
 .msg.bad{color:var(--danger)}
 /* The footer sits at the bottom of the window when a page is short */
 .page{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
-.page>.gate,.page>.app,.page>.doc{flex:1 0 auto}
+.page>.front,.page>.app,.page>.doc{flex:1 0 auto}
 .site-foot{margin-top:auto;background:var(--card);border-top:1px solid var(--line);color:var(--muted);font-size:14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 24px;padding:16px max(var(--gutter),env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(var(--gutter),env(safe-area-inset-left,0px))}
 .site-foot p{margin:0}
 .site-foot nav{display:flex;flex-wrap:wrap;gap:0 24px}
@@ -60,42 +60,65 @@ label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--mut
 label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 
-/* Sign in: what the app is on the left, the form on the right */
-.gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);background:var(--card)}
-.pitch{background:var(--lane);padding:40px clamp(32px,5vw,72px);display:flex;flex-direction:column;justify-content:center}
-.pitch>*{width:100%;max-width:560px;margin-inline:auto}
-.gate .brand{font-size:20px;gap:12px;padding:0}
-.gate .brand::before{width:36px;height:36px}
-.headline{font-size:clamp(28px,3vw,36px);font-weight:600;line-height:1.2;letter-spacing:-.01em;margin:36px auto 10px;text-wrap:balance}
-.pitch .lede{font-size:17px;margin:0 auto}
-.demo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:36px;align-items:start;font-size:14px}
-.demo>div{display:grid;gap:8px}
-.demo b{font-weight:600;display:flex;align-items:center;gap:8px}
+/* The homepage for people who aren't logged in */
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:7px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);font-weight:500;text-decoration:none;white-space:nowrap}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+@media (hover:hover){.btn:not(.primary):hover{background:var(--lane)}.btn.primary:hover{opacity:.9}}
+#front-top,.front>section,.page:has(#front-top:not([hidden])) .site-foot{--side:max(var(--gutter),calc((100% - 1120px)/2));padding-left:var(--side);padding-right:var(--side)}
+#front-links{margin-left:auto;display:flex;gap:8px}
+.front>section{padding-top:56px;padding-bottom:56px}
+.front>section+section{border-top:1px solid var(--line)}
+.front h2{font-size:24px;margin-bottom:24px}
+.front h3{font-size:16px;font-weight:600;margin:0 0 4px}
+.front p{margin:0;color:var(--muted);font-size:16px;text-wrap:pretty}
+.hero{background:var(--card)}
+.hero h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.02em;max-width:16em;text-wrap:balance}
+.hero>p{font-size:18px;max-width:34em;margin:16px 0 24px}
+.hero .btn,.free .btn{min-height:46px;padding-inline:20px;font-size:16px}
+.demo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:48px;font-size:14px}
+.demo>div{background:var(--lane);border-radius:8px;padding:12px;display:grid;gap:8px;align-content:start}
+.demo b{font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px;padding:0 4px 4px}
 .demo b::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dot)}
-.demo>div>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:10px;font-weight:500}
+.demo>div>div{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:grid;gap:4px;font-size:15px;font-weight:500}
+.demo small{font-size:13px;font-weight:400;color:var(--muted)}
+.demo p{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
 .demo i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 11px var(--body);color:#fff}
-.entry{display:flex;flex-direction:column;justify-content:center;padding:40px clamp(24px,5vw,72px)}
-.entry>*{width:100%;max-width:380px;margin-inline:auto}
-.entry h1{font-size:26px}
+.feats,.begin{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px 40px}
+.begin{list-style:none;margin:0;padding:0;counter-reset:step}
+.begin li{counter-increment:step;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px}
+.begin li::before{content:counter(step);grid-row:1/3;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--field);font-weight:600}
+.front .free{background:var(--lane);display:flex;flex-wrap:wrap;gap:20px 40px;align-items:center;justify-content:space-between}
+.free h2{margin-bottom:6px}
+@media (max-width:859px){
+  .front>section{padding-top:36px;padding-bottom:36px}
+  .front h2{font-size:21px}
+  .demo{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:32px}
+  .feats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .begin{grid-template-columns:minmax(0,1fr);gap:20px}
+}
+@media (max-width:600px){
+  .demo .col-review,.demo .col-done{display:none}
+  .demo>div{padding:8px}
+  .demo>div>div{padding:8px 10px}
+  .feats{grid-template-columns:minmax(0,1fr);gap:20px}
+  .hero .row .btn,.free .btn{flex:1 1 100%}
+  .free h2{margin-bottom:6px}
+}
+
+@media (max-width:359px){#front-links .primary{display:none}}   /* the same button is just below */
+
+/* Log in and create account */
 .human{margin-top:-14px}                    /* takes no room until there's a box to tick */
 .human.on{margin-top:0}
 #agree a{color:inherit}
 .swap{margin:6px 0 0;color:var(--muted)}
 .swap .link{display:inline;min-height:0;color:var(--fg);font-weight:500}
-.entry input,.entry .primary{min-height:44px}
+.login h1{font-size:24px}
+.login input,.login .primary{min-height:44px}
 .under{margin-top:-10px}
 .secret{display:grid;grid-template-columns:1fr auto;gap:5px 12px;align-items:center}
 .secret input{grid-column:1/-1;width:100%}
 .secret .link{min-height:0;font-size:14px}
-@media (max-width:859px){
-  .gate{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
-  .pitch{padding:max(20px,env(safe-area-inset-top,0px)) var(--gutter) 20px;display:block;border-bottom:1px solid var(--line)}
-  .pitch>*{max-width:380px}
-  .headline,.demo{display:none}
-  .pitch .lede{font-size:15px;margin:12px auto 0}
-  .entry{justify-content:flex-start;padding:32px var(--gutter) max(24px,env(safe-area-inset-bottom,0px))}
-}
-
 /* Team step, after signing up */
 .auth{max-width:420px;margin:8vh auto 24px;width:calc(100% - 32px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:28px;display:grid;gap:14px}
 .ask{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px}
@@ -351,6 +374,7 @@ legend{padding:0;margin-bottom:5px}
 @media (max-width:860px){.page-head>*{flex:1 1 auto}}
 @media (max-width:600px){
   :root{--gutter:16px}
+  .btn{min-height:44px}
   .flist li{flex-wrap:wrap}
   .flist .said{flex-basis:calc(100% - 60px)}
   .flist .acts{margin:-6px 0 0 46px}

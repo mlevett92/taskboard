@@ -523,9 +523,10 @@ language sql stable security definer set search_path = public as $$
                     where a.team_id = team and not a.ready
                       and not exists (select 1 from storage.objects o where o.bucket_id = 'attachments' and o.name = team || '/' || a.id)), 0)::bigint;
 $$;
+-- While payments are off, every team gets 100 MB, as all teams share one free allowance.
 create function public.storage_max(team uuid) returns bigint
 language sql stable security definer set search_path = public as $$
-  select (team_plan(team)).storage_mb * 1048576::bigint;
+  select case when (select billing_enabled from app_settings) then (team_plan(team)).storage_mb else 100 end * 1048576::bigint;
 $$;
 create function public.my_storage() returns jsonb
 language sql stable security definer set search_path = public as $$

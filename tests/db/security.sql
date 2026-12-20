@@ -186,8 +186,12 @@ select pg_temp.t('files: nothing to clear away yet', (select count(*) from stray
 set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
 select pg_temp.t('files: another team cannot read or finish it', (select count(*) from storage.objects)=0 and (select count(*) from stray_files())=0 and pg_temp.fails($q$select finish_attachment(split_part(pg_temp.path('plan.pdf'),'/',2)::uuid)$q$) and pg_temp.fails($q$select storage_used(gen_random_uuid())$q$) and (my_storage()->>'used')::int=0);
 set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
--- the limits: fill the team to 1 MB below its 10 GB
-reset role; insert into storage.objects(bucket_id,name,metadata) select 'attachments', team_id||'/filler', jsonb_build_object('size', 10240::bigint*1048576-1048576-3000) from ticket_attachments; set role authenticated;
+-- the limits: fill the team to 1 MB below its 100 MB
+reset role; insert into storage.objects(bucket_id,name,metadata) select 'attachments', team_id||'/filler', jsonb_build_object('size', 100::bigint*1048576-1048576-3000) from ticket_attachments; set role authenticated;
+reset role; update app_settings set billing_enabled=true; update teams set free_plan='team8'; set role authenticated;
+select pg_temp.t('files: with payments on, the plan sets the room', (my_storage()->>'max')::bigint=2048::bigint*1048576);
+reset role; update app_settings set billing_enabled=false; update teams set free_plan=null; set role authenticated;
+select pg_temp.t('files: 100 MB each while payments are off', (my_storage()->>'max')::bigint=100*1048576);
 select pg_temp.t('files: refused when the team is full', pg_temp.says($q$insert into ticket_attachments(ticket_id,name,size) values (current_setting('a.id')::uuid,'big',1048577)$q$,'enough room'));
 insert into ticket_attachments(ticket_id,name,size) values (current_setting('a.id')::uuid,'lie1',1),(current_setting('a.id')::uuid,'lie2',1);
 select pg_temp.t('files: a false size gains nothing', pg_temp.put(pg_temp.path('lie1'),9000000) and not pg_temp.put(pg_temp.path('lie2'),9000000));

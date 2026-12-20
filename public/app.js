@@ -34,6 +34,7 @@ function dueText(t) {
   return (isLate(t) ? "Overdue, " : "Due ") + date;
 }
 const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
+const LOGIN_ROUTE = /^#\/(login|signup)$/;
 const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+))?$/i;   // a board, or one ticket on it
 
 function ago(iso) {
@@ -63,6 +64,8 @@ let plans = [];                        // loaded the first time they're needed
 // People arriving from an invitation email have no password yet. Read this now,
 // because the Supabase library clears the address when it starts.
 let needPassword = /[#&]type=invite(&|$)/.test(location.hash);
+let badLink = /[#&]error(_code)?=/.test(location.hash);   // an emailed link that has expired or been used
+const TITLE = document.title;
 let editing = null, boardArmed = false, dragId = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
 let mode = "in";                       // "in" or "up" on the sign-in form
@@ -83,7 +86,8 @@ function say(node, text, bad) {
 const note = t => say($("notice"), t);
 function show(view) {
   $("boot").hidden = view !== "boot";
-  $("auth").hidden = view !== "auth";
+  $("welcome").hidden = view !== "welcome"; $("auth").hidden = view !== "auth";
+  $("front-top").hidden = view !== "welcome" && view !== "auth"; $("front-links").hidden = view !== "welcome";
   $("setup").hidden = view !== "setup";
   $("app").hidden = view !== "app";
   $("site-foot").hidden = view === "boot";
@@ -102,7 +106,7 @@ const niceError = e => {
   if (/banned/i.test(m)) return BANNED;
   if (/captcha/i.test(m)) return "We couldn't check that you're a person. Reload the page and try again.";
   if (/invalid login/i.test(m)) return "That email and password don't match.";
-  if (/already registered|already been registered/i.test(m)) return "There's already an account with that email. Try signing in.";
+  if (/already registered|already been registered/i.test(m)) return "There's already an account with that email. Try logging in.";
   if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox for the link.";
   if (/rate limit|too many/i.test(m)) return "Too many attempts. Wait a few minutes and try again.";
   if (/password/i.test(m) && /(least|short|weak)/i.test(m)) return "Choose a password of at least 8 characters.";
@@ -140,7 +144,7 @@ async function start() {
   }
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch } });
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
-    () => ["auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
+    () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
 
   sb.auth.onAuthStateChange((event, s) => {
     session = s;
@@ -161,7 +165,6 @@ async function route(event) {
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
-    Human.ready();
     inAs = null;
     access = {}; members = []; invites = [];
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
@@ -169,8 +172,9 @@ async function route(event) {
     $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); access = {}; goLive();
     boards = []; boardsLoaded = false; doing = null; board = null; tickets = []; loaded = false;
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
-    show("auth"); return;
+    showSignedOut(); return;
   }
+  if (LOGIN_ROUTE.test(location.hash)) history.replaceState(null, "", "#/");
   $("who").textContent = session.user.email || "";
   inAs = session.user.id;
   await enter();
@@ -190,7 +194,28 @@ async function enter() {
   await Promise.all([showRoute(), loadPeople()]);
 }
 
+// The homepage, or the log in page. A link to a board, a ticket or the settings asks
+// people to log in, and keeps its address so it opens afterwards.
+function showSignedOut(focus) {
+  const form = location.hash.match(LOGIN_ROUTE);
+  if (!form && !badLink && !BOARD_ROUTE.test(location.hash) && !TAB_ROUTE.test(location.hash) && location.hash !== "#/mine") {
+    document.title = TITLE; show("welcome");
+  } else {
+    Human.ready();                     // not on the homepage, so just looking loads nothing from Cloudflare
+    const want = form && form[1] === "signup" ? "up" : "in";
+    show("auth");
+    if (mode !== want) setMode(want); else titleForm();
+    if (focus) $(want === "up" ? "up-name" : "email").focus();
+    if (badLink) {
+      badLink = false; history.replaceState(null, "", "#/login");
+      say($("auth-msg"), "That link has expired or has already been used. Log in, or choose \"Forgot your password?\" to get a new one.", true);
+    }
+  }
+  if (focus) window.scrollTo(0, 0);
+}
+
 window.addEventListener("hashchange", () => {
+  if (!session && $("boot").hidden && $("newpw-form").hidden) return showSignedOut(true);
   if (!session || $("app").hidden) return;
   const keep = carryNote; carryNote = "";
   note(keep); showRoute();
@@ -431,7 +456,8 @@ $("setup-signout").onclick = () => sb.auth.signOut();
 function setMode(m) {
   mode = m;
   $("to-up").hidden = m === "up"; $("to-in").hidden = m === "in";
-  $("auth-title").textContent = $("auth-submit").textContent = m === "in" ? "Sign in" : "Create account";
+  $("auth-title").textContent = $("auth-submit").textContent = m === "in" ? "Log in" : "Create account";
+  titleForm();
   $("password").autocomplete = m === "in" ? "current-password" : "new-password";
   $("auth-hint").hidden = $("email-hint").hidden = $("up-fields").hidden = m === "in";
   $("forgot").hidden = m === "up";
@@ -440,10 +466,13 @@ function setMode(m) {
   peek(false);
   say($("auth-msg"), "");
 }
+const titleForm = () => { document.title = (mode === "in" ? "Log in" : "Create account") + " · Kanbarn"; };
 function peek(on) { $("password").type = on ? "text" : "password"; $("peek").setAttribute("aria-pressed", on); $("peek").firstChild.data = on ? "Hide" : "Show"; }
 $("peek").onclick = () => peek($("password").type === "password");
-$("tab-in").onclick = () => { setMode("in"); $("email").focus(); };
-$("tab-up").onclick = () => { setMode("up"); $("up-name").focus(); };
+// Changes the address too, unless it's a link waiting to be opened after logging in.
+function switchForm(m) { setMode(m); if (LOGIN_ROUTE.test(location.hash)) history.pushState(null, "", m === "in" ? "#/login" : "#/signup"); }
+$("tab-in").onclick = () => { switchForm("in"); $("email").focus(); };
+$("tab-up").onclick = () => { switchForm("up"); $("up-name").focus(); };
 
 async function personCheck() {
   const t = await Human.token($("human"), () => say($("auth-msg"), "Tick the box to show you're a person."));
@@ -519,13 +548,14 @@ $("newpw-form").onsubmit = async e => {
 
 $("signout").onclick = async () => {
   await sb.auth.signOut();
-  location.hash = "#/";                // the next person to sign in here starts at the homepage
+  location.hash = "#/";                // the next person to log in here starts at the homepage
 };
 
 // --------------------------------------------------------------------- data
 async function loadAccess() {
   const { data, error } = await sb.rpc("my_access");
   if (!error && data && data.banned) {
+    history.replaceState(null, "", "#/login");
     await sb.auth.signOut({ scope: "local" });
     setTimeout(() => say($("auth-msg"), BANNED, true), 0);   // after the sign-in form is shown
     return false;
@@ -1697,7 +1727,7 @@ $("gone-go").onclick = async () => {
     await callFunction("delete-account");
     $("gone").close();
     await sb.auth.signOut();
-    location.hash = "";
+    history.replaceState(null, "", "#/login"); showSignedOut();
     setMode("in"); say($("auth-msg"), "Your account has been deleted.");
   } catch (err) { say($("gone-msg"), err.message, true); $("gone-go").disabled = false; }
 };

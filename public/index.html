@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Kanbarn</title>
+<title>Kanbarn: a simple kanban board for small teams</title>
+<meta name="description" content="A simple kanban board for small teams. Put each job on a ticket and move it along until it's done. Free for teams of up to 20 people.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e6b34'/%3E%3Cpath d='M4 15l4-7 8-4 8 4 4 7v12H4z' fill='%23fff'/%3E%3Cpath d='M8 15h4v9H8zM14 15h4v5h-4zM20 15h4v7h-4z' fill='%231e6b34'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -12,60 +13,95 @@
 
 <p id="boot" class="boot">Loading…</p>
 
-<!-- Signed out -->
-<main id="auth" class="gate" hidden>
-  <div class="pitch">
-    <div class="brand">Kanbarn</div>
-    <p class="headline">See what everyone's working on</p>
-    <p class="lede">A simple kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
+<!-- Logged out: the homepage, and the log in page at #/login and #/signup -->
+<header id="front-top" class="top" hidden>
+  <a href="#/" class="brand">Kanbarn</a>
+  <nav id="front-links" aria-label="Your account"><a class="btn" id="front-in" href="#/login">Log in</a><a class="btn primary" href="#/signup">Create account</a></nav>
+</header>
+<main id="welcome" class="front" hidden>
+  <section class="hero">
+    <h1>See what everyone's working on</h1>
+    <p>A simple kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
+    <div class="row"><a class="btn primary" id="front-up" href="#/signup">Create a free account</a><a class="btn" href="#/login">Log in</a></div>
     <!-- An example board, only for show -->
     <div class="demo" aria-hidden="true">
       <div class="col-todo"><b>To do</b>
-        <div><span>Order new signs</span><i class="p-purple">P</i></div>
-        <div><span>Book the photographer</span><i class="p-teal">T</i></div></div>
+        <div><small>TKT-014</small><span>Order new signs</span><p><i class="p-purple">P</i><span class="flag Medium">Medium</span></p></div>
+        <div><small>TKT-015</small><span>Book the photographer</span><p><i class="p-teal">T</i><span class="flag Low">Low</span></p></div>
+      </div>
       <div class="col-doing"><b>In progress</b>
-        <div><span>Update the price list</span><i class="p-orange">S</i></div></div>
+        <div><small>TKT-011</small><span>Update the price list</span><p><i class="p-orange">S</i><span class="flag High">High</span></p></div>
+        <div><small>TKT-012</small><span>Plan the open day</span><p><i class="p-purple">P</i><span class="flag Medium">Medium</span></p></div>
+      </div>
+      <div class="col-review"><b>Review</b>
+        <div><small>TKT-009</small><span>Check the new leaflet</span><p><i class="p-teal">T</i><span class="flag Urgent">Urgent</span></p></div>
+      </div>
       <div class="col-done"><b>Done</b>
-        <div><span>Reply to Mrs Patel</span><i class="p-teal">T</i></div>
-        <div><span>Choose the venue</span><i class="p-purple">P</i></div></div>
+        <div><small>TKT-007</small><span>Reply to Mrs Patel</span><p><i class="p-teal">T</i><span class="flag High">High</span></p></div>
+        <div><small>TKT-008</small><span>Choose the venue</span><p><i class="p-orange">S</i><span class="flag Medium">Medium</span></p></div>
+      </div>
     </div>
-  </div>
-  <div class="entry">
-    <form id="auth-form" class="stack" novalidate>
-      <div>
-        <h1 id="auth-title">Sign in</h1>
-        <p class="swap" id="to-up">New to Kanbarn? <button type="button" class="link" id="tab-up">Create an account</button></p>
-        <p class="swap" id="to-in" hidden>Already have an account? <button type="button" class="link" id="tab-in">Sign in</button></p>
-      </div>
-      <div id="up-fields" class="stack" hidden>
-        <label>Your name<input id="up-name" maxlength="60" autocomplete="name"></label>
-        <label>Team name<input id="up-team" maxlength="80" autocomplete="organization" placeholder="For example: Acme Design"></label>
-      </div>
-      <label>Email<input id="email" type="email" autocomplete="email" required aria-describedby="email-hint"></label>
-      <p id="email-hint" class="hint under" hidden>Been invited to a team? Use the address your invitation was sent to.</p>
-      <div class="secret">
-        <label for="password">Password</label>
-        <button type="button" class="link" id="peek" aria-pressed="false">Show<span class="sr"> password</span></button>
-        <input id="password" type="password" autocomplete="current-password" minlength="8" required aria-describedby="auth-hint">
-      </div>
-      <p id="auth-hint" class="hint under" hidden>At least 8 characters.</p>
-      <div id="human" class="human"></div>
-      <p id="auth-msg" class="msg" role="status" hidden></p>
-      <p id="agree" class="hint" hidden>By creating an account, you agree to our <a id="agree-terms">terms</a>. Our <a id="agree-privacy">privacy policy</a> says how we use your information.</p>
-      <button class="primary" id="auth-submit">Sign in</button>
-      <button type="button" class="link" id="forgot">Forgot your password?</button>
-    </form>
-    <form id="newpw-form" class="stack" hidden>
-      <h1>Choose a new password</h1>
-      <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="8" required></label>
-      <label id="newpw-code-box" hidden>6-digit code<input id="newpw-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
-      <p id="newpw-msg" class="msg" role="status" hidden></p>
-      <button class="primary">Save password</button>
-    </form>
-  </div>
+  </section>
+  <section>
+    <h2>Everything a small team needs</h2>
+    <div class="feats">
+      <div><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
+      <div><h3>Your own list</h3><p>My tickets gathers everything you've been given, from every board, with the most pressing first.</p></div>
+      <div><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its pictures and documents there too.</p></div>
+      <div><h3>Due dates and priorities</h3><p>Late work stands out, and every ticket says how urgent it is.</p></div>
+      <div><h3>Emails when you're needed</h3><p>Hear about it when you're given a ticket or someone comments. You can turn these off.</p></div>
+      <div><h3>Room to change your mind</h3><p>Deleted boards wait in a bin for 30 days, and you can download your tickets at any time.</p></div>
+    </div>
+  </section>
+  <section>
+    <h2>Getting started</h2>
+    <ol class="begin">
+      <li><h3>Create your account</h3><p>Give your team a name. You'll be its owner.</p></li>
+      <li><h3>Invite your team</h3><p>Add people by email. They join with the link we send them.</p></li>
+      <li><h3>Add a board</h3><p>Put your first few jobs on it and see who's doing what.</p></li>
+    </ol>
+  </section>
+  <section class="free">
+    <div><h2>Free for teams of up to 20 people</h2><p>That includes 50 boards and every feature. You don't need a payment card.</p></div>
+    <a class="btn primary" href="#/signup">Create a free account</a>
+  </section>
 </main>
 
-<!-- Signed in, but not in a team yet -->
+<main id="auth" class="auth login" hidden>
+  <form id="auth-form" class="stack" novalidate>
+    <div>
+      <h1 id="auth-title">Log in</h1>
+      <p class="swap" id="to-up">New to Kanbarn? <button type="button" class="link" id="tab-up">Create an account</button></p>
+      <p class="swap" id="to-in" hidden>Already have an account? <button type="button" class="link" id="tab-in">Log in</button></p>
+    </div>
+    <div id="up-fields" class="stack" hidden>
+      <label>Your name<input id="up-name" maxlength="60" autocomplete="name"></label>
+      <label>Team name<input id="up-team" maxlength="80" autocomplete="organization" placeholder="For example: Acme Design"></label>
+    </div>
+    <label>Email<input id="email" type="email" autocomplete="email" required aria-describedby="email-hint"></label>
+    <p id="email-hint" class="hint under" hidden>Been invited to a team? Use the address your invitation was sent to.</p>
+    <div class="secret">
+      <label for="password">Password</label>
+      <button type="button" class="link" id="peek" aria-pressed="false">Show<span class="sr"> password</span></button>
+      <input id="password" type="password" autocomplete="current-password" minlength="8" required aria-describedby="auth-hint">
+    </div>
+    <p id="auth-hint" class="hint under" hidden>At least 8 characters.</p>
+    <div id="human" class="human"></div>
+    <p id="auth-msg" class="msg" role="status" hidden></p>
+    <p id="agree" class="hint" hidden>By creating an account, you agree to our <a id="agree-terms">terms</a>. Our <a id="agree-privacy">privacy policy</a> says how we use your information.</p>
+    <button class="primary" id="auth-submit">Log in</button>
+    <button type="button" class="link" id="forgot">Forgot your password?</button>
+  </form>
+  <form id="newpw-form" class="stack" hidden>
+    <h1>Choose a new password</h1>
+    <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label id="newpw-code-box" hidden>6-digit code<input id="newpw-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+    <p id="newpw-msg" class="msg" role="status" hidden></p>
+    <button class="primary">Save password</button>
+  </form>
+</main>
+
+<!-- Logged in, but not in a team yet -->
 <main id="setup" class="auth" hidden>
   <h1>Your team</h1>
   <p id="setup-lede" class="lede"></p>
@@ -76,10 +112,10 @@
     <button class="primary" id="setup-create">Create team</button>
   </form>
   <p id="setup-msg" class="msg" role="status" hidden></p>
-  <div class="row"><button type="button" class="link" id="setup-signout">Sign out</button><button type="button" class="link first-end" id="setup-delete">Delete account</button></div>
+  <div class="row"><button type="button" class="link" id="setup-signout">Log out</button><button type="button" class="link first-end" id="setup-delete">Delete account</button></div>
 </main>
 
-<!-- Signed in -->
+<!-- Logged in -->
 <div id="app" class="app" hidden>
   <header class="top">
     <a href="#/" class="brand">Kanbarn</a>
@@ -174,9 +210,9 @@
         <button type="button" id="profile" hidden>Edit profile</button>
       </section>
       <section class="setting">
-        <h2>Sign out</h2>
+        <h2>Log out</h2>
         <p>This signs you out on all your devices.</p>
-        <button type="button" id="signout">Sign out</button>
+        <button type="button" id="signout">Log out</button>
       </section>
       <section class="setting">
         <h2>Delete account</h2>

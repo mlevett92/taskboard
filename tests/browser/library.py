@@ -51,7 +51,7 @@ with sync_playwright() as p:
     page.on('console', lambda m: problems.append(m.text) if 'Content Security Policy' in m.text else None)
     page.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};', content_type='application/javascript'))
     page.route('https://abc.supabase.co/**', api)
-    page.goto(URL); page.wait_for_selector('#auth:not([hidden])')
+    page.goto(URL + '#/login'); page.wait_for_selector('#auth:not([hidden])')
     page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit')
     page.wait_for_selector('.bcard'); check('signing in shows the boards', 'Work' in page.inner_text('#boards'))
     page.click('.bcard h2 a'); page.wait_for_selector('#board .card'); check('a board opens with its tickets', 'First ticket' in page.inner_text('#board'))
@@ -91,7 +91,8 @@ with sync_playwright() as p:
             if words in (pg.text_content(where) or ''): return True
             pg.wait_for_timeout(25)
         return False
-    pg = checked(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot')
+    pg = checked(); pg.wait_for_selector('#welcome:not([hidden])'); check('the homepage loads nothing from Cloudflare', not pg.evaluate('document.querySelector("script[src*=cloudflare]")'))
+    pg = checked('#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot')
     check('a password reset sends a token', said(pg, 'reset link') and sent == [('recover', 'token-1')])
     check('the footer links to both pages and donations, at the bottom', [a.get_attribute('href') for a in pg.query_selector_all('#site-links a')] == ['privacy.html', 'terms.html', 'https://donate.test/kanbarn'] and pg.evaluate('document.querySelector("#site-foot").getBoundingClientRect().bottom>=innerHeight-1'))
     before = pg.is_visible('#agree'); pg.click('#tab-up'); check('signing up links to the terms and privacy policy', not before and pg.get_attribute('#agree-terms', 'href') == 'terms.html' and pg.get_attribute('#agree-privacy', 'href') == 'privacy.html' and pg.is_visible('#agree')); pg.fill('#up-name', 'Ann'); pg.fill('#up-team', 'Acme'); pg.fill('#password', 'password123'); pg.click('#auth-submit')
@@ -99,7 +100,7 @@ with sync_playwright() as p:
     pg.click('#tab-in'); mode['refuse'] = True; pg.click('#auth-submit'); check('a refused token is explained', said(pg, 'Reload the page') and pg.is_enabled('#auth-submit')); mode['refuse'] = False
     pg.evaluate("window.HOW='fail'"); n = len(sent); pg.click('#auth-submit'); check('a failed check sends nothing, and can be tried again', said(pg, "couldn't check that you're a person. Please") and len(sent) == n and pg.is_enabled('#auth-submit') and pg.is_enabled('#forgot'))
     pg.evaluate("window.HOW='ask'"); pg.click('#auth-submit'); asked_ok = said(pg, 'Tick the box'); pg.click('#tick'); pg.wait_for_selector('.bcard'); check('someone asked to tick a box is told, then signed in', asked_ok and sent[-1][1].startswith('token-'))
-    mode['how'] = 'blocked'; pg = checked(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#auth-submit'); blocked_ok = said(pg, 'ad blocker')
+    mode['how'] = 'blocked'; pg = checked('#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#auth-submit'); blocked_ok = said(pg, 'ad blocker')
     mode['how'] = 'pass'; pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); check('a blocked script is explained, and trying again works', blocked_ok)
     pg = checked('admin.html'); pg.wait_for_selector('#signin'); n = len(sent); pg.fill('#email', 'a@x.com'); pg.fill('#password', 'password123'); pg.click('#signin .primary'); pg.wait_for_selector('#signin', state='hidden'); check('the admin page sends one too', sent[n:] == [('token', 'token-1')])
     for name in ('privacy', 'terms'):

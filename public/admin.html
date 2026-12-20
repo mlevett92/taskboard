@@ -18,7 +18,7 @@
     <label>Email<input id="email" type="email" autocomplete="email"></label>
     <label>Password<input id="password" type="password" autocomplete="current-password"></label>
     <div id="human" class="human"></div>
-    <button class="primary">Sign in</button>
+    <button class="primary">Log in</button>
   </form>
   <form id="code-form" class="stack" novalidate hidden>
     <h1 id="code-title">Enter your code</h1>
@@ -32,17 +32,17 @@
   </form>
   <div id="denied" class="stack" hidden>
     <h1>This isn't an admin account</h1>
-    <p class="hint">You're signed in as <span id="denied-who"></span>.</p>
+    <p class="hint">You're logged in as <span id="denied-who"></span>.</p>
   </div>
   <p id="gate-msg" class="msg" role="status" hidden></p>
-  <p id="gate-links" class="row"><a href="./">Back to Kanbarn</a><button type="button" id="gate-out" class="link" hidden>Sign out</button></p>
+  <p id="gate-links" class="row"><a href="./">Back to Kanbarn</a><button type="button" id="gate-out" class="link" hidden>Log out</button></p>
 </main>
 
 <div id="app" hidden>
   <header class="top">
     <a class="brand" href="#/teams">Kanbarn admin</a>
     <a class="top-link" href="./">Open Kanbarn</a>
-    <button type="button" id="signout" class="plain">Sign out</button>
+    <button type="button" id="signout" class="plain">Log out</button>
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
   <div class="page-head"><h1 id="heading" tabindex="-1">Teams</h1></div>

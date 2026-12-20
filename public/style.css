@@ -4,7 +4,7 @@
 :root{
   --bg:#f5f6f8;--lane:#e9ecf0;--card:#fff;--fg:#1c2530;--muted:#55616f;--line:#d5dbe2;--field:#8a95a2;
   --primary:#263445;--on-primary:#fff;--green:#1e6b34;--danger:#b3261e;
-  --urgent:#b3261e;--high:#964a00;--medium:#1f5fbf;--low:#55616f;
+  --urgent:#b3261e;--high:#964a00;
   --s-backlog:#b4bdc8;--s-todo:#6f7c8b;--s-doing:#1f5fbf;--s-review:#c47a10;--s-done:#1e6b34;
   --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --gutter:24px;
@@ -13,7 +13,7 @@
 @media (prefers-color-scheme:dark){:root{
   --bg:#14181d;--lane:#1c2229;--card:#262e37;--fg:#e8edf2;--muted:#a9b5c1;--line:#3a4552;--field:#6f7d8c;
   --primary:#dce4ec;--on-primary:#18202a;--green:#78c78b;--danger:#ff9d94;
-  --urgent:#ff9d94;--high:#ffb262;--medium:#8fbaff;--low:#b3bfca;
+  --urgent:#c9372c;--high:#ffb262;
   --s-backlog:#566371;--s-todo:#9fadbb;--s-doing:#7fb0ff;--s-review:#ffb262;--s-done:#78c78b;color-scheme:dark}}
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -130,8 +130,15 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .card[draggable="true"]{cursor:grab}
 .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
-.pri{font-weight:600}
-.Urgent{color:var(--urgent)}.High{color:var(--high)}.Medium{color:var(--medium)}.Low{color:var(--low)}
+/* Priority gets louder as it matters more: one to three bars, then a solid tag. */
+.flag{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px;line-height:20px;color:var(--muted)}
+.flag::before{content:"";width:13px;height:12px;flex:none;--off:color-mix(in srgb,currentColor 28%,transparent);--b2:var(--off);--b3:var(--off);
+  background:linear-gradient(currentColor,currentColor) 0 100%/3px 5px no-repeat,linear-gradient(var(--b2),var(--b2)) 5px 100%/3px 8px no-repeat,linear-gradient(var(--b3),var(--b3)) 10px 100%/3px 12px no-repeat}
+.flag:is(.Medium,.High)::before{--b2:currentColor}
+.flag.High::before{--b3:currentColor}
+.flag.High{color:var(--high);font-weight:600}
+.flag.Urgent{background:var(--urgent);color:#fff;font-weight:600;padding:0 8px;border-radius:4px}
+.flag.Urgent::before{content:none}
 .title{background:none;border:0;min-height:0;padding:0;text-align:left;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
 @media (hover:hover){.title:hover{text-decoration:underline}}
 .about{margin:0;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}

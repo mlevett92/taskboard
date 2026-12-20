@@ -13,6 +13,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const key = t => "TKT-" + String(t.num).padStart(3, "0");
 const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
+const flag = t => el("span", "flag " + priOf(t), priOf(t));
 const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
 const statusOf = t => COLS.some(c => c[0] === t.status) ? t.status : "backlog";
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -290,7 +291,7 @@ function ticketRow(t, extra, onOpen) {
   open.href = `#/b/${t.board_id}/${t.num}`;
   open.append(el("span", "sr", ` ${key(t)}: ${t.title}`));
   if (onOpen) open.onclick = onOpen;
-  row.append(...[["key", key(t)], ["ntext", t.title], ...extra, ["pri " + priOf(t), t.priority],
+  row.append(...[["key", key(t)], ["ntext", t.title], ...extra, ["pri", flag(t)],
     ["when" + (isLate(t) ? " late" : ""), dueText(t) || "No date"], ["go", open]].map(([cls, what]) => part("cell", "td", cls, what)));
   return row;
 }
@@ -827,7 +828,7 @@ function render() {
         const clip = el("span", "clip", String(fileCount(t))); clip.title = plural(fileCount(t), "file");
         clip.append(el("span", "sr", fileCount(t) === 1 ? " file" : " files")); meta.append(clip);
       }
-      meta.append(el("span", "pri " + priOf(t), t.priority));
+      meta.append(flag(t));
       card.append(meta, title);
       if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", t.description));
       if (dueText(t)) card.append(dueLine(t));

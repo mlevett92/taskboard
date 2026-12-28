@@ -173,6 +173,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
 /* Priority gets louder as it matters more: one to three bars, then a solid tag. */
+#pfilter,#lfilter{max-width:180px}
 .labels{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0}
 .label,.tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere}
 .label{font-size:12px;line-height:18px;padding:0 8px;border-radius:9px;background:var(--lane);color:var(--fg)}
@@ -390,7 +391,7 @@ legend{padding:0;margin-bottom:5px}
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
 @media (pointer:coarse),(max-width:600px){
   input,select,textarea,button,.steps label{min-height:44px}
-  label>input,label>select,label>textarea,#search,#filter{font-size:16px}
+  label>input,label>select,label>textarea,#search,#filter,#pfilter,#lfilter{font-size:16px}
   .move{width:40px}
   .dots{width:44px;height:44px;margin:-10px -6px -10px 0}
 }
@@ -411,6 +412,9 @@ legend{padding:0;margin-bottom:5px}
   #board-view .page-head{flex-direction:column;align-items:stretch}
   #board-view .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   #search{width:auto;grid-column:1/-1}
+  #pfilter,#lfilter{max-width:none}
+  /* With exactly two filters showing, Board settings takes a whole row */
+  #board-view .row:has(>select[hidden]):has(>select:not([hidden])~select:not([hidden])) #board-settings{grid-column:1/-1}
   /* New ticket stays in thumb reach */
   #new{position:fixed;z-index:4;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));max-width:none;min-height:48px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
   #new:disabled{opacity:1;background:var(--lane);border-color:var(--line);color:var(--muted);box-shadow:none}

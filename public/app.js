@@ -327,7 +327,7 @@ async function openBoard(id, num) {
   const seq = ++navSeq;
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -595,9 +595,10 @@ const nameOf = t => (personOf(t) || { name: t.assignee || "" }).name;
 // The team, plus whoever the ticket already names if they've left, so opening and
 // saving a ticket never changes who it's for.
 const KEEP = "keep";
+// Two people with the same name are told apart by their email address.
+const listName = p => members.some(m => m !== p && m.name === p.name) ? `${p.name} (${p.email})` : p.name;
 function listAssignees(t, pick) {
-  const twins = p => members.some(m => m !== p && m.name === p.name);
-  const list = [new Option("Unassigned", ""), ...members.map(p => new Option(twins(p) ? `${p.name} (${p.email})` : p.name, p.user_id))];
+  const list = [new Option("Unassigned", ""), ...members.map(p => new Option(listName(p), p.user_id))];
   const gone = t && !personOf(t) && nameOf(t);
   if (gone) list.push(new Option(gone + (members.length ? " (not in your team)" : ""), KEEP));
   $("assignee").replaceChildren(...list);
@@ -831,11 +832,30 @@ async function catchUp(id) {
   return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data };
 }
 const fileCount = t => t.ticket_attachments && t.ticket_attachments[0] ? t.ticket_attachments[0].count : 0;
+// Who a ticket is for, as a value in the person filter. Someone who has left is known
+// only by the name their tickets keep.
+const whoFor = t => personOf(t) ? t.assignee_id : nameOf(t) ? "left:" + nameOf(t) : "none";
+// Hidden when there is only one person to choose.
+function listPeople() {
+  const me = session && session.user.id, left = [...new Set(tickets.map(whoFor).filter(w => w.startsWith("left:")))].sort();
+  const list = [["", "Everyone"], ...members.filter(p => p.user_id === me).map(p => [p.user_id, "Assigned to me"]), ["none", "Unassigned"],
+    ...members.filter(p => p.user_id !== me).map(p => [p.user_id, listName(p)]),
+    ...left.map(w => [w, w.slice(5) + (members.length ? " (not in your team)" : "")])];
+  const box = $("pfilter"), shown = JSON.stringify(list);
+  if (box.dataset.shown === shown) return;   // leave it alone if it's open
+  const pick = box.value;
+  box.replaceChildren(...list.map(([v, name]) => new Option(name, v)));
+  box.value = list.some(([v]) => v === pick) ? pick : "";
+  box.hidden = members.length + left.length < 2;
+  if (box.hidden) box.value = "";
+  box.dataset.shown = shown;
+}
 function render() {
-  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value;
+  listPeople();
+  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
   const writable = canWrite();
   $("new").disabled = !writable;
-  const shown = tickets.filter(t => (!f || t.priority === f) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
+  const shown = tickets.filter(t => (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
     (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 
   const spot = focusSpot(), was = cardSpots();
@@ -883,7 +903,7 @@ function render() {
       if (dueText(t)) card.append(dueLine(t));
       card.append(foot); c.append(card);
     });
-    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf ? "No matches" : "No tickets"));
+    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf || pf ? "No matches" : "No tickets"));
     return c;
   }));
   glide(was);
@@ -1318,7 +1338,7 @@ $("dlg").addEventListener("keydown", e => {
   e.preventDefault(); leaveTicket();
 });
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
-$("search").oninput = $("filter").onchange = $("lfilter").onchange = render;
+$("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
   const done = document.querySelector("input[name=status]:checked").value === "done";
   $("archive-one").disabled = !done || !canWrite();

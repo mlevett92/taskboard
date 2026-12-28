@@ -439,5 +439,27 @@ with sync_playwright() as p:
     pg.click('#labels-edit'); pg.wait_for_selector('#ldlg[open]'); check('labels: phone labels window fits', pg.evaluate('document.querySelector("#ldlg").scrollWidth<=document.querySelector("#ldlg").clientWidth'))
     pg.screenshot(path='shot-labels-window-phone-dark.png')
     b.close()
+    # filter by person
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800},reduced_motion='reduce')
+    who='__fake.addMember("bob@x.com","Bob");__fake.addMember("bob2@x.com","Bob");__fake.tickets.push(...[3,4].map(n=>({...__fake.tickets[0],id:"t"+n,num:n,title:"Ticket "+n})));Object.assign(__fake.tickets[0],{assignee_id:"u:l@x.com",assignee:"Lou"});Object.assign(__fake.tickets[1],{assignee_id:"u:bob@x.com",assignee:"Bob"});Object.assign(__fake.tickets[2],{assignee_id:null,assignee:"Cat"});__fake.labels=[{id:"a",board_id:B,team_id:"team",name:"Bug",colour:"red",created_at:"2026-01-01T00:00:00Z"}];__fake.tickets[1].label_ids=["a"];'
+    pg=setup(ctx,seed+who); enter_board()
+    names=lambda: sorted(pg.locator('.card .title').all_inner_texts())
+    opts=lambda: pg.locator('#pfilter option').all_inner_texts()
+    until(pg,'!document.querySelector("#pfilter").hidden')
+    check('people: the filter lists me, nobody, the team and people who left', opts()==['Everyone','Assigned to me','Unassigned','Bob (bob@x.com)','Bob (bob2@x.com)','Cat (not in your team)'])
+    got=[]
+    for l in ['Assigned to me','Unassigned','Bob (bob@x.com)','Cat (not in your team)']: pg.select_option('#pfilter',label=l); got.append(names())
+    check('people: each choice shows only their tickets', got==[['Ticket 1'],['Ticket 4'],['Ticket 2'],['Ticket 3']])
+    pg.select_option('#pfilter',label='Bob (bob2@x.com)'); check('people: someone with no tickets says so', names()==[] and 'No matches' in pg.inner_text('#board'))
+    pg.select_option('#pfilter',label='Bob (bob@x.com)'); pg.select_option('#lfilter',label='Bug'); check('people: works with the label filter', names()==['Ticket 2'])
+    pg.select_option('#pfilter',label='Assigned to me'); check('people: both filters must match', names()==[]); pg.select_option('#lfilter','')
+    pg.evaluate('Object.assign(__fake.tickets[3],{assignee_id:"u:l@x.com",assignee:"Lou"});__fake.ping()'); until(pg,'document.querySelectorAll(".card").length==2')
+    check("people: the choice stays when a team-mate changes something", pg.input_value('#pfilter')=='u:l@x.com' and names()==['Ticket 1','Ticket 4'])
+    for w in (1280,1000,768,390,320):
+        pg.set_viewport_size({'width':w,'height':800}); pg.wait_for_timeout(100); check(f'people: filters fit at {w}px', pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth')); pg.screenshot(path=f'shot-people-{w}.png')
+    pg.set_viewport_size({'width':1280,'height':800}); pg.select_option('#pfilter',label='Bob (bob@x.com)')
+    pg.evaluate('__fake.members=__fake.members.filter(m=>m.user_id!="u:bob@x.com");__fake.tickets[1].assignee_id=null;__fake.ping()'); until(pg,'document.querySelectorAll(".card").length==4')
+    check('people: if the chosen person leaves, everyone shows again', pg.input_value('#pfilter')=='' and 'Bob (not in your team)' in opts()); ctx.close()
+    ctx=b.new_context(viewport={'width':1280,'height':800}); pg=setup(ctx,seed); enter_board(); check('people: no filter for someone on their own', not pg.is_visible('#pfilter')); b.close()
 for n,ok in results: print('PASS' if ok else 'FAIL', n)
 print('ERRORS:', errs)

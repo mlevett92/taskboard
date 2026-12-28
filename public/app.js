@@ -7,7 +7,7 @@ const PRI = ["Urgent","High","Medium","Low"];
 // On phones the columns stack, so what's in progress comes first, and worded
 // buttons replace the arrows.
 const PHONE_ORDER = ["doing","review","todo","done"];
-const NEXT_STEP = { backlog: "Move to board", todo: "Start", doing: "Send to review", review: "Finish" };
+const NEXT_STEP = { todo: "Start", doing: "Send to review", review: "Finish" };
 const phone = window.matchMedia("(max-width:600px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
@@ -869,14 +869,16 @@ function render() {
   const spot = focusSpot(), was = cardSpots();
   // The backlog has its own list. Its tab counts what matches, so a search on the board
   // also shows when there's something in the backlog.
-  const order = planning ? ["backlog"] : phone.matches ? PHONE_ORDER : COLS.map(c => c[0]).filter(k => k !== "backlog");
-  const waiting = shown.filter(t => statusOf(t) === "backlog").length;
+  const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]).filter(k => k !== "backlog");
+  const waiting = shown.filter(t => statusOf(t) === "backlog");
   $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog";
-  $("on-count").textContent = loaded ? shown.length - waiting : ""; $("in-count").textContent = loaded ? waiting : "";
+  $("on-count").textContent = loaded ? shown.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : "";
   $(planning ? "in-backlog" : "on-board").setAttribute("aria-current", "page");
   $(planning ? "on-board" : "in-backlog").removeAttribute("aria-current");
-  $("board").className = planning ? "board planning" : "board";
-  $("board").replaceChildren(...order.map(k => {
+  $("board").className = planning ? "mine" : "board";
+  const none = !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
+  if (planning) $("board").replaceChildren(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : el("p", "hint", none));
+  else $("board").replaceChildren(...order.map(k => {
     const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
     const c = el("section", "col col-" + k), h = el("h2", null, label);
     const list = shown.filter(t => statusOf(t) === k).sort(byPriority);
@@ -886,14 +888,14 @@ function render() {
     c.ondragleave = e => { if (!c.contains(e.relatedTarget)) c.classList.remove("over"); };
     c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, k); };
     list.forEach(t => {
-      const card = el("article", "card"); card.draggable = writable && !planning; card.dataset.id = t.id;
+      const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
       card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
       card.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
       const title = el("button", "title", t.title); title.dataset.act = "open"; title.onclick = () => openEditor(t);
       const foot = el("div", "foot"); const who = el("span", "who", nameOf(t) || "Unassigned"); who.title = who.textContent;
       const person = personOf(t); if (person) foot.append(avatar(person));
       foot.append(who);
-      if (phone.matches || planning) {
+      if (phone.matches) {
         const prev = COLS[i - 1], next = COLS[i + 1];
         const step = (text, to, cls) => {
           const b = el("button", "step" + cls, text);
@@ -908,10 +910,7 @@ function render() {
         foot.append(b);
       });
       const meta = el("div", "meta"); meta.append(el("span", "key", key(t)));
-      if (fileCount(t)) {
-        const clip = el("span", "clip", String(fileCount(t))); clip.title = plural(fileCount(t), "file");
-        clip.append(el("span", "sr", fileCount(t) === 1 ? " file" : " files")); meta.append(clip);
-      }
+      if (fileCount(t)) meta.append(clipOf(t));
       meta.append(flag(t));
       card.append(meta, title);
       if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
@@ -919,23 +918,53 @@ function render() {
       if (dueText(t)) card.append(dueLine(t));
       card.append(foot); c.append(card);
     });
-    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets"));
+    if (!list.length) c.append(el("p", "empty", none));
     return c;
   }));
   glide(was);
   spot();
 }
+function clipOf(t) {
+  const clip = el("span", "clip", String(fileCount(t))); clip.title = plural(fileCount(t), "file");
+  clip.append(el("span", "sr", fileCount(t) === 1 ? " file" : " files"));
+  return clip;
+}
+// Clicking anywhere on a row opens the ticket, except its button. Roles are written out
+// because phones lay the table out as blocks.
+function backlogTable(list, writable) {
+  const table = el("table", "tlist backlog"), head = el("thead"), names = el("tr"), body = el("tbody");
+  names.append(...["Ticket", "Title", "Assignee", "Priority", "Due date"].map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Move")));
+  head.append(names); table.append(head, body);
+  body.append(...list.map(t => {
+    const row = el("tr"), title = el("button", "title open", t.title), what = el("div"), who = el("span", "person"), person = personOf(t), go = el("button", null, "Move to Board");
+    row.dataset.id = t.id;
+    title.type = go.type = "button"; title.dataset.act = "open"; title.onclick = () => openEditor(t);
+    go.dataset.act = "next"; go.disabled = !writable; go.append(el("span", "sr", ": " + t.title)); go.onclick = () => move(t.id, "todo");
+    what.append(title);
+    if (labelsOf(t).length) what.append(labelTags(labelsOf(t)));
+    if (person) who.append(avatar(person));
+    who.append(el("span", null, nameOf(t) || "Unassigned"));
+    const num = el("div", "keyed", key(t)); if (fileCount(t)) num.append(clipOf(t));
+    row.append(...[["key", num], ["ntext", what], ["whose", who], ["pri", flag(t)], ["when" + (isLate(t) ? " late" : ""), dueText(t) || "No date"], ["go", go]]
+      .map(([cls, x]) => part("cell", "td", cls, x)));
+    return row;
+  }));
+  table.setAttribute("role", "table"); table.setAttribute("aria-label", "Backlog");
+  [head, body].forEach(x => x.setAttribute("role", "rowgroup"));
+  table.querySelectorAll("tr").forEach(x => x.setAttribute("role", "row"));
+  return table;
+}
 // Where each ticket is on screen, so a redraw can slide them from there to their new
 // places instead of jumping. Skipped for big boards and for people who want less movement.
 function cardSpots() {
-  const cards = document.querySelectorAll("#board .card"), spots = new Map();
+  const cards = document.querySelectorAll("#board [data-id]"), spots = new Map();
   if (calm.matches || cards.length > 200) return spots;
   cards.forEach(c => spots.set(c.dataset.id, c.getBoundingClientRect()));
   return spots;
 }
 function glide(was) {
   if (!was.size || !Element.prototype.animate) return;
-  document.querySelectorAll("#board .card").forEach(c => {
+  document.querySelectorAll("#board [data-id]").forEach(c => {
     const old = was.get(c.dataset.id), now = c.getBoundingClientRect();
     if (!old) return c.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "ease-out" });
     const dx = old.left - now.left, dy = old.top - now.top;
@@ -946,9 +975,9 @@ function glide(was) {
 // keyboard back to the top of the page. This remembers the button they were on and
 // returns a function that goes back to it, wherever its ticket is now.
 function focusSpot() {
-  const on = document.activeElement, card = on && on.closest("#board .card");
+  const on = document.activeElement, card = on && on.closest("#board [data-id]");
   if (!card && (!on || on.id !== "done-dots")) return () => {};
-  const all = () => [...document.querySelectorAll("#board .card")], at = all().indexOf(card);
+  const all = () => [...document.querySelectorAll("#board [data-id]")], at = all().indexOf(card);
   const id = card && card.dataset.id, act = on.dataset.act, preventScroll = !on.matches(":focus-visible");
   return () => {
     // A ticket that has gone to or from the backlog isn't here, so go to the one that took its place.

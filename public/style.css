@@ -279,6 +279,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
   .tlist :is(.pri,.go,.at){text-align:right}
   .by-board .at{text-align:left}
   .mine .tlist{overflow:hidden}
+  .backlog tbody tr:first-child{border-top:0}
   .mine .tlist tbody:first-of-type .group{border-top:0}
   .mine .tlist tbody tr:not(.group){padding:14px 16px}
   .mine .tlist td:is(:first-child,:last-child){padding:0}
@@ -331,9 +332,11 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 #views{max-width:none;margin-bottom:16px}
 #views .count{font-weight:400;color:var(--muted);margin-left:2px}
 #views .over{background:var(--lane);border-color:var(--green)}
-.planning{display:block;overflow:visible}
-.planning .col{max-width:860px;min-height:0}
-.planning .step{border:1px solid var(--field);border-radius:6px;color:var(--fg);padding:0 12px;margin:4px 0}
+.backlog .title{font-weight:500}
+.backlog .labels{margin-top:4px}
+.backlog .go button{position:relative;z-index:1}
+.keyed{display:flex}
+@media (min-width:761px) and (max-width:900px){.backlog :is(th,td){padding-inline:7px}}
 .tabnav [aria-current]{border-color:var(--primary);color:var(--fg);font-weight:600}
 .member a{color:var(--fg);padding:8px}
 .settings{max-width:860px;margin:4px var(--gutter) 24px;background:var(--card);border:1px solid var(--line);border-radius:8px}

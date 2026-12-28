@@ -45,9 +45,9 @@ with sync_playwright() as p:
         pg.click('#new'); pg.fill('#title',title); pg.select_option('#priority',pri); pg.check(f'input[name=status][value={status}]'); pg.select_option('#assignee',who); pg.click('#save'); pg.wait_for_timeout(120)
     create('Wireframes','High','doing','Ann'); create('Pick colours','Low','todo'); create('Ship it','Urgent','done'); create('Write copy','Medium','todo')
     check('four tickets on board', pg.locator('.card').count()==4)
-    check('numbers start at TKT-001', 'TKT-001' in pg.locator('.col').nth(2).text_content())
+    check('numbers start at TKT-001', 'TKT-001' in pg.locator('.col.col-doing').text_content())
     pg.locator('[aria-label="Move to Review"]').first.click(); pg.wait_for_timeout(100)
-    check('arrow move works', pg.locator('.col').nth(3).locator('.card').count()==1)
+    check('arrow move works', pg.locator('.col-review .card').count()==1)
     pg.fill('#search','colours'); check('search works', pg.locator('.card').count()==1); pg.fill('#search','')
     # ticket view
     top=pg.locator('.col-todo .card').first
@@ -59,10 +59,10 @@ with sync_playwright() as p:
     pg.fill('#title','Changed'); leave(pg); check('cancel keeps the ticket as it was', not pg.is_visible('#dlg') and 'Write copy' in top.inner_text() and 'Medium' in top.inner_text())
     top.locator('.title').click(); pg.fill('#title','Write the copy'); pg.press('#title','Enter')
     until(pg,'__fake.tickets.some(t=>t.title=="Write the copy")'); check('Enter in the title saves', not pg.is_visible('#dlg') and 'Write the copy' in top.inner_text())
-    pg.drag_and_drop('.col-todo .card >> nth=0','.col-backlog'); until(pg,'__fake.tickets.find(t=>t.title=="Write the copy").status=="backlog"')
-    check('drag and drop moves a ticket', pg.locator('.col-backlog .card').count()==1)
-    pg.locator('.col-backlog [aria-label="Move to To do"]').click(); until(pg,'__fake.tickets.find(t=>t.title=="Write the copy").status=="todo"')
-    create('Throw away','Low','backlog'); pg.click('.col-backlog .title'); pg.click('#ticket-dots'); check('a ticket must be done to archive it', pg.is_disabled('#archive-one') and pg.is_visible('#archive-why')); pg.click('#del'); check('delete asks to confirm', pg.inner_text('#del')=='Confirm: delete ticket' and pg.locator('.card').count()==5)
+    pg.drag_and_drop('.col-todo .card >> nth=0','.col.col-doing'); until(pg,'__fake.tickets.find(t=>t.title=="Write the copy").status=="doing"')
+    check('drag and drop moves a ticket', pg.locator('.col-doing .card',has_text='Write the copy').count()==1)
+    pg.locator('.col-doing .card',has_text='Write the copy').locator('[aria-label="Move to To do"]').click(); until(pg,'__fake.tickets.find(t=>t.title=="Write the copy").status=="todo"')
+    create('Throw away','Low','todo'); pg.locator('.col-todo .title',has_text='Throw away').click(); pg.click('#ticket-dots'); check('a ticket must be done to archive it', pg.is_disabled('#archive-one') and pg.is_visible('#archive-why')); pg.click('#del'); check('delete asks to confirm', pg.inner_text('#del')=='Confirm: delete ticket' and pg.locator('.card').count()==5)
     pg.click('#del'); until(pg,'__fake.tickets.length==4'); check('confirmed delete removes the ticket', pg.locator('.card').count()==4)
     pg.click('#new'); check('a new ticket starts in the title, with no menu', pg.evaluate('document.activeElement.id')=='title' and not pg.is_visible('#ticket-dots')); leave(pg)
     # second board
@@ -73,7 +73,7 @@ with sync_playwright() as p:
     check('progress bar has a segment per status used', pg.locator('.bcard .seg').count()==3)
     pg.click('#new-board'); pg.fill('#bname','Home'); pg.click('#bsave'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(150)
     check('second board starts at TKT-001', True)
-    create('Paint fence','Medium','todo'); check('numbering is per board', 'TKT-001' in pg.text_content('.col >> nth=1'))
+    create('Paint fence','Medium','todo'); check('numbering is per board', 'TKT-001' in pg.text_content('.col.col-todo'))
     # browser back
     pg.go_back(); pg.wait_for_timeout(300); check('back button returns to home', pg.is_visible('#home') and pg.locator('.bcard').count()==2)
     check('most recent board first', 'Home' in pg.locator('.bcard').first.inner_text())
@@ -265,7 +265,7 @@ with sync_playwright() as p:
     pg.evaluate(f'__fake.tickets.at(-1).status="{was}";__fake.ping()'); until(pg,f'document.querySelector("#board .col-{was}").textContent.includes("Changed by Bob")')
     # a teammate's change downloads only that ticket; deletions and archiving are noticed
     tid=pg.evaluate('__fake.tickets.at(-1).id'); bid=pg.evaluate('__fake.tickets.at(-1).board_id')
-    pg.evaluate('(([b])=>{for(let i=0;i<2500;i++)__fake.tickets.push({...__fake.tickets[0],id:"big"+i,board_id:b,num:1000+i,title:"Big "+i,status:i<2000?"done":"backlog",assignee_id:null,assignee:"",due_date:null})})(["'+bid+'"])'); pg.click('text=All boards >> visible=true'); pg.click('.bcard h2 a'); until(pg,'document.querySelectorAll("#board .card").length>=2500'); check('a board of over 1,000 tickets shows every one', pg.evaluate('document.querySelectorAll("#board .card").length===__fake.tickets.length') and pg.locator('.card',has_text='Big 2499').count()==1)
+    pg.evaluate('(([b])=>{for(let i=0;i<2500;i++)__fake.tickets.push({...__fake.tickets[0],id:"big"+i,board_id:b,num:1000+i,title:"Big "+i,status:i<2000?"done":"review",assignee_id:null,assignee:"",due_date:null})})(["'+bid+'"])'); pg.click('text=All boards >> visible=true'); pg.click('.bcard h2 a'); until(pg,'document.querySelectorAll("#board .card").length>=2500'); check('a board of over 1,000 tickets shows every one', pg.evaluate('document.querySelectorAll("#board .card").length===__fake.tickets.length') and pg.locator('.card',has_text='Big 2499').count()==1)
     pg.evaluate('__fake.tickets.forEach(t=>{t.updated_at="2026-01-01T00:00:00.000Z"});__fake.tickets[0].updated_at="2026-01-01T01:00:00.000Z";document.dispatchEvent(new Event("visibilitychange"))'); pg.click('text=All boards >> visible=true'); pg.wait_for_selector('.bcard'); pg.wait_for_timeout(300); pg.evaluate('__fake.sent=[]'); pg.click('.bcard h2 a'); until(pg,'__fake.sent.filter(s=>s[0]=="tickets").length==3'); pg.wait_for_timeout(300)
     heard='__fake.sent.filter(s=>s[0]=="tickets").map(s=>s[1])'
     pg.evaluate('__fake.sent=[];__fake.tickets.find(t=>t.id=="big7").title="Renamed by Bob";__fake.ping()'); until(pg,'document.querySelector("#board").textContent.includes("Renamed by Bob")'); check('one change downloads that ticket and the newest one, not the board', pg.evaluate(heard)==[2] and not pg.evaluate('__fake.sent.some(s=>s[0]=="team_members")'))
@@ -461,5 +461,27 @@ with sync_playwright() as p:
     pg.evaluate('__fake.members=__fake.members.filter(m=>m.user_id!="u:bob@x.com");__fake.tickets[1].assignee_id=null;__fake.ping()'); until(pg,'document.querySelectorAll(".card").length==4')
     check('people: if the chosen person leaves, everyone shows again', pg.input_value('#pfilter')=='' and 'Bob (not in your team)' in opts()); ctx.close()
     ctx=b.new_context(viewport={'width':1280,'height':800}); pg=setup(ctx,seed); enter_board(); check('people: no filter for someone on their own', not pg.is_visible('#pfilter')); b.close()
+    # the backlog
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800},reduced_motion='reduce')
+    later='__fake.tickets.push(...[3,4,5].map(n=>({...__fake.tickets[0],id:"t"+n,num:n,title:"Later "+n,status:"backlog"})));__fake.boards[0].ticket_counter=5;'
+    pg=setup(ctx,seed+later); enter_board(); until(pg,'document.querySelector("#in-count").textContent=="3"')
+    check('backlog: the board has four columns, without it', pg.locator('.col').count()==4 and pg.locator('.card').count()==2 and pg.inner_text('#on-count')=='2')
+    pg.fill('#search','later'); check('backlog: searching the board shows how many match there', pg.locator('.card').count()==0 and pg.inner_text('#in-count')=='3'); pg.fill('#search','')
+    pg.evaluate('__fake.sent=[]'); pg.click('#in-backlog'); until(pg,'document.querySelectorAll(".card").length==3')
+    check('backlog: its tab lists only its tickets, at its own address', pg.locator('.col').count()==1 and pg.url.endswith('/backlog') and pg.get_attribute('#in-backlog','aria-current')=='page' and pg.get_attribute('#on-board','aria-current') is None)
+    pg.locator('.card',has_text='Later 3').get_by_role('button',name='Move to board').focus(); pg.keyboard.press('Enter'); until(pg,'__fake.tickets.find(t=>t.id=="t3").status=="todo"')
+    check('backlog: a ticket moves to the board, and the counts follow', pg.locator('.card').count()==2 and pg.inner_text('#in-count')=='2' and pg.inner_text('#on-count')=='3' and 'moved to To do' in pg.inner_text('#moved'))
+    check('backlog: the keyboard goes to the next ticket', pg.evaluate('document.activeElement.dataset.act=="next" && document.activeElement.closest(".card").dataset.id')=='t4')
+    pg.click('#new'); check('backlog: a new ticket starts in the backlog', pg.is_checked('input[name=status][value=backlog]')); pg.fill('#title','Idea'); pg.click('#save'); until(pg,'document.querySelectorAll(".card").length==3')
+    for w in (390,320,768,1280):
+        pg.set_viewport_size({'width':w,'height':800}); pg.wait_for_timeout(100); check(f'backlog: fits at {w}px', pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth')); pg.screenshot(path=f'shot-backlog-{w}.png')
+    pg.reload(); check('backlog: signed out by the reload, the address is kept', pg.url.endswith('/backlog'))
+    pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','l@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); until(pg,'document.querySelectorAll(".card").length==3'); check('backlog: and opens there after logging in', pg.is_visible('.col-backlog'))
+    pg.click('#on-board'); until(pg,'document.querySelectorAll(".col").length==4'); pg.screenshot(path='shot-backlog-board.png')
+    pg.locator('.card',has_text='Ticket 1').locator('[aria-label="Move to Backlog"]').click(); until(pg,'__fake.tickets.find(t=>t.id=="t1").status=="backlog"'); check('backlog: the back arrow on To do puts one there', pg.locator('.card').count()==1)
+    pg.drag_and_drop('.col-todo .card >> nth=0','#in-backlog'); until(pg,'__fake.tickets.find(t=>t.id=="t2").status=="backlog"'); check('backlog: so does dropping it on the tab', pg.inner_text('#in-count')=='5' and pg.locator('#in-backlog.over').count()==0)
+    pg.evaluate('__fake.tickets.find(t=>t.id=="t4").status="doing";__fake.ping()'); until(pg,'document.querySelectorAll(".col-doing .card").length==1'); check("backlog: a team-mate's move shows up live", pg.inner_text('#in-count')=='4')
+    pg.evaluate('location.hash="#/b/00000000-0000-4000-9000-000000000001/5"'); pg.wait_for_selector('#dlg[open]'); check('backlog: a link to one of its tickets opens it there', pg.input_value('#title')=='Later 5' and pg.is_visible('.col-backlog') and pg.url.endswith('/backlog')); leave(pg)
+    pg.go_back(); b.close()
 for n,ok in results: print('PASS' if ok else 'FAIL', n)
 print('ERRORS:', errs)

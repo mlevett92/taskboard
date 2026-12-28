@@ -328,6 +328,12 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 .tabnav{display:flex;gap:24px;max-width:860px;margin:0 var(--gutter) 20px;border-bottom:1px solid var(--line)}
 .tabnav a{padding:10px 2px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--muted);font-weight:500;text-decoration:none;white-space:nowrap}
 .tabnav a:hover{color:var(--fg)}
+#views{max-width:none;margin-bottom:16px}
+#views .count{font-weight:400;color:var(--muted);margin-left:2px}
+#views .over{background:var(--lane);border-color:var(--green)}
+.planning{display:block;overflow:visible}
+.planning .col{max-width:860px;min-height:0}
+.planning .step{border:1px solid var(--field);border-radius:6px;color:var(--fg);padding:0 12px;margin:4px 0}
 .tabnav [aria-current]{border-color:var(--primary);color:var(--fg);font-weight:600}
 .member a{color:var(--fg);padding:8px}
 .settings{max-width:860px;margin:4px var(--gutter) 24px;background:var(--card);border:1px solid var(--line);border-radius:8px}

@@ -6,8 +6,8 @@ const COLS = [["backlog","Backlog"],["todo","To do"],["doing","In progress"],["r
 const PRI = ["Urgent","High","Medium","Low"];
 // On phones the columns stack, so what's in progress comes first, and worded
 // buttons replace the arrows.
-const PHONE_ORDER = ["doing","review","todo","backlog","done"];
-const NEXT_STEP = { backlog: "Plan it", todo: "Start", doing: "Send to review", review: "Finish" };
+const PHONE_ORDER = ["doing","review","todo","done"];
+const NEXT_STEP = { backlog: "Move to board", todo: "Start", doing: "Send to review", review: "Finish" };
 const phone = window.matchMedia("(max-width:600px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
@@ -36,7 +36,7 @@ function dueText(t) {
 }
 const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
 const LOGIN_ROUTE = /^#\/(login|signup)$/;
-const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+))?$/i;   // a board, or one ticket on it
+const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog))?$/i;   // a board, or one ticket on it
 
 function ago(iso) {
   if (!iso) return "";
@@ -58,6 +58,7 @@ let boardsLoaded = false;
 let doing = null;                      // in-progress tickets on every board, or null if not loaded
 let board = null;                      // the board open right now
 let tickets = [];                      // tickets on that board
+let planning = false;                  // showing its backlog rather than its columns
 let labels = [];                       // that board's labels
 let access = {};                       // the team, its plan and what this person may do (my_access)
 let members = [], invites = [];        // people in the team, and invitations not used yet
@@ -323,8 +324,14 @@ function ticketRow(t, extra, onOpen) {
   return row;
 }
 
-async function openBoard(id, num) {
-  const seq = ++navSeq;
+const boardLink = id => "#/b/" + id + (planning ? "/backlog" : "");
+// `part` is "backlog", a ticket's number, or nothing for the board itself.
+async function openBoard(id, part) {
+  const seq = ++navSeq, num = part === "backlog" ? "" : part;
+  // Going between a board and its backlog only needs what has changed.
+  const switched = board && board.id === id && loaded && !num && planning !== (part === "backlog");
+  planning = part === "backlog";
+  if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
   if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; setLabels([]); }
@@ -338,8 +345,9 @@ async function openBoard(id, num) {
   if (!num || !loaded) return;
   // Open the ticket once. The address goes back to the board's, so closing the
   // ticket and reloading or switching tabs doesn't open it again.
-  history.replaceState(null, "", "#/b/" + id);
   const t = tickets.find(x => x.num === Number(num));
+  if (t && statusOf(t) === "backlog") { planning = true; render(); }   // show it where it is
+  history.replaceState(null, "", boardLink(id));
   if (t) return openEditor(t);
   const { data } = await sb.from("tickets").select("id").eq("board_id", id).eq("num", Number(num)).eq("archived", true);
   if (seq !== navSeq) return;
@@ -859,7 +867,15 @@ function render() {
     (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 
   const spot = focusSpot(), was = cardSpots();
-  const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]);
+  // The backlog has its own list. Its tab counts what matches, so a search on the board
+  // also shows when there's something in the backlog.
+  const order = planning ? ["backlog"] : phone.matches ? PHONE_ORDER : COLS.map(c => c[0]).filter(k => k !== "backlog");
+  const waiting = shown.filter(t => statusOf(t) === "backlog").length;
+  $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog";
+  $("on-count").textContent = loaded ? shown.length - waiting : ""; $("in-count").textContent = loaded ? waiting : "";
+  $(planning ? "in-backlog" : "on-board").setAttribute("aria-current", "page");
+  $(planning ? "on-board" : "in-backlog").removeAttribute("aria-current");
+  $("board").className = planning ? "board planning" : "board";
   $("board").replaceChildren(...order.map(k => {
     const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
     const c = el("section", "col col-" + k), h = el("h2", null, label);
@@ -870,14 +886,14 @@ function render() {
     c.ondragleave = e => { if (!c.contains(e.relatedTarget)) c.classList.remove("over"); };
     c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, k); };
     list.forEach(t => {
-      const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
+      const card = el("article", "card"); card.draggable = writable && !planning; card.dataset.id = t.id;
       card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
       card.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
       const title = el("button", "title", t.title); title.dataset.act = "open"; title.onclick = () => openEditor(t);
       const foot = el("div", "foot"); const who = el("span", "who", nameOf(t) || "Unassigned"); who.title = who.textContent;
       const person = personOf(t); if (person) foot.append(avatar(person));
       foot.append(who);
-      if (phone.matches) {
+      if (phone.matches || planning) {
         const prev = COLS[i - 1], next = COLS[i + 1];
         const step = (text, to, cls) => {
           const b = el("button", "step" + cls, text);
@@ -903,7 +919,7 @@ function render() {
       if (dueText(t)) card.append(dueLine(t));
       card.append(foot); c.append(card);
     });
-    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf || pf ? "No matches" : "No tickets"));
+    if (!list.length) c.append(el("p", "empty", !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets"));
     return c;
   }));
   glide(was);
@@ -932,15 +948,21 @@ function glide(was) {
 function focusSpot() {
   const on = document.activeElement, card = on && on.closest("#board .card");
   if (!card && (!on || on.id !== "done-dots")) return () => {};
+  const all = () => [...document.querySelectorAll("#board .card")], at = all().indexOf(card);
   const id = card && card.dataset.id, act = on.dataset.act, preventScroll = !on.matches(":focus-visible");
   return () => {
-    const now = id ? [...document.querySelectorAll("#board .card")].find(c => c.dataset.id === id) : null;
-    const to = id ? now && (now.querySelector(`[data-act="${act}"]:enabled`) || now.querySelector(".title")) : $("done-dots");
+    // A ticket that has gone to or from the backlog isn't here, so go to the one that took its place.
+    const cards = id ? all() : [], now = cards.find(c => c.dataset.id === id) || cards[Math.min(at, cards.length - 1)];
+    const to = !id ? $("done-dots") : now ? now.querySelector(`[data-act="${act}"]:enabled`) || now.querySelector(".title") : $(planning ? "in-backlog" : "on-board");
     if (to) to.focus({ preventScroll });
   };
 }
 
 phone.addEventListener("change", () => { if (board) render(); });
+// Dropping a ticket on the Backlog tab puts it there.
+$("in-backlog").ondragover = e => { if (dragId) { e.preventDefault(); $("in-backlog").classList.add("over"); } };
+$("in-backlog").ondragleave = () => $("in-backlog").classList.remove("over");
+$("in-backlog").ondrop = e => { e.preventDefault(); $("in-backlog").classList.remove("over"); const id = dragId; dragId = null; if (id) move(id, "backlog"); };
 
 // ----------------------------------------------------------------- archiving
 // The three dots on the Done heading. The menu itself is in the page, not the
@@ -1298,7 +1320,7 @@ function openEditor(t) {
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
   $("dhead").textContent = t ? key(t) : "New ticket";
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
-  const at = t ? statusOf(t) : "todo";
+  const at = t ? statusOf(t) : planning ? "backlog" : "todo";
   document.getElementsByName("status").forEach(r => { r.checked = r.value === at; });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);

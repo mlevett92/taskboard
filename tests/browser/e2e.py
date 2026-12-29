@@ -549,5 +549,13 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width':1280,'height':800}); pg.click('#account-link'); pg.click('#tabs a[data-tab=data]'); pg.wait_for_selector('[data-panel=data]:not([hidden])')
     with pg.expect_download() as d: pg.click('#export')
     data=json.load(open(d.value.path())); check('checklist: the download includes it', [x['done'] for x in next(t for t in data['boards'][0]['tickets'] if t['title']=='Ticket 1')['checklist']]==[True,False,True]); b.close()
+    # adding to a home screen
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':844}); pg=setup(ctx,seed); enter_board()
+    m=pg.evaluate("fetch(document.querySelector('link[rel=manifest]').href).then(r=>r.json())"); check('home screen: opens full screen at the boards', m['display']=='standalone' and m['start_url']=='/' and m['name']=='Kanbarn')
+    sizes=pg.evaluate("Promise.all([...document.querySelectorAll('link[rel=apple-touch-icon]')].map(l=>l.href).concat(%s).map(src=>new Promise(r=>{const i=new Image();i.onload=()=>r(i.naturalWidth+'x'+i.naturalHeight);i.onerror=()=>r('missing');i.src=src})))"%json.dumps([i['src'] for i in m['icons']])); check('home screen: every icon is there at its stated size', sizes==['180x180']+[i['sizes'] for i in m['icons']])
+    cdp=ctx.new_cdp_session(pg); found=cdp.send('Page.getAppManifest'); check('home screen: the browser accepts the details', found['url'].endswith('/manifest.json') and not found['errors'])
+    pg.click('#account-link'); pg.click('#tabs a[data-tab=profile]'); pg.locator('#install').scroll_into_view_if_needed(); check('home screen: the profile tab says how, with no button until the browser offers', pg.is_visible('#install') and not pg.is_visible('#install-go') and pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth')); pg.screenshot(path='shot-install.png')
+    pg.evaluate('(()=>{const e=new Event("beforeinstallprompt",{cancelable:true});e.prompt=async()=>{window.asked=(window.asked||0)+1};window.dispatchEvent(e)})()'); pg.click('#install-go'); check('home screen: the button uses the offer once', pg.evaluate('window.asked')==1 and not pg.is_visible('#install-go'))
+    pg.add_init_script('Object.defineProperty(navigator,"standalone",{get:()=>true})'); pg.reload(); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','l@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('#account:not([hidden])'); check('home screen: no instructions once opened from the icon', not pg.is_visible('#install') and pg.is_visible('#signout')); b.close()
 for n,ok in results: print('PASS' if ok else 'FAIL', n)
 print('ERRORS:', errs)

@@ -7,6 +7,10 @@
 <meta name="description" content="A simple kanban board for small teams. Put each job on a ticket and move it along until it's done. Free for teams of up to 20 people.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e6b34'/%3E%3Cpath d='M4 15l4-7 8-4 8 4 4 7v12H4z' fill='%23fff'/%3E%3Cpath d='M8 15h4v9H8zM14 15h4v5h-4zM20 15h4v7h-4z' fill='%231e6b34'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#262e37" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="page">
@@ -214,6 +218,15 @@
           <div class="id"><strong id="account-name"></strong><span id="who" class="hint"></span></div>
         </div>
         <button type="button" id="profile" hidden>Edit profile</button>
+      </section>
+      <section class="setting" id="install">
+        <h2>Add Kanbarn to your phone</h2>
+        <p>Kanbarn can have its own icon and open full screen, like an app.</p>
+        <ul class="how">
+          <li><strong>iPhone or iPad:</strong> open kanbarn.com in Safari, tap Share, then Add to Home Screen. You'll need to log in again the first time you open it.</li>
+          <li><strong>Android:</strong> open kanbarn.com in Chrome, tap the three dots, then Add to Home screen or Install app.</li>
+        </ul>
+        <button type="button" id="install-go" hidden>Install Kanbarn</button>
       </section>
       <section class="setting">
         <h2>Log out</h2>

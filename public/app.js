@@ -357,6 +357,24 @@ async function openBoard(id, part) {
   else note("That ticket doesn't exist any more.");
 }
 
+// Adding Kanbarn to a home screen (manifest.json). Some browsers offer to do it from a
+// button. The rest need the instructions, which go once it has been opened from its icon.
+let installer = null;
+const fullScreen = window.matchMedia("(display-mode: standalone)");
+function showInstall() {
+  $("install").hidden = fullScreen.matches || navigator.standalone === true;
+  $("install-go").hidden = !installer;
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installer = e; showInstall(); });
+window.addEventListener("appinstalled", () => { installer = null; showInstall(); });
+fullScreen.addEventListener("change", showInstall);
+$("install-go").onclick = async () => {
+  const ask = installer; installer = null;   // each offer works once
+  if (ask) await ask.prompt();
+  showInstall();
+};
+showInstall();
+
 async function openAccount(tab) {
   const seq = ++navSeq;
   board = null; tickets = [];

@@ -58,6 +58,7 @@ let boardsLoaded = false;
 let doing = null;                      // in-progress tickets on every board, or null if not loaded
 let board = null;                      // the board open right now
 let tickets = [];                      // tickets on that board
+const ticked = new Set();             // IDs of the backlog tickets that are ticked
 let planning = false;                  // showing its backlog rather than its columns
 let labels = [];                       // that board's labels
 let access = {};                       // the team, its plan and what this person may do (my_access)
@@ -331,6 +332,7 @@ async function openBoard(id, part) {
   // Going between a board and its backlog only needs what has changed.
   const switched = board && board.id === id && loaded && !num && planning !== (part === "backlog");
   planning = part === "backlog";
+  if (switched || !board || board.id !== id) ticked.clear();
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
@@ -699,6 +701,28 @@ function move(id, status) {
     if (error) throw error;
   });
 }
+// Moves the ticked tickets on screen to the board. One that a team-mate has already moved
+// is left where they put it. The IDs go in the address, so only 100 fit in each request.
+function moveTicked() {
+  const list = tickedNow();
+  if (!list.length || !canWrite()) return;
+  const ids = list.map(t => t.id), before = ids.map(id => queue[id]);
+  list.forEach(t => { t.status = "todo"; ticked.delete(t.id); }); render();
+  $("moved").textContent = `${plural(list.length, "ticket")} moved to To do`;
+  const run = attempt("backlog:" + board.id, async () => {
+    await Promise.all(before);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await sb.from("tickets").update({ status: "todo" }).in("id", ids.slice(i, i + 100)).eq("status", "backlog");
+      if (error) throw error;
+    }
+  });
+  ids.forEach(id => { queue[id] = run; });   // later changes to these tickets wait for this one
+  run.then(err => {
+    if (!err) return;
+    list.forEach(t => { t.status = "backlog"; ticked.add(t.id); });   // still ticked, to try again
+    return failed(err);
+  });
+}
 
 // ------------------------------------------------------------------ homepage
 const doingOn = id => (doing || []).filter(t => t.board_id === id).sort(byPriority);
@@ -858,13 +882,20 @@ function listPeople() {
   if (box.hidden) box.value = "";
   box.dataset.shown = shown;
 }
+const matching = () => {
+  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
+  return tickets.filter(t => (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
+    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+};
+// A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
+const tickedNow = () => matching().filter(t => ticked.has(t.id) && statusOf(t) === "backlog");
 function render() {
   listPeople();
   const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
   const writable = canWrite();
   $("new").disabled = !writable;
-  const shown = tickets.filter(t => (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
-    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+  const shown = matching();
+  if (loaded) ticked.forEach(id => { if (!tickets.some(t => t.id === id && statusOf(t) === "backlog")) ticked.delete(id); });
 
   const spot = focusSpot(), was = cardSpots();
   // The backlog has its own list. Its tab counts what matches, so a search on the board
@@ -877,7 +908,7 @@ function render() {
   $(planning ? "on-board" : "in-backlog").removeAttribute("aria-current");
   $("board").className = planning ? "mine" : "board";
   const none = !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
-  if (planning) $("board").replaceChildren(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : el("p", "hint", none));
+  if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
   else $("board").replaceChildren(...order.map(k => {
     const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
     const c = el("section", "col col-" + k), h = el("h2", null, label);
@@ -930,9 +961,11 @@ function clipOf(t) {
   return clip;
 }
 // Clicking anywhere on a row opens the ticket, except its button. Roles are written out
-// because phones lay the table out as blocks.
+// because phones lay the table out as blocks. Returns the bar for the ticked tickets too,
+// unless nothing can be changed.
 function backlogTable(list, writable) {
-  const table = el("table", "tlist backlog"), head = el("thead"), names = el("tr"), body = el("tbody");
+  const table = el("table", "tlist backlog"), head = el("thead"), names = el("tr"), body = el("tbody"), ticks = new Map();
+  if (writable) names.append(part("columnheader", "th", "", el("span", "sr", "Select")));
   names.append(...["Ticket", "Title", "Assignee", "Priority", "Due date"].map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Move")));
   head.append(names); table.append(head, body);
   body.append(...list.map(t => {
@@ -945,6 +978,11 @@ function backlogTable(list, writable) {
     if (person) who.append(avatar(person));
     who.append(el("span", null, nameOf(t) || "Unassigned"));
     const num = el("div", "keyed", key(t)); if (fileCount(t)) num.append(clipOf(t));
+    if (writable) {
+      const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick";
+      tick.onchange = () => { if (tick.checked) ticked.add(t.id); else ticked.delete(t.id); paint(); };
+      hit.append(tick, el("span", "sr", "Select " + t.title)); row.append(part("cell", "td", "pick", hit)); ticks.set(t.id, [tick, row]);
+    }
     row.append(...[["key", num], ["ntext", what], ["whose", who], ["pri", flag(t)], ["when" + (isLate(t) ? " late" : ""), dueText(t) || "No date"], ["go", go]]
       .map(([cls, x]) => part("cell", "td", cls, x)));
     return row;
@@ -952,7 +990,21 @@ function backlogTable(list, writable) {
   table.setAttribute("role", "table"); table.setAttribute("aria-label", "Backlog");
   [head, body].forEach(x => x.setAttribute("role", "rowgroup"));
   table.querySelectorAll("tr").forEach(x => x.setAttribute("role", "row"));
-  return table;
+  if (!writable) return [table];
+
+  const bar = el("div", "picks"), all = el("input"), hit = el("label"), go = el("button", "primary");
+  all.type = "checkbox"; all.id = "pick-all"; go.type = "button"; go.id = "move-picked";
+  hit.append(all, "Select all"); bar.append(hit, go);
+  function paint() {
+    const n = list.filter(t => ticked.has(t.id)).length;
+    ticks.forEach(([tick, row], id) => { tick.checked = ticked.has(id); row.classList.toggle("on", tick.checked); });
+    all.checked = n === list.length; all.indeterminate = n > 0 && n < list.length;
+    go.hidden = !n; go.textContent = `Move ${plural(n, "ticket")} to Board`;
+  }
+  all.onchange = () => { list.forEach(t => { if (all.checked) ticked.add(t.id); else ticked.delete(t.id); }); paint(); };
+  go.onclick = moveTicked;
+  paint();
+  return [bar, table];
 }
 // Where each ticket is on screen, so a redraw can slide them from there to their new
 // places instead of jumping. Skipped for big boards and for people who want less movement.
@@ -976,6 +1028,10 @@ function glide(was) {
 // returns a function that goes back to it, wherever its ticket is now.
 function focusSpot() {
   const on = document.activeElement, card = on && on.closest("#board [data-id]");
+  if (on && /^(pick-all|move-picked)$/.test(on.id)) return () => {
+    const to = [$(on.id), $("pick-all"), $(planning ? "in-backlog" : "on-board")].find(x => x && !x.hidden);
+    to.focus({ preventScroll: !on.matches(":focus-visible") });
+  };
   if (!card && (!on || on.id !== "done-dots")) return () => {};
   const all = () => [...document.querySelectorAll("#board [data-id]")], at = all().indexOf(card);
   const id = card && card.dataset.id, act = on.dataset.act, preventScroll = !on.matches(":focus-visible");

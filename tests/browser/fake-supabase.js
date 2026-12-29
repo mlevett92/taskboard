@@ -96,6 +96,7 @@
       select(c) { counts = /ticket_attachments\(count\)/.test(c || ""); return q; }, order() { return q; }, single() { single = true; return q; },
       insert(r) { op = "insert"; payload = r; return q; }, update(r) { op = "update"; payload = r; return q; },
       delete() { op = "delete"; return q; }, eq(c, v) { if (c.includes(".")) return q; filt = [c, v]; tests.push(r => r[c] === v); return q; },
+      in(c, v) { tests.push(r => v.includes(r[c])); return q; },
       gte(c, v) { tests.push(r => r[c] >= v); return q; },
       neq(c, v) { tests.push(r => r[c] !== v); return q; }, range(a, b) { cut = [a, b + 1]; return q; },
       then(res, rej) { return run().then(res, rej); },

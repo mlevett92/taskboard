@@ -281,6 +281,11 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
   .mine .tlist{overflow:hidden}
   .backlog tbody tr:first-child{border-top:0}
   .backlog .whose{grid-column:1/-1}
+  .backlog:has(.pick) tbody tr{grid-template-columns:auto minmax(0,1fr) auto}
+  .backlog .pick{grid-row:1;grid-column:1}
+  .backlog .pick~.pri{grid-column:3}
+  .backlog .pick~.when{grid-column:1/3}
+  .backlog .pick~.go{grid-column:3}
   .mine .tlist tbody:first-of-type .group{border-top:0}
   .mine .tlist tbody tr:not(.group){padding:14px 16px}
   .mine .tlist td:is(:first-child,:last-child){padding:0}
@@ -340,8 +345,15 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 .backlog .title{font-weight:500}
 .backlog .labels{margin-top:4px}
 .backlog .go button{position:relative;z-index:1}
+/* Ticking several, with a bar that stays in view on a long list */
+.picks{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:6px 0;background:var(--bg)}
+.picks label{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px 0 16px;font-size:14px;cursor:pointer}
+.picks input,.tick input{flex:none;width:18px;height:18px;min-height:0;margin:0;accent-color:var(--primary);cursor:pointer}
+.tick{position:relative;z-index:1;display:grid;place-items:center;width:44px;height:44px;margin:-12px -13px;cursor:pointer}
+.backlog tbody :is(button,input){scroll-margin-top:68px}
+.backlog tbody tr.on{background:var(--lane)}
 .keyed{display:flex}
-@media (min-width:761px) and (max-width:900px){.backlog :is(th,td){padding-inline:6px}.backlog .ntext{min-width:100px}}
+@media (min-width:761px) and (max-width:900px){.backlog :is(th,td){padding-inline:6px}.backlog .ntext{min-width:100px}.backlog .when{min-width:94px}}
 .tabnav [aria-current]{border-color:var(--primary);color:var(--fg);font-weight:600}
 .member a{color:var(--fg);padding:8px}
 .settings{max-width:860px;margin:4px var(--gutter) 24px;background:var(--card);border:1px solid var(--line);border-radius:8px}

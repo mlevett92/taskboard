@@ -173,7 +173,7 @@ async function route(event) {
     access = {}; members = []; invites = [];
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
-    $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); access = {}; goLive();
+    $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
     boards = []; boardsLoaded = false; doing = null; board = null; tickets = []; loaded = false;
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
     showSignedOut(); return;
@@ -941,6 +941,7 @@ function render() {
         foot.append(b);
       });
       const meta = el("div", "meta"); meta.append(el("span", "key", key(t)));
+      if (t.steps) meta.append(ticksOf(t));
       if (fileCount(t)) meta.append(clipOf(t));
       meta.append(flag(t));
       card.append(meta, title);
@@ -954,6 +955,12 @@ function render() {
   }));
   glide(was);
   spot();
+}
+// How far a ticket's checklist has got, such as 3/5.
+function ticksOf(t) {
+  const n = el("span", "clip ticks"), words = `${t.steps_done} of ${plural(t.steps, "step")} done`, short = el("span", null, `${t.steps_done}/${t.steps}`);
+  n.title = words; short.setAttribute("aria-hidden", "true"); n.append(short, el("span", "sr", words));
+  return n;
 }
 function clipOf(t) {
   const clip = el("span", "clip", String(fileCount(t))); clip.title = plural(fileCount(t), "file");
@@ -974,7 +981,7 @@ function backlogTable(list, writable) {
     title.type = go.type = "button"; title.dataset.act = "open"; title.onclick = () => openEditor(t);
     go.dataset.act = "next"; go.disabled = !writable; go.append(el("span", "sr", ": " + t.title)); go.onclick = () => move(t.id, "todo");
     what.append(title);
-    if (labelsOf(t).length) what.append(labelTags(labelsOf(t)));
+    if (t.steps || labelsOf(t).length) { const tags = labelTags(labelsOf(t)); if (t.steps) tags.prepend(ticksOf(t)); what.append(tags); }
     if (person) who.append(avatar(person));
     who.append(el("span", null, nameOf(t) || "Unassigned"));
     const num = el("div", "keyed", key(t)); if (fileCount(t)) num.append(clipOf(t));
@@ -1414,6 +1421,9 @@ function openEditor(t) {
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
   if (t) loadComments();
+  $("checklist").hidden = !t; $("sform").hidden = !canWrite();
+  steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
+  if (t) loadSteps();
   $("files").hidden = !t; $("fadd").hidden = $("fhint").hidden = !canWrite();
   $("flist").replaceChildren(); $("flist").dataset.shown = ""; say($("fmsg"), "");
   if (t) loadFiles();
@@ -1430,7 +1440,7 @@ $("new").onclick = () => openEditor(null);
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
 const formNow = () => JSON.stringify([$("title").value, $("desc").value, document.querySelector("input[name=status]:checked").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
-const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext"));
+const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext") || !!typed("stext") || !!stepWords());
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
   if (unsaved()) { if (!$("sure").open) $("sure").showModal(); } else $("dlg").close();
@@ -1488,6 +1498,8 @@ async function saveTicket(title, archive) {
   const id = editing, boardId = board.id;
   // A comment that was typed but not added yet is saved too.
   if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
+  // So is a checklist step.
+  if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
   const data = { title, description: $("desc").value.trim(), status: document.querySelector("input[name=status]:checked").value, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
@@ -1574,6 +1586,123 @@ async function addComment() {
   return true;
 }
 $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
+
+// --------------------------------------------------------------- checklist
+// Steps are saved as soon as they're ticked, added or reworded, like comments. The
+// database keeps the totals on the ticket (`steps` and `steps_done`), for the cards.
+let steps = [], stepOpen = null;                 // stepOpen: the ID of the one being reworded
+let stepWrites = 0, stepSaves = 0, stepAdding = null, stepsMoved = false;
+const tidyStep = text => text.replace(/\s+/g, " ").trim();
+// What has been typed over a step, if it's different.
+function stepWords() {
+  const box = stepOpen && $("slist").querySelector(".sedit input"), s = steps.find(x => x.id === stepOpen);
+  return box && s && tidyStep(box.value) !== s.body ? tidyStep(box.value) : "";
+}
+async function loadSteps(quiet) {
+  const id = editing, at = stepSaves;
+  const { data, error } = await sb.from("ticket_steps").select("id,body,done").eq("ticket_id", id)
+    .order("created_at", { ascending: true }).order("id", { ascending: true });
+  // If one was changed meanwhile, this copy may be old. The list is loaded again once that's saved.
+  if (!onTicket(id) || stepWrites || at !== stepSaves) return;
+  if (error) { offline(error); if (!quiet) say($("smsg"), "The checklist couldn't be loaded.", true); return; }
+  if (!data.some(s => s.id === stepOpen)) stepOpen = null;
+  steps = data; paintSteps(); countSteps();
+}
+// Puts the totals on the ticket. The card is redrawn once the ticket closes.
+function countSteps() {
+  const t = tickets.find(x => x.id === editing), n = steps.length, done = steps.filter(s => s.done).length;
+  if (!t || (t.steps || 0) === n && (t.steps_done || 0) === done) return;
+  t.steps = n; t.steps_done = done; stepsMoved = true;
+}
+$("dlg").addEventListener("close", () => { if (stepsMoved && board) render(); stepsMoved = false; });
+function paintSteps() {
+  const list = $("slist"), shown = JSON.stringify([editing, steps, stepOpen, canWrite()]);
+  $("scount").textContent = steps.length ? `${steps.filter(s => s.done).length} of ${steps.length} done` : "";
+  if (list.dataset.shown === shown) return;
+  list.dataset.shown = shown;
+  const on = document.activeElement, row = list.contains(on) && on.closest("li"), open = list.querySelector("li:has(.sedit)");
+  // The one being reworded stays as it is, so nothing typed is lost.
+  list.replaceChildren(...steps.map(s => s.id !== stepOpen ? stepRow(s) : open && open.dataset.id === s.id ? open : stepForm(s)));
+  if (row) (on.isConnected ? on : stepButton(row.dataset.id, on.dataset.act) || (canWrite() ? $("stext") : $("dhead"))).focus({ preventScroll: true });
+}
+const stepButton = (id, act) => $("slist").querySelector(`li[data-id="${id}"] [data-act="${act}"]`);
+function stepRow(s) {
+  const li = el("li"), hit = el("label", "check"), tick = el("input"), edit = el("button", null, "Edit");
+  li.dataset.id = s.id; tick.type = "checkbox"; tick.checked = s.done; tick.disabled = !canWrite(); tick.dataset.act = "tick";
+  tick.onchange = () => tickStep(s.id, tick.checked);
+  hit.append(tick, el("span", null, s.body)); li.append(hit);
+  if (canWrite()) {
+    edit.type = "button"; edit.dataset.act = "edit"; edit.append(el("span", "sr", " step: " + s.body));
+    edit.onclick = async () => {
+      if (stepWords() && !await saveStep()) return;   // another one was being reworded
+      stepOpen = s.id; paintSteps();
+      const box = $("slist").querySelector(".sedit input"); if (box) box.focus();
+    };
+    li.append(edit);
+  }
+  return li;
+}
+function stepForm(s) {
+  const li = el("li"), form = el("form", "sedit"), box = el("input"), save = el("button", null, "Save step"), back = el("button", null, "Cancel"), del = el("button", "danger", "Delete");
+  li.dataset.id = s.id; box.value = s.body; box.maxLength = 200; box.required = true; box.autocomplete = "off"; box.setAttribute("aria-label", "Step");
+  back.type = del.type = "button";
+  form.onsubmit = e => { e.preventDefault(); if (!tidyStep(box.value)) { box.value = ""; box.reportValidity(); return; } if (stepWords()) saveStep(); else closeStep(); };
+  back.onclick = closeStep;
+  form.onkeydown = e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeStep(); } };
+  twoStep(del, "Confirm delete", () => saveSteps(s.id, async () => {
+    const { error } = await sb.from("ticket_steps").delete().eq("id", s.id);
+    if (error) throw error;
+  }));
+  form.append(box, save, back, del); li.append(form);
+  return li;
+}
+function closeStep() {
+  const id = stepOpen; stepOpen = null; paintSteps();
+  const edit = stepButton(id, "edit"); if (edit) edit.focus({ preventScroll: true });
+}
+// Saves one change and loads the list again. Returns whether it worked.
+async function saveSteps(id, fn) {
+  const ticket = editing;
+  stepWrites++; say($("smsg"), "");
+  const err = await attempt("step:" + id, fn);
+  stepWrites--; stepSaves++;
+  if (!onTicket(ticket)) { if (err) failed(err); return !err; }
+  if (err) say($("smsg"), /up to 50 steps/.test(err.message || "") ? err.message : whyNot(err), true);
+  if (!stepWrites) await loadSteps(!!err);
+  return !err;
+}
+async function tickStep(id, done) {
+  const mark = to => { const s = steps.find(x => x.id === id); if (s) s.done = to; paintSteps(); countSteps(); }, ticket = editing;
+  mark(done);
+  const ok = await saveSteps(id, async () => {
+    const { error } = await sb.from("ticket_steps").update({ done }).eq("id", id);
+    if (error) throw error;
+  });
+  if (!ok && onTicket(ticket)) mark(!done);
+}
+async function saveStep() {
+  const id = stepOpen, body = stepWords();
+  const ok = await saveSteps(id, async () => {
+    const { error } = await sb.from("ticket_steps").update({ body }).eq("id", id);
+    if (error) throw error;
+    const s = steps.find(x => x.id === id); if (s) s.body = body;
+  });
+  if (ok && stepOpen === id && !stepWords()) closeStep();
+  return ok;
+}
+// If it can't be added, the words stay in the box.
+function addStep() {
+  const body = tidyStep($("stext").value), ticket = editing;
+  if (stepAdding) return stepAdding;
+  if (!body || !ticket) return Promise.resolve(false);
+  stepAdding = saveSteps("new", async () => {
+    const { error } = await sb.from("ticket_steps").insert({ ticket_id: ticket, body });
+    if (error) throw error;
+    if (onTicket(ticket) && tidyStep($("stext").value) === body) $("stext").value = "";
+  }).finally(() => { stepAdding = null; });
+  return stepAdding;
+}
+$("sform").onsubmit = e => { e.preventDefault(); $("stext").focus(); addStep(); };
 
 // -------------------------------------------------------------- attachments
 // A row is added first, so the database can check the limits. The file then goes
@@ -1739,7 +1868,7 @@ async function refresh() {
   if (!session || $("app").hidden) return;
   // Nobody is looking, so wait until they come back to the tab.
   if (document.hidden) { stale = true; return; }
-  if ($("dlg").open && editing) { loadComments(); loadFiles(); }
+  if ($("dlg").open && editing) { loadSteps(true); loadComments(); loadFiles(); }
   // Wait while someone is dragging, saving or filling in a form.
   if (writing || dragId || document.querySelector("dialog[open]")) { stale = true; return; }
   stale = false;
@@ -1890,8 +2019,8 @@ async function every(table, order) {
 }
 
 $("export").onclick = async () => {
-  let b, t, c, f, l;
-  try { [b, t, c, f, l] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at")]); }
+  let b, t, c, f, l, s;
+  try { [b, t, c, f, l, s] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at")]); }
   catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
@@ -1899,6 +2028,7 @@ $("export").onclick = async () => {
       number: key(k), title: k.title, description: k.description, status: k.status,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
+      checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),
       comments: c.filter(m => m.ticket_id === k.id).map(m => ({ by: (members.find(p => p.user_id === m.author_id) || { name: m.author_name }).name, body: m.body, created_at: m.created_at })),
       attachments: f.filter(m => m.ticket_id === k.id && m.ready).map(m => ({ name: m.name, size: m.size, by: addedBy(m), created_at: m.created_at })) })) })) };
   saveFile(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), "kanbarn-export.json");

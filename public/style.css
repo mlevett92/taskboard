@@ -170,7 +170,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .empty{color:var(--muted);margin:0;padding:4px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px 6px;display:flex;flex-direction:column;gap:4px;flex:none}
 .card[draggable="true"]{cursor:grab}
-.meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
 /* Priority gets louder as it matters more: one to three bars, then a solid tag. */
 #pfilter,#lfilter{max-width:180px}
@@ -404,6 +404,19 @@ legend{padding:0;margin-bottom:5px}
 .said p{white-space:pre-wrap;overflow-wrap:anywhere}
 .clist button{flex:none;align-self:start;background:none;border-color:transparent;padding-inline:8px;font-size:14px}
 #files.over{outline:2px dashed var(--primary);outline-offset:6px}
+/* Checklist */
+.slist{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.slist:empty{display:none}
+.slist li{display:flex;align-items:flex-start;gap:8px}
+.slist .check{flex:1;min-width:0;align-items:flex-start;padding:8px 0;cursor:pointer}
+.slist .check span{min-width:0;overflow-wrap:anywhere}
+.slist .check:has(:checked) span{color:var(--muted);text-decoration:line-through}
+.slist .check:has(:disabled){cursor:default}
+.slist li>button{flex:none;background:none;border-color:transparent;padding-inline:8px;font-size:14px}
+.sedit{flex:1;display:flex;flex-wrap:wrap;gap:8px;padding:6px 0}
+.sedit input{flex:1 1 100%}
+.sedit .danger{margin-left:auto}
+.sadd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .flist{gap:10px!important}
 .flist li{align-items:center}
 .flist .by{overflow-wrap:anywhere}
@@ -412,7 +425,11 @@ legend{padding:0;margin-bottom:5px}
 .thumb{flex:none;width:44px;height:44px;border:1px solid var(--line);border-radius:6px;background:var(--lane);color:var(--muted);display:grid;place-items:center;overflow:hidden;font-size:12px;text-transform:uppercase}
 .thumb img{width:100%;height:100%;object-fit:cover}
 .clip{display:flex;align-items:center;gap:3px;margin-right:auto;margin-left:8px;font-size:13px;color:var(--muted)}
-.clip::before{content:"";width:14px;height:14px;background:currentColor;mask:url("clip.svg") center/contain no-repeat;-webkit-mask:url("clip.svg") center/contain no-repeat}
+.clip::before{content:"";width:14px;height:14px;flex:none;background:currentColor;mask:var(--icon,url("clip.svg")) center/contain no-repeat;-webkit-mask:var(--icon,url("clip.svg")) center/contain no-repeat}
+.clip.ticks{--icon:url("tick.svg")}
+.clip:has(+.clip){margin-right:0}
+.clip+.clip{margin-left:0}
+.labels .clip{margin:0 4px 0 0}
 
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
 @media (pointer:coarse),(max-width:600px){

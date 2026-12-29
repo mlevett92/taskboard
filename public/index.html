@@ -313,6 +313,15 @@
       <button class="primary" id="save">Save ticket</button>
     </div>
   </form>
+  <section id="checklist" class="comments stack" hidden>
+    <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
+    <p id="smsg" class="msg" role="status" hidden></p>
+    <ul id="slist" class="slist"></ul>
+    <form id="sform" class="sadd">
+      <label>Add a step<input id="stext" maxlength="200" autocomplete="off"></label>
+      <button id="sadd">Add step</button>
+    </form>
+  </section>
   <section id="files" class="comments stack" hidden>
     <div class="ctop"><h2>Attachments</h2><button type="button" id="fadd">Add files</button></div>
     <input type="file" id="fpick" multiple hidden>

@@ -116,6 +116,8 @@ create table public.tickets (
   due_date    date,
   archived    boolean not null default false,  -- off the board, only for finished tickets
   label_ids   uuid[] not null default '{}',     -- this board's labels, kept tidy by tickets_before_write
+  steps       smallint not null default 0,      -- how long its checklist is, and
+  steps_done  smallint not null default 0,      -- how much is ticked: see steps_after_write
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   unique (board_id, num)
@@ -138,6 +140,19 @@ create table public.ticket_comments (
 );
 create index ticket_comments_ticket_idx on public.ticket_comments (ticket_id, created_at);
 alter table public.ticket_comments enable row level security;
+
+-- A ticket's checklist, in the order the steps were added.
+create table public.ticket_steps (
+  id         uuid primary key default gen_random_uuid(),
+  ticket_id  uuid not null references public.tickets on delete cascade,
+  team_id    uuid not null references public.teams on delete cascade,  -- copied from the ticket
+  body       text not null check (char_length(body) between 1 and 200),
+  done       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index ticket_steps_ticket_idx on public.ticket_steps (ticket_id, created_at);
+create index ticket_steps_team_idx on public.ticket_steps (team_id);
+alter table public.ticket_steps enable row level security;
 
 -- Files on a ticket. The file itself is in Supabase Storage, in the private
 -- "attachments" bucket, at <team id>/<attachment id>. A row is added first, which
@@ -358,6 +373,22 @@ create policy "owner or author deletes comments" on public.ticket_comments
   using (team_id = (select public.my_team()) and ((select public.is_owner()) or author_id = (select auth.uid()))
          and exists (select 1 from public.tickets t where t.id = ticket_id));
 
+-- Anyone who can edit a board can change the checklists on its tickets. Looking for the
+-- ticket hides them while the board is in the bin.
+create policy "read team steps" on public.ticket_steps
+  for select to authenticated
+  using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+create policy "add team steps" on public.ticket_steps
+  for insert to authenticated
+  with check (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
+create policy "edit team steps" on public.ticket_steps
+  for update to authenticated
+  using (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)))
+  with check (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
+create policy "delete team steps" on public.ticket_steps
+  for delete to authenticated
+  using (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
+
 -- Labels follow their board: hidden while it's in the bin, changed by anyone who can edit it.
 create policy "read team labels" on public.labels
   for select to authenticated
@@ -482,6 +513,44 @@ begin
 end $$;
 create trigger comments_before_insert before insert on public.ticket_comments
   for each row execute function public.comments_before_insert();
+
+-- Tidies a checklist step, copies the team from the ticket and keeps to the limit.
+-- Locking the ticket makes two people adding steps at once take turns.
+create function public.steps_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.body := trim(regexp_replace(new.body, '\s+', ' ', 'g'));
+  if tg_op = 'INSERT' then
+    select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team() for update;
+    if not found then raise exception 'Ticket not found'; end if;
+    if (select count(*) from ticket_steps where ticket_id = new.ticket_id) >= 50 then
+      raise exception 'A checklist can have up to 50 steps.';
+    end if;
+    new.created_at := clock_timestamp();
+  else
+    new.id := old.id; new.ticket_id := old.ticket_id; new.team_id := old.team_id; new.created_at := old.created_at;
+  end if;
+  return new;
+end $$;
+create trigger steps_before_write before insert or update on public.ticket_steps
+  for each row execute function public.steps_before_write();
+
+-- Keeps the ticket's totals right, which also marks it as changed for open boards. The
+-- lock comes first, so the count includes a team-mate's tick from a moment ago.
+create function public.steps_after_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare about uuid := case when tg_op = 'DELETE' then old.ticket_id else new.ticket_id end;
+begin
+  perform 1 from tickets where id = about for update;
+  if found then
+    update tickets set steps = c.n, steps_done = c.d
+      from (select count(*) n, count(*) filter (where done) d from ticket_steps where ticket_id = about) c
+     where id = about;
+  end if;
+  return null;
+end $$;
+create trigger steps_after_write after insert or update or delete on public.ticket_steps
+  for each row execute function public.steps_after_write();
 
 -- Counts an email towards the limits, and forgets those too old to matter.
 create function public.log_email(team uuid, addr text, what text, about uuid) returns void
@@ -711,6 +780,8 @@ create trigger mark_changed after insert or update or delete on public.boards
 create trigger mark_changed after insert or update or delete on public.tickets
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.ticket_comments
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.ticket_steps
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.ticket_attachments
   for each row execute function public.mark_changed();
@@ -945,6 +1016,8 @@ create trigger a_stop_if_suspended before insert or update or delete on public.t
   for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.ticket_comments
   for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.ticket_steps
+  for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.ticket_attachments
   for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.labels
@@ -1156,7 +1229,7 @@ end $$;
 -- People may only set the columns listed here. Numbers, owners, teams and
 -- timestamps are always set by the database.
 revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
-  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_attachments, public.labels, public.notifications, public.email_log,
+  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.labels, public.notifications, public.email_log,
   public.site_admins, public.banned_people, public.admin_log, public.error_reports, public.error_people from anon, authenticated;
 grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
 grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
@@ -1168,6 +1241,9 @@ grant insert (board_id, title, description, status, priority, assignee, assignee
 grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;
 grant insert (ticket_id, body) on public.ticket_comments to authenticated;
+grant select, delete on public.ticket_steps to authenticated;
+grant insert (ticket_id, body) on public.ticket_steps to authenticated;
+grant update (body, done) on public.ticket_steps to authenticated;
 grant select, delete on public.ticket_attachments to authenticated;
 grant insert (ticket_id, name, size, preview) on public.ticket_attachments to authenticated;
 grant select, delete on public.labels to authenticated;

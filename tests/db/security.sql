@@ -539,4 +539,50 @@ delete from auth.users where id in ('88888888-8888-8888-8888-888888888888','7777
 reset role; reset search_path;
 select pg_temp.t('labels: deleting the owner takes the team''s labels too', not exists(select 1 from labels));
 select pg_temp.t('labels: the server functions can use them', has_table_privilege('service_role','public.labels','select') and has_table_privilege('service_role','public.labels','delete'));
+-- checklists: steps on a ticket, changed by anyone who can edit its board
+insert into auth.users(id,email) values ('88888888-8888-8888-8888-888888888888','chk@x.com'),('77777777-7777-7777-7777-777777777777','other@x.com');
+set role authenticated; set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+select create_team('Others','Olu') \g /dev/null
+insert into boards(name) values ('Theirs'); insert into tickets(board_id,title) select id,'theirs' from boards;
+insert into ticket_steps(ticket_id,body) select id,'Their step' from tickets;
+select set_config('k.theirs',(select id::text from tickets),false) \g /dev/null
+set request.jwt.claim.sub = '88888888-8888-8888-8888-888888888888';
+select create_team('Checkers','Cho') \g /dev/null
+insert into boards(name) values ('K1'); insert into tickets(board_id,title) select id,'listed' from boards;
+select set_config('k.id',(select id::text from tickets),false) \g /dev/null
+insert into ticket_steps(ticket_id,body) select current_setting('k.id')::uuid, x from unnest(array['  First   step ','Second','Third']) x;
+select pg_temp.t('checklists: steps are added in order, tidied', (select string_agg(body,',' order by created_at,id) from ticket_steps)='First step,Second,Third');
+select pg_temp.t('checklists: the ticket counts them', (select steps=3 and steps_done=0 from tickets));
+reset role; alter table tickets disable trigger tickets_before_write; update tickets set updated_at='2026-01-01' where title='listed'; alter table tickets enable trigger tickets_before_write; set role authenticated;
+update ticket_steps set done=true where body='Second';
+select pg_temp.t('checklists: a tick is counted, and marks the ticket as changed', (select steps=3 and steps_done=1 and updated_at > '2026-01-02' from tickets));
+update ticket_steps set body='2nd' where body='Second'; delete from ticket_steps where body='Third';
+select pg_temp.t('checklists: steps can be reworded and deleted', (select string_agg(body,',' order by created_at,id) from ticket_steps)='First step,2nd' and (select steps=2 and steps_done=1 from tickets));
+select pg_temp.t('checklists: empty and very long steps are refused', pg_temp.fails($q$insert into ticket_steps(ticket_id,body) values (current_setting('k.id')::uuid,'   ')$q$) and pg_temp.fails($q$insert into ticket_steps(ticket_id,body) values (current_setting('k.id')::uuid,repeat('x',201))$q$));
+select pg_temp.t('checklists: the totals, team and ticket can''t be set by hand', pg_temp.fails('update tickets set steps=9') and pg_temp.fails('update tickets set steps_done=9') and pg_temp.fails($q$insert into tickets(board_id,title,steps) select id,'x',9 from boards$q$)
+  and pg_temp.fails('update ticket_steps set team_id=gen_random_uuid()') and pg_temp.fails($q$update ticket_steps set ticket_id=current_setting('k.theirs')::uuid$q$));
+update ticket_steps set done=true where ticket_id=current_setting('k.theirs')::uuid; delete from ticket_steps where ticket_id=current_setting('k.theirs')::uuid;
+select pg_temp.t('checklists: another team''s are hidden, and can''t be added to', not exists(select 1 from ticket_steps where body='Their step') and pg_temp.fails($q$insert into ticket_steps(ticket_id,body) values (current_setting('k.theirs')::uuid,'Sneaky')$q$));
+reset role; select pg_temp.t('checklists: nor changed', exists(select 1 from ticket_steps where body='Their step' and not done)); set role authenticated;
+insert into ticket_steps(ticket_id,body) select current_setting('k.id')::uuid,'S'||i from generate_series(3,50) i;
+select pg_temp.t('checklists: 50 steps at most', (select steps from tickets)=50 and pg_temp.says($q$insert into ticket_steps(ticket_id,body) values (current_setting('k.id')::uuid,'One more')$q$,'up to 50'));
+select delete_board((select id from boards where name='K1')) \g /dev/null
+update ticket_steps set done=true;
+select pg_temp.t('checklists: hidden while their board is in the bin', not exists(select 1 from ticket_steps));
+select restore_board((select id from my_bin() limit 1)) \g /dev/null
+select pg_temp.t('checklists: back with the board, unchanged', (select count(*) from ticket_steps)=50 and (select steps_done from tickets)=1);
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.t('checklists: visitors can''t see or add any', pg_temp.fails('select 1 from ticket_steps') and pg_temp.fails($q$insert into ticket_steps(ticket_id,body) values (gen_random_uuid(),'x')$q$));
+reset role; update teams set suspended_at=now() where name='Checkers'; set role authenticated; set request.jwt.claim.sub = '88888888-8888-8888-8888-888888888888';
+update ticket_steps set done=true; delete from ticket_steps;
+select pg_temp.t('checklists: a suspended team can''t change them', pg_temp.fails($q$insert into ticket_steps(ticket_id,body) values (current_setting('k.id')::uuid,'New')$q$) and (select count(*)=50 and count(*) filter (where done)=1 from ticket_steps));
+reset role; update teams set suspended_at=null where name='Checkers';
+set role authenticated;
+delete from tickets where title='listed';
+select pg_temp.t('checklists: deleting a ticket takes its steps', not exists(select 1 from ticket_steps));
+reset role; set role supabase_auth_admin; set search_path = auth;
+delete from auth.users where id in ('88888888-8888-8888-8888-888888888888','77777777-7777-7777-7777-777777777777');
+reset role; reset search_path;
+select pg_temp.t('checklists: deleting the owner takes the team''s steps too', not exists(select 1 from ticket_steps));
+select pg_temp.t('checklists: the server functions can use them', has_table_privilege('service_role','public.ticket_steps','select') and has_table_privilege('service_role','public.ticket_steps','delete'));
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

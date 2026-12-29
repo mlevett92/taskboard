@@ -34,12 +34,13 @@
   const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
   // Live updates: every change tells the open page, as Supabase would. Tests that
   // change data directly call __fake.ping().
-  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.labels = []; S.channels = []; S.peopleAt = 0; S.sent = [];
+  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.steps = []; S.labels = []; S.channels = []; S.peopleAt = 0; S.sent = [];
   // The database stamps every change. Tests change rows directly, so work out which
   // ones changed since last time and stamp those.
   let last = null, people = "";
   const shape = t => JSON.stringify([{ ...t, updated_at: 0, archived: !!t.archived }, S.files.filter(f => f.ticket_id === t.id && f.ready).length]);
   S.stamp = () => {
+    S.tickets.forEach(t => { const mine = S.steps.filter(s => s.ticket_id === t.id); t.steps = mine.length; t.steps_done = mine.filter(s => s.done).length; });
     const next = new Map(S.tickets.map(t => [t.id, shape(t)]));
     if (last) S.tickets.forEach(t => { if (last.get(t.id) !== next.get(t.id)) t.updated_at = new Date().toISOString(); });
     last = next;
@@ -90,7 +91,7 @@
   const nameIt = t => { const m = t.assignee_id && S.members.find(x => x.user_id === t.assignee_id); if (m) t.assignee = m.name; };
   function from(table) {
     let op = "select", payload, filt = null, tests = [], cut = null, single = false, counts = false;
-    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : table === "labels" ? S.labels : S.boards;
+    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : table === "labels" ? S.labels : table === "ticket_steps" ? S.steps : S.boards;
     if (table === "tickets") S.tickets.forEach(t => { t.archived = !!t.archived; });
     const q = {
       select(c) { counts = /ticket_attachments\(count\)/.test(c || ""); return q; }, order() { return q; }, single() { single = true; return q; },
@@ -120,6 +121,7 @@
       }
       if (table === "tickets" && payload && payload.label_ids && payload.label_ids.length > 5) return no("A ticket can have up to 5 labels.");
       if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
+      if (table === "ticket_steps" && op === "insert" && S.steps.filter(s => s.ticket_id === payload.ticket_id).length >= 50) return no("A checklist can have up to 50 steps.");
       S.ping();
       if (op === "insert") {
         let row;
@@ -127,6 +129,7 @@
           if (used() + payload.size > plan().storage_mb * 1048576) return no("There isn't enough room left in your team's file storage.");
           row = { id: "f" + (++S.n), team_id: "team", uploaded_by: me(), uploader_name: S.members.find(m => m.user_id === me()).name, ready: false, created_at: now(), ...payload };
         } else if (table === "labels") row = { id: "l" + (++S.n), team_id: "team", colour: "grey", created_at: now(), ...payload };
+        else if (table === "ticket_steps") row = { id: "s" + (++S.n), team_id: "team", done: false, created_at: now(), ...payload };
         else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), ...payload };
         else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), ticket_counter: 0, created_at: now(), updated_at: now() };
         else {

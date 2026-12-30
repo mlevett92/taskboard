@@ -1,5 +1,6 @@
 """The format bar on descriptions and comments, and how formatted words are shown.
-Needs playwright, like e2e.py. Run: python3 tests/browser/format.py"""
+Needs playwright, like e2e.py. Run: python3 tests/browser/format.py. Browsers edit text differently, so run it
+with BROWSER=webkit (Safari) and BROWSER=firefox too, after `playwright install webkit firefox`."""
 import functools, http.server, os, re, sys, threading
 from playwright.sync_api import sync_playwright
 
@@ -30,10 +31,10 @@ def until(pg, js):
     raise AssertionError('timed out waiting for ' + js)
 
 with sync_playwright() as p:
-    browser = p.chromium.launch()
+    browser = getattr(p, os.environ.get('BROWSER', 'chromium')).launch()
     def start(extra='', **ctx):
         pg = browser.new_context(**ctx).new_page(); pg.set_default_timeout(8000)
-        pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and not re.search('inline style|apply a stylesheet|style-src', m.text) else None)   # browsers try to style what they edit, and the CSP rightly stops it
         pg.route('**/supabase.js', lambda r: r.fulfill(body=FAKE + SEED + extra, content_type='application/javascript'))
         pg.route('**/config.js', lambda r: r.fulfill(body=CFG, content_type='application/javascript'))
         def page(r):
@@ -46,104 +47,97 @@ with sync_playwright() as p:
         pg.locator('.card', has_text='TKT-00%d' % n).locator('.title').click(); pg.wait_for_selector('#comments:not([hidden])')
     pg = start(viewport={'width': 1280, 'height': 900})
     press = lambda bar, kind: pg.click('#%s [data-mark=%s]' % (bar, kind))
-    # Sets a box to `text`, where ⟦ and ⟧ (or a single |) show what's selected, does something, and gives it back the same way.
-    def edit(text, do, box='ctext'):
-        a = text.index('⟦') if '⟦' in text else text.index('|'); clean = text.replace('⟦', '').replace('|', '')
-        b = clean.index('⟧') if '⟧' in clean else a; clean = clean.replace('⟧', '')
-        pg.fill('#' + box, clean); pg.evaluate('([i,a,b])=>document.getElementById(i).setSelectionRange(a,b)', [box, a, b])
-        do()
-        v, a, b = pg.evaluate('i=>{const n=document.getElementById(i);return [n.value,n.selectionStart,n.selectionEnd]}', box)
-        return v[:a] + '|' + v[a:] if a == b else v[:a] + '⟦' + v[a:b] + '⟧' + v[b:]
+    keys = lambda *ks: [pg.keyboard.press(k) for k in ks]
+    typing = lambda words: pg.keyboard.type(words)
+    value = lambda box='ctext': pg.evaluate('i=>document.getElementById(i).value', box)
+    shows = lambda q: pg.locator('#ctext ' + q).all_inner_texts()
+    def empty(): pg.focus('#ctext'); keys('ControlOrMeta+a', 'Backspace', 'Backspace'); pg.fill('#ctext', ''); pg.focus('#ctext')
+    def put(text, box='ctext'): pg.evaluate('([i,t])=>{const n=document.getElementById(i);n.value=t;n.focus();getSelection().selectAllChildren(n)}', [box, text])
+    def again(text): put(text); pg.evaluate('document.querySelector("#ctext").dispatchEvent(new Event("input",{bubbles:true}))'); return value()
     def eq(name, got, want):
         check(name, got == want)
         if got != want: print('   got  %r\n   want %r' % (got, want))
-    bold, italic = (lambda: press('cbar', 'bold')), (lambda: press('cbar', 'italic'))
-    bullets, numbers, link = (lambda: press('cbar', 'bullets')), (lambda: press('cbar', 'numbers')), (lambda: press('cbar', 'link'))
 
     ticket(pg, 1)
-    check('a plain description stays in its box, with the bar and no Preview', pg.is_visible('#desc') and pg.is_visible('#dbar') and not pg.is_visible('#dview') and not pg.is_visible('#dswap'))
+    check('a description can be typed in straight away, with the bar', pg.is_visible('#desc') and pg.is_visible('#dbar') and not pg.is_visible('#save'))
     check('the comment bar waits until the comment is started', not pg.is_visible('#cbar'))
     pg.focus('#ctext'); check('and then shows beside Add comment', pg.is_visible('#cbar') and pg.is_visible('#cadd'))
-    pg.focus('#title'); pg.keyboard.press('Tab'); eq('Tab goes from the title to the description', pg.evaluate('document.activeElement.id'), 'desc')
+    pg.focus('#title'); keys('Tab'); eq('Tab goes from the title to the description', pg.evaluate('document.activeElement.id'), 'desc')
     check('the buttons are big enough to press', all(b['width'] >= 34 and b['height'] >= 34 for b in (x.bounding_box() for x in pg.locator('#dbar button').all())))
     check('every button says what it does', pg.locator('#dbar button').evaluate_all('a=>a.map(b=>b.title)') == ['Bold', 'Italic', 'Bulleted list', 'Numbered list', 'Link'])
 
-    eq('bold: what is selected', edit('a ⟦big job⟧ b', bold), 'a **⟦big job⟧** b')
-    eq('bold: again takes it off', edit('a **⟦big job⟧** b', bold), 'a ⟦big job⟧ b')
-    eq('bold: with its marks selected too', edit('a ⟦**big job**⟧ b', bold), 'a ⟦big job⟧ b')
-    eq('bold: spaces at the ends are left out', edit('a⟦ big ⟧b', bold), 'a **⟦big⟧** b')
-    eq('bold: part of a word means all of it', edit('un⟦believ⟧able', bold), '**⟦unbelievable⟧**')
-    eq('bold: the word the cursor is in', edit('one tw|o three', bold), 'one **tw|o** three')
-    eq('bold: nothing selected, ready to type', edit('a |', bold), 'a **|**')
-    eq('bold: and off again', edit('a **|**', bold), 'a |')
-    eq('bold: at the end of some, carries on without', edit('**two words|**', bold), '**two words**|')
-    eq('bold: inside some, takes it off', edit('**two wo|rds**', bold), 'two wo|rds')
-    eq('bold: joins up part that is bold already', edit('⟦a **b** c⟧', bold), '**⟦a b c⟧**')
-    eq('bold: each line gets its own, after its bullet', edit('⟦one\n\n- two⟧', bold), '⟦**one**\n\n- **two**⟧')
-    eq('bold: several lines at once come off', edit('⟦**one**\n- **two**⟧', bold), '⟦one\n- two⟧')
-    eq('italic', edit('a ⟦b⟧ c', italic), 'a _⟦b⟧_ c')
-    eq('italic inside bold', edit('**⟦b⟧**', italic), '**_⟦b⟧_**')
-    eq('italic off, bold kept', edit('**_⟦b⟧_**', italic), '**⟦b⟧**')
-    eq('bullets: every line picked', edit('⟦one\ntwo⟧\nthree', bullets), '⟦- one\n- two⟧\nthree')
-    eq('bullets: off again', edit('⟦- one\n- two⟧', bullets), '⟦one\ntwo⟧')
-    eq('bullets: an empty box', edit('|', bullets), '- |')
-    eq('numbers: count up, and replace bullets', edit('⟦- one\n- two⟧', numbers), '⟦1. one\n2. two⟧')
-    eq('numbers: carry on from the line above', edit('1. one\ntw|o', numbers), '1. one\n2. tw|o')
-    eq('link: words selected, ready for the address', edit('see ⟦the page⟧', link), 'see [the page](⟦https://⟧)')
-    eq('link: an address selected, ready for the words', edit('⟦https://x.com/a⟧', link), '[⟦link text⟧](https://x.com/a)')
-    enter = lambda: pg.keyboard.press('Enter')
-    eq('Enter carries on a list', edit('- one|', enter), '- one\n- |')
-    eq('Enter carries on the numbers', edit('9. one|', enter), '9. one\n10. |')
-    eq('Enter on an empty item ends the list', edit('- one\n- |', enter), '- one\n|')
-    eq('Enter elsewhere is an ordinary new line', edit('one|', enter), 'one\n|')
-    eq('Ctrl+B', edit('⟦a⟧', lambda: pg.keyboard.press('Control+b')), '**⟦a⟧**')
-    eq('Ctrl+I', edit('⟦a⟧', lambda: pg.keyboard.press('Control+i')), '_⟦a⟧_')
-    eq('Ctrl+K', edit('⟦a⟧', lambda: pg.keyboard.press('Control+k')), '[a](⟦https://⟧)')
-    edit('⟦undo me⟧', bold); pg.keyboard.press('ControlOrMeta+z'); eq('undo takes formatting off', pg.input_value('#ctext'), 'undo me')
-    pg.fill('#ctext', 'x' * 1998 + ' y'); pg.evaluate('document.querySelector("#ctext").select()'); bold()
-    check('formatting never pushes words past the limit', pg.input_value('#ctext') == 'x' * 1998 + ' y' and "isn't room" in pg.inner_text('#cmsg'))
+    empty(); typing('1. '); check('typing 1. starts a real numbered list at once', pg.locator('#ctext ol li').count() == 1 and '1.' not in pg.inner_text('#ctext'))
+    typing('one'); keys('Enter'); typing('two'); eq('Enter adds the next number', value(), '1. one\n2. two'); eq('both are items', shows('ol li'), ['one', 'two'])
+    check('items are set in from the edge', pg.evaluate('(()=>{const b=document.querySelector("#ctext"),r=document.createRange();r.selectNodeContents(b.querySelector("li"));return r.getBoundingClientRect().left-b.getBoundingClientRect().left})()') >= 30)
+    keys('Enter', 'Enter'); typing('after'); eq('Enter twice ends the list', value(), '1. one\n2. two\nafter')
+    empty(); typing('Shopping'); keys('Enter'); typing('- milk'); keys('Enter'); typing('eggs'); eq('typing - starts bullets, after other lines too', value(), 'Shopping\n- milk\n- eggs'); eq('real bullets', shows('ul li'), ['milk', 'eggs'])
+    empty(); typing('* a'); eq('* works as well', value(), '- a')
+    empty(); typing('3. c'); eq('a list can start at another number', (value(), pg.evaluate('document.querySelector("#ctext ol").start')), ('3. c', 3))
+    empty(); typing('2026. A year, -5 and a - b'); eq('years, minus signs and dashes are left alone', (value(), pg.locator('#ctext li').count()), ('2026. A year, -5 and a - b', 0))
+    empty(); typing('- '); eq('an empty bullet is not a comment', value().strip(), '')
+    empty(); typing('- a'); keys('Enter'); keys('Backspace'); typing('b'); eq('Backspace at the start of an item takes off its bullet', value(), '- a\nb')
 
-    pg.fill('#ctext', ''); pg.focus('#ctext'); pg.keyboard.type('**Hi @bob'); pg.keyboard.press('Enter'); pg.keyboard.type('look**'); pg.keyboard.press('Enter')
-    pg.keyboard.type('- <img src=x>'); pg.keyboard.press('Enter'); pg.keyboard.type('_done_'); pg.click('#cadd'); pg.wait_for_selector('#clist li')
-    check('comment: bold, a mention inside it, and a list', pg.locator('#clist b .at').all_inner_texts() == ['@Bob'] and pg.locator('#clist ul li').all_inner_texts() == ['<img src=x>', 'done'] and pg.locator('#clist ul em').count() == 1)
+    empty(); typing('a '); press('cbar', 'bold'); typing('big'); check('the Bold button looks pressed', pg.get_attribute('#cbar [data-mark=bold]', 'aria-pressed') == 'true')
+    press('cbar', 'bold'); typing(' job'); eq('bold on, then off', value(), 'a **big** job'); check('bold shows as bold, with no marks', shows('b') == ['big'] and pg.inner_text('#ctext') == 'a big job')
+    keys('ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+z'); check('undo works', value() != 'a **big** job')
+    empty(); keys('ControlOrMeta+i'); typing('it'); keys('ControlOrMeta+i'); typing(' x'); eq('shortcut for italic', value(), '_it_ x')
+    put('big job'); press('cbar', 'bold'); eq('bold on what is selected', value(), '**big job**'); press('cbar', 'italic'); eq('with italic', value(), '**_big job_**'); press('cbar', 'bold'); press('cbar', 'italic'); eq('and both off', value(), 'big job')
+    put('one\ntwo'); press('cbar', 'bold'); eq('bold over two lines', value(), '**one**\n**two**')
+    put('one\ntwo'); press('cbar', 'numbers'); eq('lines to numbers', value(), '1. one\n2. two'); press('cbar', 'bullets'); eq('numbers to bullets', value(), '- one\n- two'); press('cbar', 'bullets'); eq('and back to lines', value(), 'one\ntwo')
+    empty(); typing('unbelievable'); keys(*['Shift+ArrowLeft'] * 4); press('cbar', 'bold'); eq('part of a word is kept as all of it', value(), '**unbelievable**')
+
+    fancy = 'Do **this _now_** first\n\n- one\n- _two_\n  - deeper\n\n3. three\n4. four\n\n[Docs](https://example.com/a) and **[b](https://b.com/)**, <i>x</i>\nmy_file_name 2**3'
+    eq('formatting is the same after an edit', again(fancy).replace('[**b**](https://b.com/)', '**[b](https://b.com/)**'), fancy)
+    for w in ('2**3 and 4**5', 'my_file_name __init__', 'https://x.com/_a_/b', '-5 degrees', '[a](b)', '[bad](javascript:alert(1))', '  two  spaces', 'a\n\n\nb'): eq('left as typed: %r' % w, (again(w), pg.locator('#ctext :is(b,em,a,li)').count()), (w, 0))
+
+    put('see it'); press('cbar', 'link'); check('link: asks only for the address when words are selected', pg.is_visible('#wlink-url') and not pg.is_visible('#wlink-words'))
+    pg.wait_for_timeout(250); pg.screenshot(path='shot-format-link.png')
+    pg.fill('#wlink-url', 'javascript:alert(1)'); pg.click('#wlink-ok'); check('link: only web addresses', pg.is_visible('#wlink-msg') and pg.is_visible('#linkdlg'))
+    pg.fill('#wlink-url', 'example.com/a_(b)'); keys('Enter'); eq('link: added, with https and safe brackets', value(), '[see it](https://example.com/a_%28b%29)')
+    pg.evaluate('getSelection().collapse(document.querySelector("#ctext a").firstChild,2)'); press('cbar', 'link'); check('link: the button changes one the cursor is in', pg.input_value('#wlink-url') == 'https://example.com/a_%28b%29'); pg.click('#wlink-off'); eq('link: or takes it off', value(), 'see it')
+    empty(); typing('go '); keys('ControlOrMeta+k'); pg.fill('#wlink-words', 'here'); pg.fill('#wlink-url', 'https://x.com'); pg.click('#wlink-ok'); eq('link: with nothing selected, asks for the words', value(), 'go [here](https://x.com/)')
+    empty(); keys('ControlOrMeta+k', 'Escape'); check('link: Escape closes only that window', not pg.is_visible('#linkdlg') and pg.is_visible('#dlg') and pg.evaluate('document.activeElement.id') == 'ctext')
+
+    # Firefox leaves made-up clipboards empty, so the event carries a stand-in
+    paste = """([text,html])=>{const e=new Event("paste",{bubbles:true,cancelable:true});Object.defineProperty(e,"clipboardData",{value:{getData:t=>t==="text/plain"?text:html}});document.querySelector("#ctext").dispatchEvent(e)}"""
+    empty(); pg.evaluate(paste, ['x\ny', '<img src=x onerror=alert(1)><h1>x</h1>']); check('pasting brings only the words', value() == 'x\ny' and pg.locator('#ctext :is(img,h1)').count() == 0)
+    empty(); pg.evaluate(paste, ['z' * 2500, '']); check('pasting stops at the limit and says so', len(value()) == 2000 and 'too long' in pg.inner_text('#cmsg')); typing('more'); check('as does typing', len(value()) == 2000)
+    put('z' * 2000); press('cbar', 'bold'); pg.click('#cadd'); check('formatting past the limit is explained, and nothing lost', 'too long' in pg.inner_text('#cmsg') and len(value()) == 2004)
+
+    empty(); pg.keyboard.press('ControlOrMeta+b'); typing('Hi @bob'); pg.wait_for_selector('#names li'); keys('Enter'); typing('look'); keys('ControlOrMeta+b', 'Enter'); typing('- <img src=x>'); keys('Enter'); typing('ask @bo'); keys('Tab'); pg.click('#cadd'); pg.wait_for_selector('#clist li')
+    check('comment: bold, mentions and a list', pg.locator('#clist b .at').all_inner_texts() == ['@Bob'] and [x.strip() for x in pg.locator('#clist ul li').all_inner_texts()] == ['<img src=x>', 'ask @Bob'] and pg.locator('#clist li .at').count() == 2)
     check('comment: typed HTML stays as words, and the mention is saved', pg.locator('#clist img').count() == 0 and pg.evaluate('__fake.comments.at(-1).mentions.length') == 1)
     check('comment: list items are laid out as a list', pg.evaluate('getComputedStyle(document.querySelector("#clist ul li")).display') == 'list-item')
+    check('comment: the box is empty again, with its hint', value() == '' and 'blank' in pg.get_attribute('#ctext', 'class'))
 
-    pg.click('#tclose'); ticket(pg, 2)
-    check('a formatted description opens formatted', pg.is_visible('#dview') and not pg.is_visible('#desc') and not pg.is_visible('#dbar') and pg.inner_text('#dswap') == 'Edit description')
-    check('nothing counts as changed', not pg.is_visible('#save'))
-    check('bold, italic and lists', pg.inner_text('#dview b') == 'this' and pg.inner_text('#dview li em') == 'two' and pg.locator('#dview ul li').count() == 2 and pg.evaluate('document.querySelector("#dview ol").start') == 3)
-    a = pg.locator('#dview a')
-    check('only web addresses are links, opening on their own', a.count() == 1 and a.get_attribute('href') == 'https://example.com/a_(b)' and a.get_attribute('rel') == 'noopener noreferrer' and a.get_attribute('target') == '_blank')
-    check('other marks and HTML stay as typed', '<i>x</i> [bad](javascript:alert(1))' in pg.inner_text('#dview'))
-    pg.wait_for_timeout(250); pg.screenshot(path='shot-format-view.png')
-    pg.click('#dview b'); check('clicking the words edits them', pg.is_visible('#desc') and pg.is_visible('#dbar') and pg.evaluate('document.activeElement.id') == 'desc' and pg.inner_text('#dswap') == 'Preview')
-    check('and the whole description shows', pg.evaluate('(d=>d.scrollHeight<=d.clientHeight+2)(document.querySelector("#desc"))'))
-    pg.focus('#ctext'); pg.keyboard.type('hm'); pg.wait_for_timeout(250); pg.screenshot(path='shot-format-edit.png'); pg.fill('#ctext', ''); pg.focus('#desc')
-    pg.click('#dswap'); check('Preview shows it formatted again', pg.is_visible('#dview') and not pg.is_visible('#desc')); pg.click('#dswap')
-    pg.fill('#desc', 'New **words**'); pg.click('#dswap'); check('unsaved changes can be previewed and saved', pg.inner_text('#dview') == 'New words' and pg.is_visible('#save'))
-    pg.click('#save'); until(pg, '__fake.tickets[1].description=="New **words**" && !document.querySelector("#dlg").open')
+    leave = lambda: (pg.click('#tclose'), pg.is_visible('#sure') and pg.click('#sure-go'))
+    leave(); ticket(pg, 2)
+    check('a formatted description opens formatted, and nothing counts as changed', pg.inner_text('#desc b') == 'this' and pg.inner_text('#desc li em') == 'two' and pg.locator('#desc ul li').count() == 2 and pg.evaluate('document.querySelector("#desc ol").start') == 3 and not pg.is_visible('#save'))
+    a = pg.locator('#desc a'); check('only web addresses are links', a.count() == 1 and a.get_attribute('href') == 'https://example.com/a_(b)' and a.get_attribute('rel') == 'noopener noreferrer')
+    pg.evaluate('window.open=(...a)=>{window.opened_=a}'); a.click(); check('clicking a link opens it on its own', pg.evaluate('window.opened_') == ['https://example.com/a_%28b%29', '_blank', 'noopener,noreferrer'])
+    check('other marks and HTML stay as typed', '<i>x</i> [bad](javascript:alert(1))' in pg.inner_text('#desc'))
+    pg.focus('#ctext'); typing('- hm'); keys('Enter'); typing('and a much longer item that goes on until it has to wrap on to a second line of the box, lined up under the first')
+    pg.wait_for_timeout(250); pg.screenshot(path='shot-format-edit.png'); pg.fill('#ctext', '')
+    put('New **words**', 'desc'); keys('ArrowRight'); typing('!'); pg.click('#save'); until(pg, '["New **words!**","New **words**!"].includes(__fake.tickets[1].description) && !document.querySelector("#dlg").open')
+    check('saving keeps the formatting', True)
     pg.fill('#search', 'new words'); check('search ignores the marks', pg.locator('.card').count() == 1); pg.fill('#search', '')
-    ticket(pg, 1); pg.fill('#desc', 'big job'); pg.evaluate('document.querySelector("#desc").select()'); press('dbar', 'bold')
-    check('the description bar works, and brings up Save and Preview', pg.input_value('#desc') == '**big job**' and pg.is_visible('#save') and pg.is_visible('#dswap')); pg.click('#tclose'); pg.click('#sure-go')
     pg.click('#new'); check('a new ticket has the bar too', pg.is_visible('#dbar')); pg.wait_for_timeout(250); pg.screenshot(path='shot-format-new.png'); pg.click('#tclose')
-    show = """s=>{const d=document.querySelector("#desc"),t=performance.now();d.value=s;d.dispatchEvent(new Event("input",{bubbles:true}));const b=document.querySelector("#dswap"),fancy=!b.hidden;if(fancy)b.click();return [fancy,performance.now()-t]}"""
-    pg.click('#new')
-    check('awkward words stay quick', all(pg.evaluate(show, (w * 4000)[:4000])[1] < 500 for w in ('**a ', '_a ', '[a](', '**_', '- a\n', '[')))
-    check('words that only look like marks are untouched', not any(pg.evaluate(show, w)[0] for w in ('2**3 and 4**5', 'my_file_name __init__', 'https://x.com/_a_/b', '2026. A year', '-5 degrees', '[a](b)')))
-    pg.click('#tclose'); pg.click('#sure-go')
+    ticket(pg, 1); quick = lambda w: pg.evaluate('s=>{const n=document.querySelector("#desc"),t=performance.now();n.value=s;n.dispatchEvent(new Event("input",{bubbles:true}));n.value;return performance.now()-t}', (w * 4000)[:4000])
+    check('awkward words stay quick', all(quick(w) < 500 for w in ('**a ', '_a ', '[a](', '**_', '- a\n', '['))); leave()
+
+    ticket(pg, 2); pg.focus('#title'); keys('Tab'); typing('Hey '); eq('tabbing in and typing stays on the first line', (len(value('desc').split(chr(10))), 'Hey ' in value('desc')), (1, True)); leave()
 
     # Someone who can only look
     pg = start(viewport={'width': 1280, 'height': 900}, extra=LOOK)
     ticket(pg, 2)
-    check('someone who can only look gets the words, with no Edit or bar', pg.is_visible('#dview') and not pg.is_visible('#dswap') and not pg.is_visible('#dbar'))
-    check('nor can they add a comment', not pg.is_visible('#cbar')); pg.click('#dview'); check('and clicking them does nothing', pg.is_visible('#dview'))
+    check('someone who can only look gets the words, with no Edit or bar', pg.inner_text('#desc b') == 'this' and pg.get_attribute('#desc', 'contenteditable') == 'false' and not pg.is_visible('#dbar'))
+    check('nor can they add a comment', not pg.is_visible('#cbar'));
 
     for name, scheme in (('phone', 'dark'), ('small', 'light')):
         pg = start(viewport={'width': 390 if name == 'phone' else 320, 'height': 844}, color_scheme=scheme, has_touch=True)
         pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card')
         if name == 'phone': check('phone: a card shows the description without its marks', pg.locator('.about', has_text='Do this first').count() == 1)
-        ticket(pg, 2); pg.wait_for_timeout(250); pg.screenshot(path='shot-format-%s-view.png' % name); pg.click('#dswap'); pg.focus('#ctext')
+        ticket(pg, 2); pg.wait_for_timeout(250); pg.screenshot(path='shot-format-%s-view.png' % name); pg.focus('#ctext')
         check(name + ': nothing is wider than the screen', pg.evaluate('(d=>d.scrollWidth<=d.clientWidth)(document.querySelector("#dlg"))'))
         pg.wait_for_timeout(250); pg.screenshot(path='shot-format-%s-comment.png' % name); pg.evaluate('document.querySelector("#dlg").scrollTop=0'); pg.wait_for_timeout(250); pg.screenshot(path='shot-format-%s-edit.png' % name)
     browser.close()

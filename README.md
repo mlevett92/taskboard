@@ -54,7 +54,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
 5. Open **Authentication > URL Configuration**. Set **Site URL** to your website address (for example `https://tickets.example.com`) and add the same address under **Redirect URLs**. For local testing also add `http://localhost:8000`.
 6. Before real people sign up, set up email sending. Supabase's built-in sender allows only **2 emails an hour for the whole project**. Create a free Resend account, verify your domain, then go to **Authentication > SMTP Settings** in Supabase and enter Resend's SMTP details. Invitations use this too.
 
-   Then open **Authentication > Emails > Templates** and replace the message in four of them with the files in `supabase/emails/`, changing `https://kanbarn.com` to your own address. **Links in emails don't work until this is done:** the site ignores Supabase's usual ones, which carry the whole login in the address.
+   Then open **Authentication > Emails > Templates** and replace the message in four of them with the files in `supabase/emails/`. They're made for `https://kanbarn.com`: for another address, first run `deno run -A supabase/emails/build.ts https://tickets.example.com` (needs Deno). The logo in them comes from your website, so put that online first. **Links in emails don't work until this is done:** the site ignores Supabase's usual ones, which carry the whole login in the address.
 
    | Template in Supabase | File |
    |---|---|

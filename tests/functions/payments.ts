@@ -322,6 +322,18 @@ await test("several teams: waiting emails go out for each, but not for other tea
   db.notifications = [one("a", "T"), one("b", "T3"), one("c", "OTHER")]; const r = await call("notify");
   return r.sent === 2 && emails.map((e) => e.to[0]).join() === "a@x.com,b@x.com" && db.notifications[2].sent_at === null;
 });
+await test("emails: what people typed can't add links or change the look", async () => {
+  const nasty = `<a href="https://bad.test">Click</a> & "more"`;
+  db.notifications = ["assigned", "comment", "owner"].map((kind) => ({ id: kind, team_id: "T", kind, actor_name: nasty, body: kind === "comment" ? `${nasty}\nline two` : "", sent_at: null, team_members: { name: "Bo", email: "bo@x.com" },
+    teams: { name: nasty }, tickets: kind === "owner" ? null : { num: 7, title: nasty, board_id: "B", boards: { name: nasty } } }));
+  const r = await call("notify"), links = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
+  return r.sent === 3 && emails.every((e) => !/bad\.test"/.test(e.html) && !e.html.includes("<a href=\"https://bad") && links(e.html).length === 2 && links(e.html).every((l) => l.startsWith("https://site.test/#/")) && e.html.includes("&lt;a href=&quot;https://bad.test&quot;&gt;"))
+    && links(emails[0].html)[0] === "https://site.test/#/b/B/7" && emails[1].html.includes("<br>line two") && emails.every((e) => e.text.includes("https://site.test/#/"));
+});
+if (!Deno.args[0]) {
+  const { loginEmails } = await import("../../supabase/emails/build.ts"), made = loginEmails("https://kanbarn.com");
+  check("emails: the login ones to paste into Supabase are up to date", Object.keys(made).length === 4 && Object.entries(made).every(([name, html]) => Deno.readTextFileSync(new URL(`../../supabase/emails/${name}.html`, import.meta.url)) === html));
+}
 check("keys: only the new ones are used, and never sent as a sign-in", [...keysUsed].sort().join() === "sb_publishable_test with a sign-in,sb_secret_test alone");
 for (const [what, value] of [["missing", ""], ["unreadable", "oops"], ["empty", "{}"]]) {
   Deno.env.set("SUPABASE_SECRET_KEYS", value); keysUsed.clear(); reset();

@@ -1,6 +1,7 @@
 // Sends the emails waiting for the caller's teams, through Resend. The database
 // decides who gets one (see queue_email in schema.sql). The website calls this
 // after someone assigns a ticket, comments, or hands over the team.
+import { esc, layout, para, ticketBox } from "../_shared/email.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
 
 const key = Deno.env.get("RESEND_API_KEY");
@@ -28,8 +29,23 @@ function email(n: Waiting) {
       "", "If the team has a paid plan, check which card it uses. Open Account, then the Plan tab, and choose Manage subscription.", "", `${siteUrl}/#/account/plan`);
   }
   lines.push("", `To stop emails about tickets and comments, open your profile: ${siteUrl}/#/account/profile`);
-  // Plain text only, so nothing people type can change how the email looks.
-  return { from, to: [n.team_members.email], subject: subject.replace(/\s+/g, " ").slice(0, 200), text: lines.join("\n") };
+  // Everything people typed goes through esc() or ticketBox(), so it can't change how the email looks.
+  const who = `<strong>${esc(n.actor_name)}</strong>`, off = (words: string) => `<a href="${siteUrl}/#/account/profile" style="color:#55616f">${words}</a>`;
+  const html = t
+    ? layout({
+      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : "New comment", preview: n.body || ticket!,
+      body: para(n.kind === "assigned" ? `${who} gave you a ticket on ${esc(t.boards.name)}:` : `${who} commented on a ticket on ${esc(t.boards.name)}:`) + ticketBox(ticket!, n.body),
+      button: "Open the ticket", url: `${siteUrl}/#/b/${t.board_id}/${t.num}`,
+      foot: `Don't want these? ${off("Turn off emails about tickets and comments")}.`,
+    })
+    : layout({
+      site: siteUrl, title: "You're now the owner", preview: `You now own ${n.teams.name} on Kanbarn.`,
+      body: para(`${who} has made you the owner of <strong>${esc(n.teams.name)}</strong>. You can now add and remove people and manage its plan.`)
+        + para("If the team has a paid plan, check which card it uses. Open Account, then the Plan tab, and choose Manage subscription."),
+      button: "Open your team's plan", url: `${siteUrl}/#/account/plan`,
+      foot: `You can ${off("turn off emails about tickets and comments")} in your profile.`,
+    });
+  return { from, to: [n.team_members.email], subject: subject.replace(/\s+/g, " ").slice(0, 200), text: lines.join("\n"), html };
 }
 
 Deno.serve(async (req) => {

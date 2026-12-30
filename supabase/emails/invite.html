@@ -1,4 +1,25 @@
-<h2>You've been invited to Kanbarn</h2>
-<p>You've been invited to join {{ .Data.invited_to }} on Kanbarn, a simple kanban board for small teams.</p>
-<p><a href="https://kanbarn.com/#/link/invite/{{ .TokenHash }}">Accept the invitation</a></p>
-<p>If you weren't expecting this, you can ignore this email.</p>
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>You&#39;ve been invited to Kanbarn</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f6f8">
+<div style="display:none;max-height:0;overflow:hidden">Choose a password and join the team.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f5f6f8"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px">
+<tr><td bgcolor="#e4f2e7" style="background:#e4f2e7;border:1px solid #d5dbe2;border-bottom:0;border-radius:10px 10px 0 0;padding:18px 28px"><img src="https://kanbarn.com/icons/email-logo.png" width="118" height="34" alt="Kanbarn" style="display:block;border:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:21px;font-weight:600;color:#14472a"></td></tr>
+<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #d5dbe2;border-top:0;border-radius:0 0 10px 10px;padding:28px 28px 12px">
+<h1 style="margin:0 0 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;line-height:28px;font-weight:600;color:#14472a">You&#39;ve been invited to Kanbarn</h1>
+<p style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#1c2530">You've been invited to join <strong>{{ .Data.invited_to }}</strong> on Kanbarn, where teams can see what everyone's working on.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0"><tr><td bgcolor="#1e6b34" style="background:#1e6b34;border-radius:6px"><a href="https://kanbarn.com/#/link/invite/{{ .TokenHash }}" style="display:inline-block;padding:12px 22px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Accept the invitation</a></td></tr></table>
+<p style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:21px;color:#55616f">The link works once. If you weren't expecting this, you can ignore this email.</p>
+</td></tr>
+<tr><td align="center" style="padding:18px 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#55616f">Kanbarn, a simple kanban board for small teams</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

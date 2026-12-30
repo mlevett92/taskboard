@@ -47,7 +47,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `016_labels.sql` adds labels. Run it before you put the new website online: without it, boards won't load.
    - `014_server_access.sql` is needed for every server function: invitations, notification emails, payments and deleting accounts. Nothing needs deploying again after it.
    - `013_manage_accounts.sql` is needed for the three-dot menus on the admin page. Run it before deploying any function: they all check for banned people now. Deploy `admin-account`, and deploy again any you had already deployed.
-3. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key into `public/config.js`.
+3. Open **Project Settings > API Keys**. Copy the **publishable** key (it starts `sb_publishable_`) and the **Project URL** into `public/config.js`. Check there's a **secret** key too, called `default`: the server functions get it from Supabase by themselves, so never copy it anywhere.
    The anon key is meant to be public. The database rules in step 2 are what keep each team's tickets private.
 4. Open **Authentication > Sign In / Providers > Email** and set the minimum password length to **8**. Keep "Confirm email" switched on.
 5. Open **Authentication > URL Configuration**. Set **Site URL** to your website address (for example `https://tickets.example.com`) and add the same address under **Redirect URLs**. For local testing also add `http://localhost:8000`.

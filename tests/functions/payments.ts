@@ -6,6 +6,7 @@
 const root = Deno.args[0] ? `file://${await Deno.realPath(Deno.args[0])}/` : new URL("../../supabase/functions/", import.meta.url).href;
 for (const [k, v] of Object.entries({
   SUPABASE_URL: "https://db.test", SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_ROLE_KEY: "service",
+  SUPABASE_PUBLISHABLE_KEYS: '{"default":"sb_publishable_test"}', SUPABASE_SECRET_KEYS: '{"other":"sb_no","default":"sb_secret_test"}',
   STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: "whsec_x", SITE_URL: "https://site.test",
   RESEND_API_KEY: "re", NOTIFY_FROM: "Kanbarn <t@site.test>",
 })) Deno.env.set(k, v);
@@ -29,7 +30,10 @@ function reset() {
 const reply = (body: unknown, status = 200, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const bad = (code: string, status = 400) => reply({ error: { type: "invalid_request_error", code, message: code } }, status);
 
+const keysUsed = new Set<string>();       // each kind of key and sign-in the database was sent
 function database(url: URL, method: string, body: any, headers: Headers) {
+  keysUsed.add(`${headers.get("apikey")} ${headers.get("authorization") ? "with a sign-in" : "alone"}`);
+  if (/^Bearer sb_/.test(headers.get("authorization") ?? "")) keysUsed.add("a key sent as a sign-in");
   if (url.pathname === "/auth/v1/user") return reply({ id: "U", email: "ann@x.com" });
   if (url.pathname.startsWith("/auth/v1/admin/users/")) {
     const id = url.pathname.split("/").pop(); if (method === "GET") return id === "gone" ? reply({ msg: "not found" }, 404) : reply({ id, email: `${id}@x.com`.toLowerCase() });
@@ -312,6 +316,12 @@ await test("several teams: waiting emails go out for each, but not for other tea
   db.notifications = [one("a", "T"), one("b", "T3"), one("c", "OTHER")]; const r = await call("notify");
   return r.sent === 2 && emails.map((e) => e.to[0]).join() === "a@x.com,b@x.com" && db.notifications[2].sent_at === null;
 });
+check("keys: only the new ones are used, and never sent as a sign-in", [...keysUsed].sort().join() === "sb_publishable_test with a sign-in,sb_secret_test alone");
+for (const [what, value] of [["missing", ""], ["unreadable", "oops"], ["empty", "{}"]]) {
+  Deno.env.set("SUPABASE_SECRET_KEYS", value); keysUsed.clear(); reset();
+  const { admin } = await import(`${root}_shared/shared.ts?${what}`); await admin.from("teams").select("id");
+  check(`keys: the old one still works if the new ones are ${what}`, [...keysUsed].join() === "service with a sign-in");
+}
 reset();
 check("a forged message from Stripe is refused", (await handlers["stripe-webhook"](new Request("https://fn.test", { method: "POST", headers: { "stripe-signature": "t=1,v1=00" }, body: "{}" }))).status === 400);
 check("every request was one the stand-ins know", unknown.length === 0); if (unknown.length) console.log([...new Set(unknown)]);

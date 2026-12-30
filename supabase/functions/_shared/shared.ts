@@ -1,7 +1,7 @@
 import Stripe from "npm:stripe@17.4.0";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
-// SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
+// SUPABASE_URL and the keys below are provided by Supabase automatically.
 // STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and SITE_URL are set by you (see README).
 
 // Stripe refuses to start with an empty key. The placeholder lets invitations and
@@ -10,11 +10,32 @@ export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "not-set",
   httpClient: Stripe.createFetchHttpClient(),
 });
 
+// Supabase's new keys come as a list of names and keys. The old ones (`anon` and
+// `service_role`) are being retired in early 2027, and are only used if there are no new ones.
+function apiKey(list: string, old: string): string {
+  try {
+    const keys = JSON.parse(Deno.env.get(list) || "{}");
+    const key = keys.default ?? Object.values(keys)[0];
+    if (typeof key === "string" && key) return key;
+  } catch { /* use the old one */ }
+  return Deno.env.get(old)!;
+}
+const secretKey = apiKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
+const publicKey = apiKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+
+// The library also sends the key as if it were someone's sign-in. The new keys aren't
+// sign-ins, and Supabase asks for them in the `apikey` header only.
+function keyOnce(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (/^Bearer sb_/.test(headers.get("Authorization") ?? "")) headers.delete("Authorization");
+  return fetch(input, { ...init, headers });
+}
+
 // Full access to the database. Server code only, never sent to the browser.
 export const admin = createClient(
   Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-  { auth: { persistSession: false } },
+  secretKey,
+  { global: { fetch: keyOnce }, auth: { persistSession: false } },
 );
 
 // Your site's address with no trailing slash, e.g. https://tickets.example.com
@@ -41,8 +62,8 @@ export function callerClient(req: Request, team?: unknown) {
   if (!header) return null;
   return createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_ANON_KEY")!,
-    { global: { headers: { Authorization: header, ...(team ? { "x-team": String(team) } : {}) } }, auth: { persistSession: false } },
+    publicKey,
+    { global: { fetch: keyOnce, headers: { Authorization: header, ...(team ? { "x-team": String(team) } : {}) } }, auth: { persistSession: false } },
   );
 }
 

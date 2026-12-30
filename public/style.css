@@ -106,8 +106,8 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .dcols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .dcols>div{background:var(--lane);border-radius:12px;padding:6px;display:grid;gap:8px;align-content:start}
 .dcols>div>*{background:var(--card);border-radius:9px;box-shadow:var(--lift)}
-.dcols>div>b{display:flex;align-items:center;gap:7px;padding:8px 10px;font-size:15px}
-.dcols>div>b::before{content:"";width:18px;height:18px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/9px no-repeat}
+.dcols>div>b{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:14px}
+.dcols>div>b::before{content:"";width:16px;height:16px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/9px no-repeat}
 .dcols b small{font-size:12px;font-weight:500;line-height:19px;padding:0 6px;border-radius:6px;background:var(--lane);color:var(--muted)}
 .dcols>div>div{display:grid;gap:6px;padding:10px 12px 0}
 .dcols strong{font-size:15px;line-height:1.35}
@@ -237,14 +237,16 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .col.left,.col.right{position:relative}
 .col.left::before,.col.right::before{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--primary)}
 .col.left::before{left:-10px}.col.right::before{right:-10px}
-.col>.ctop{background:var(--card);border-radius:10px;box-shadow:var(--lift);padding:8px 6px 8px 12px;min-height:50px}
-.col h2{font-size:16px;display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:break-word}
-.col h2::before{content:"";flex:none;width:22px;height:22px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/11px no-repeat}
-.col h2 .count{flex:none;font-size:13px;font-weight:500;line-height:22px;padding:0 8px;border-radius:7px;background:var(--lane);color:var(--muted);white-space:nowrap}
+.col>.ctop{background:var(--card);border-radius:10px;box-shadow:var(--lift);padding:4px 4px 4px 10px;min-height:40px;gap:2px}
+.col h2{font-size:14px;display:flex;align-items:center;gap:7px;min-width:0}
+/* A long name wraps, so it never pushes the count under the buttons */
+.col h2 .name{min-width:0;overflow-wrap:anywhere}
+.col h2::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/9px no-repeat}
+.col h2 .count{flex:none;font-size:12px;font-weight:500;line-height:18px;padding:0 6px;border-radius:6px;background:var(--lane);color:var(--muted);white-space:nowrap}
 .col h2 .count::after{content:attr(data-word);white-space:pre}
 @container (max-width:275px){.col h2 .count::after{content:none}}
-.add{flex:none;width:32px;height:32px;min-height:0;padding:0;background:none;border-color:transparent;display:grid;place-items:center}
-.add::before{content:"";width:18px;height:18px;background:currentColor;mask:url("plus.svg") center/contain no-repeat;-webkit-mask:url("plus.svg") center/contain no-repeat}
+.add{flex:none;width:26px;height:32px;min-height:0;padding:0;background:none;border-color:transparent;display:grid;place-items:center}
+.add::before{content:"";width:16px;height:16px;background:currentColor;mask:url("plus.svg") center/contain no-repeat;-webkit-mask:url("plus.svg") center/contain no-repeat}
 .col-backlog{--dot:var(--s-backlog)}.col-todo{--dot:var(--s-todo)}.col-doing{--dot:var(--s-doing)}.col-review{--dot:var(--s-review)}.col-done{--dot:var(--s-done)}
 .ctop{display:flex;align-items:center;gap:4px}
 .ctop :is(h2,strong){flex:1}

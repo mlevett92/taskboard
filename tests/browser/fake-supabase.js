@@ -10,9 +10,9 @@
   // More teams: tests put { id, team, members, boards... } in __fake.more. Only one is in
   // place at a time, as chosen by the page. Opening another reloads the page, so with
   // __fake.persist everything is carried over.
-  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "labels", "columns", "expected"];
-  S.id = "team"; S.more = []; S.none = false;
-  const store = t => { S.more.push(Object.fromEntries([["id", S.id], ...PER_TEAM.map(k => [k, S[k]])])); S.id = t.id; PER_TEAM.forEach(k => { S[k] = t[k] ?? (k === "sub" ? null : []); }); };
+  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "labels", "columns", "expected", "slack"];
+  S.id = "team"; S.more = []; S.none = false; S.slack = null;
+  const store = t => { S.more.push(Object.fromEntries([["id", S.id], ...PER_TEAM.map(k => [k, S[k]])])); S.id = t.id; PER_TEAM.forEach(k => { S[k] = t[k] ?? (k === "sub" || k === "slack" ? null : []); }); };
   const everyTeam = () => [S, ...S.more], mineOf = t => (t.members || []).some(m => m.user_id === me());
   const use = () => {
     if (!S.more.length) return;
@@ -70,7 +70,7 @@
   S.ping = () => setTimeout(() => S.channels.forEach(cb => cb({ new: {} })), 5);
   const rpcs = {
     my_access: () => !inTeam() ? ok({ billing_enabled: S.billing, team_id: null, is_owner: false, can_add_board: false }) : ok({ billing_enabled: S.billing, team_id: S.id, team_name: S.team.name, teams: everyTeam().filter(mineOf).map(t => ({ id: t.id, name: t.team.name, is_owner: t.team.owner === me() })).sort((a, b) => a.name.localeCompare(b.name)), owner_id: S.team.owner, people_at: "p" + S.peopleAt,
-      is_owner: owner(), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
+      is_owner: owner(), slack: !!(S.slack && S.slack.connected), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
     my_boards: () => ok(inTeam() ? myBoards() : []),
     my_invites: () => ok(everyTeam().flatMap(t => (t.invites || []).filter(i => S.session && i.email === S.session.user.email).map(i => ({ id: i.id, team_name: t.team.name, invited_by: t.members.find(m => m.user_id === t.team.owner).name })))),
     decline_invite: a => { everyTeam().forEach(t => { t.invites = (t.invites || []).filter(i => i.id !== a.invite); }); return ok(null); },
@@ -128,6 +128,10 @@
       const { tickets, at, by, ...b } = S.bin.find(x => x.id === a.board); S.bin = S.bin.filter(x => x.id !== a.board); S.boards.push(b); S.tickets.push(...tickets); return ok(null);
     },
     purge_board: a => { if (!owner()) return no("Only the team owner can do that."); S.bin = S.bin.filter(x => x.id !== a.board); return ok(null); },
+    // Slack: tests put { connected, channel, workspace, problem, settings_url, assigned... } in __fake.slack.
+    my_slack: () => ok(!S.slack || !inTeam() ? { connected: false } : owner() ? { ...S.slack } : { connected: S.slack.connected, channel: S.slack.channel, workspace: S.slack.workspace }),
+    set_slack: a => { if (!owner()) return no("Only the team owner can do that."); if (S.noSlack) return no("Slack isn't connected any more."); Object.assign(S.slack, a); S.calls.push(["set_slack", a]); return ok(null); },
+    disconnect_slack: () => { if (!owner()) return no("Only the team owner can do that."); S.slack = null; return ok(null); },
     leave_team: () => { S.members = S.members.filter(m => m.user_id !== me()); return ok(null); },
   };
   const used = () => Object.values(S.stored).reduce((n, b) => n + b.size, 0);
@@ -241,6 +245,15 @@
         return error ? { data: null, error: { context: { json: async () => ({ error: error.message }) } } } : ok({ ok: true, emailed: !S.noEmail });
       }
       if (name === "notify") return ok({ sent: 1 });
+      if (name === "slack-connect") {
+        use(); const bad = m => ({ data: null, error: { context: { json: async () => ({ error: m }) } } });
+        if (S.slackError) return bad(S.slackError);
+        if (body.action === "start") return ok({ url: "/__slack" });
+        if (body.action === "test") { if (!S.slackGone) return ok({ ok: true }); Object.assign(S.slack, { connected: false, problem: S.slackGone }); return ok({ stopped: true }); }
+        if (body.state !== "slack-good") return bad("That took too long, or was started by someone else. Please try connecting Slack again.");
+        const t = everyTeam().find(x => x.id === (S.slackTeam || S.id)); t.slack = { connected: true, channel: "#general", workspace: "Acme HQ", problem: null, settings_url: "https://acme.slack.com/services/B1", assigned: true, comment: true, done: true, new: false };
+        return ok({ team: t.id, channel: "#general" });
+      }
       if (name === "list-invoices") return S.invoiceError ? { data: null, error: { context: { json: async () => ({ error: S.invoiceError }) } } } : ok({ invoices: S.invoices || [] });
       if (name === "create-checkout" && live()) { S.sub.plan = body.plan; return ok({ changed: true }); }
       if (name === "create-checkout" || name === "billing-portal") return { data: { url: "/__stripe" }, error: null };

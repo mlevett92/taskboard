@@ -14,8 +14,8 @@ While payments are switched off, every team has the largest plan for free, but w
 
 - `public/` is the website (plain HTML, CSS and JavaScript, no build step).
 - `supabase/schema.sql` creates the database and its security rules (new projects).
-- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports, `013_manage_accounts.sql` adds banning people and free-for-life plans, `014_server_access.sql` lets the server functions use the tables on newer Supabase projects, `015_storage_limit.sql` gives each team 100 MB for files while payments are off, and `016_labels.sql` adds labels.
-- `supabase/functions/` holds the small server programs for invitations, notification emails, payments and account deletion.
+- `supabase/migrations/` upgrades an existing project: `001_boards.sql` from the one-board version, `002_teams.sql` from one account per person to teams, `003_profiles.sql` adds people's colours and pictures, `004_board_colours.sql` adds a colour for each board, `005_teamwork.sql` adds due dates, comments, notification emails, name changes, team handover and live updates, `006_archive.sql` adds archiving of finished tickets, `007_attachments.sql` adds files on tickets, `008_previews.sql` adds small picture previews, `009_lighter_updates.sql` lets open pages fetch only what changed, `010_bin.sql` adds the bin for deleted boards, `011_email_limits.sql` limits invitations and emails, `012_admin.sql` adds the admin page, suspending teams and error reports, `013_manage_accounts.sql` adds banning people and free-for-life plans, `014_server_access.sql` lets the server functions use the tables on newer Supabase projects, `015_storage_limit.sql` gives each team 100 MB for files while payments are off, and `016_labels.sql` adds labels. `024_slack.sql` adds updates to Slack.
+- `supabase/functions/` holds the small server programs for invitations, notification emails, Slack, payments and account deletion.
 
 Costs while testing: £0. Payments stay switched off until you turn them on (Part 4).
 
@@ -41,6 +41,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `015_storage_limit.sql` cuts file storage from 10 GB to 100 MB a team while payments are off. The website works without it.
    - `022_limits.sql` limits how much a team can store and how many emails everyone together can send. The website works with or without it.
    - `023_mentions.sql` lets people mention a team-mate with `@` in a comment, which emails them. Deploy `notify` first, then run it, then put the new website online.
+   - `024_slack.sql` lets a team's owner connect a Slack channel. Deploy `notify` and `slack-connect` first (step 9), then run it, then put the new website online. `notify` works without it.
    - `021_several_teams.sql` lets one account be in several teams. Run it first, then deploy `invite-member`, `notify`, `delete-account`, `admin-account` and `delete-team` (and the payment functions, if you use them), and put the new website online last.
    - `020_column_order.sql` lets columns be put in any order. Run it before you put the new website online: without it, boards don't show their extra columns or live updates.
    - `019_columns.sql` adds extra columns, and people from Jira to invite. Run it before you put the new website online: without it, live updates and board columns don't work.
@@ -87,6 +88,42 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    ```
 
    Keep the API key out of `public/`. These emails count towards Resend's daily limit. Emails that were waiting for less than a day when you set this up are sent the next time someone in that team assigns a ticket or comments.
+
+9. Set up Slack (optional: without this, everything else works, and **Add to Slack** says it isn't set up). It's free.
+
+   1. At api.slack.com/apps choose **Create New App**, then the option to use a manifest, and paste this with your own website address, ending in `/`:
+
+      ```yaml
+      display_information:
+        name: Kanbarn
+        description: Posts updates from your Kanbarn boards to a Slack channel.
+        background_color: "#2f3b4a"
+      features:
+        bot_user:
+          display_name: Kanbarn
+          always_online: false
+      oauth_config:
+        redirect_urls:
+          - https://tickets.example.com/
+        scopes:
+          bot:
+            - incoming-webhook
+      settings:
+        org_deploy_enabled: false
+        socket_mode_enabled: false
+        token_rotation_enabled: false
+      ```
+   2. Open **Incoming Webhooks** and switch it on. The manifest can't do that.
+   3. Copy the **Client ID** and **Client Secret** from the app's settings into Supabase, under **Edge Functions > Secrets**, as `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`. Keep the secret out of `public/`.
+   4. Deploy the functions:
+
+      ```
+      supabase functions deploy slack-connect
+      supabase functions deploy notify
+      ```
+   5. Try it from the **Team** tab with your own workspace. Then open **Manage Distribution** in the Slack app and turn on public distribution, or nobody else's workspace can connect.
+
+   If you change your website address, change it in the Slack app too.
 
    **Attachments need no setup.** `schema.sql` (or `007_attachments.sql`) creates a private bucket called `attachments`, which you can see under **Storage** in Supabase. Leave it private.
 
@@ -193,7 +230,7 @@ From then on, every team without a subscription is on the free plan. If a team h
 
 I'm not a lawyer or accountant. Check these with one.
 
-- **Privacy policy and terms.** Drafts are in `public/privacy.html` and `public/terms.html`, linked from `public/config.js`. They cover the free service only, so add prices, renewals, cancelling and refunds before charging, and a business address where the files say `ADDRESS GOES HERE`. Change them whenever the site stores something new or uses another company. The privacy policy should name Supabase, Cloudflare (including Turnstile), Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails and error reports.
+- **Privacy policy and terms.** Drafts are in `public/privacy.html` and `public/terms.html`, linked from `public/config.js`. They cover the free service only, so add prices, renewals, cancelling and refunds before charging, and a business address where the files say `ADDRESS GOES HERE`. Change them whenever the site stores something new or uses another company. The privacy policy should name Supabase, Cloudflare (including Turnstile), Stripe and your email provider, and mention profile pictures, comments, attachments, notification emails, Slack and error reports.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.
@@ -240,6 +277,7 @@ On the free Supabase plan nothing is backed up for you. Use **Database > Backups
 - Pictures show a small preview, made when they're added, so the full picture is only fetched when someone downloads it. Every other file is stored as plain data, so it can only be downloaded and never opens as a page. Files are not scanned for viruses.
 - Deleting a ticket, a board or a file removes it from the database at once, and the website then deletes the stored copy. If that's interrupted, the next time someone in the team opens the site it finishes the job. Until then the space still counts.
 - **Emails** go to the person a ticket is given to, and when someone comments, to the person it's assigned to, whoever made it and everyone who has commented on it. Typing `@` in a comment lists the team, and anyone mentioned gets an email saying so instead. Nobody is emailed about their own actions, and each person can switch these off in their profile.
+- **Slack:** a team's owner can connect one channel on the Team tab, and choose what it's told about: tickets given to someone, comments, tickets moved to Done and new tickets (off at first). It never gets what a comment says. Changes made together are one message, and a team can send up to 200 updates a day. If Slack is busy, they're sent the next time someone changes something, for up to a day. If the app is removed or the channel archived, updates stop and the Team tab says why.
 - **Make owner**, on the Team tab, hands the team to another member straight away. The plan stays with the team and keeps using the same card, so the new owner should change it under Plan > Manage subscription.
 - **Account** has tabs for Profile, Team, Plan and Your data. The owner's Plan tab also lists the team's invoices, which come straight from Stripe.
 - **Limits on emails**, so nobody can use the site to send spam. In any 24 hours: 30 invitations from one person or team, 3 to the same address from one team and 5 from all teams, 40 notification emails to one person and 200 from one team. Everyone together can send 80, and one person's ticket emails stop at half of that, so some of Resend's free 100 a day are always left for logging in and new passwords. After moving to a bigger Resend plan, raise it in the SQL Editor: `update app_settings set emails_a_day = 1000;`. Past a limit, an invitation is refused with a message. A ticket or comment is still saved, only its email is skipped. To change them, edit the numbers in `add_invite()` and `queue_email()`. Addresses are kept for these counts for about two days. Sign-up and password emails are limited by Supabase, under **Authentication > Rate Limits**.

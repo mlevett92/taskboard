@@ -45,6 +45,7 @@ function database(url: URL, method: string, body: any, headers: Headers) {
   if (url.pathname === "/auth/v1/invite") { emails.push(["invite", body.email, body.data?.invited_to]); return reply({ id: "new" }); }
   if (url.pathname.startsWith("/storage/")) { if (body.prefix !== undefined) cleared.push(body.prefix); return reply([]); }
   if (url.pathname === "/rest/v1/rpc/my_admin") return reply({ admin: true, verified: isAdmin });
+  if (url.pathname === "/rest/v1/rpc/claim_slack") return reply([]);   // tested in slack.ts
   if (url.pathname.startsWith("/rest/v1/rpc/")) {
     const name = url.pathname.split("/").pop()!; notes.push([name, body.what ?? body.new_plan, body.about_what]);
     if (name === "add_invite") { asked.push([headers.get("x-team"), body.invite_email]); return reply("i1"); }

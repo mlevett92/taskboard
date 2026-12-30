@@ -1,8 +1,10 @@
-// Sends the emails waiting for the caller's teams, through Resend. The database
-// decides who gets one (see queue_email in schema.sql). The website calls this
-// after someone assigns a ticket, comments, mentions someone, or hands over the team.
+// Sends the emails waiting for the caller's teams, through Resend, and the updates for
+// their Slack channels. The database decides what's sent (see queue_email and queue_slack
+// in schema.sql). The website calls this after someone assigns a ticket, comments,
+// mentions someone or hands over the team, and with Slack, adds or finishes a ticket too.
 import { esc, layout, para, ticketBox } from "../_shared/email.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
+import { sendSlack } from "../_shared/slack.ts";
 
 const key = Deno.env.get("RESEND_API_KEY");
 const from = Deno.env.get("NOTIFY_FROM"); // e.g. Kanbarn <tickets@example.com>
@@ -53,14 +55,18 @@ function email(n: Waiting) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  let slack: Promise<void> | undefined;
   try {
     const user = await getUser(req);
     if (!user) return json({ error: "Please sign in again." }, 401);
-    if (!key || !from || !siteUrl) return json({ error: "Emails aren't set up yet." }, 503);
+    if (!siteUrl) return json({ error: "Emails aren't set up yet." }, 503);
 
     const { data: mine, error: mineError } = await admin.from("team_members").select("team_id").eq("user_id", user.id);
     if (mineError) throw mineError;
     if (!mine.length) return json({ sent: 0 });
+    // Alongside the emails, so a problem with either never stops the other.
+    slack = sendSlack(mine.map((m) => m.team_id)).catch((e) => console.error("notify: slack", e));
+    if (!key || !from) return json({ error: "Emails aren't set up yet." }, 503);
 
     // Claim them first, so two calls at once can't send the same email twice.
     // Anything over a day old is too late to be useful.
@@ -89,5 +95,7 @@ Deno.serve(async (req) => {
   } catch (e) {
     console.error("notify", e);
     return json({ error: "The emails couldn't be sent." }, 500);
+  } finally {
+    await slack; // the function can be stopped as soon as it answers
   }
 });

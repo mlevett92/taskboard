@@ -1924,7 +1924,7 @@ function openEditor(t) {
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
   if (t) loadComments();
-  $("checklist").hidden = !t; showAddStep(false);
+  $("checklist").hidden = !t || !t.steps; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
   if (t) loadSteps();
   $("files").hidden = !t; $("fadd").hidden = !canWrite();
@@ -1970,6 +1970,7 @@ $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preven
 $("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
   const done = placeAt($("status").value).status === "done";
+  $("list-add").hidden = !$("checklist").hidden || !canWrite();
   $("archive-one").disabled = !done || !canWrite();
   $("archive-why").hidden = done;
   $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
@@ -2117,7 +2118,7 @@ async function loadSteps(quiet) {
     .order("created_at", { ascending: true }).order("id", { ascending: true });
   // If one was changed meanwhile, this copy may be old. The list is loaded again once that's saved.
   if (!onTicket(id) || stepWrites || at !== stepSaves) return;
-  if (error) { offline(error); if (!quiet) say($("smsg"), "The checklist couldn't be loaded.", true); return; }
+  if (error) { offline(error); if (!quiet) { $("checklist").hidden = false; say($("smsg"), "The checklist couldn't be loaded.", true); } return; }
   if (!data.some(s => s.id === stepOpen)) stepOpen = null;
   steps = data; paintSteps(); countSteps();
 }
@@ -2129,6 +2130,7 @@ function countSteps() {
 }
 $("dlg").addEventListener("close", () => { if (stepsMoved && board) render(); stepsMoved = false; });
 function paintSteps() {
+  if (steps.length) $("checklist").hidden = false;
   const list = $("slist"), shown = JSON.stringify([editing, steps, stepOpen, canWrite()]);
   $("scount").textContent = steps.length ? `${steps.filter(s => s.done).length} of ${steps.length} done` : "";
   if (list.dataset.shown === shown) return;
@@ -2219,6 +2221,9 @@ function addStep() {
 // goes back to a button when it's left empty.
 function showAddStep(open) { $("sform").hidden = !open; $("sopen").hidden = open || !canWrite(); }
 $("sopen").onclick = () => { showAddStep(true); $("stext").focus(); };
+// A ticket without a checklist doesn't show one until it's asked for here. Once shown it
+// stays until the ticket is closed, so nothing moves while someone is clicking.
+$("list-add").onclick = () => { $("ticket-menu").hidePopover(); $("checklist").hidden = false; $("sopen").onclick(); };
 $("sform").addEventListener("focusout", e => {
   if (document.hasFocus() && !$("sform").contains(e.relatedTarget) && !$("stext").value.trim() && !stepAdding) showAddStep(false);
 });

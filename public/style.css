@@ -1,8 +1,8 @@
-/* A light kanban board: white cards on pale grey, with purple (--primary) for buttons and
-   whatever is selected. Green is kept for the logo. */
+/* A light kanban board: white cards on pale grey, with one main colour (--primary) for
+   buttons and whatever is selected. It's green unless the person picks another. */
 :root{
   --bg:#f6f7f9;--lane:#eceff3;--card:#fff;--panel:var(--bg);--fg:#16191f;--muted:#575f6e;--line:#e4e7ec;--field:#8b93a3;
-  --primary:#6b46e5;--on-primary:#fff;--soft:#f0ecfd;--danger:#b3261e;
+  --primary:#1e6b34;--on-primary:#fff;--danger:#b3261e;
   --urgent:#c01f3c;--high:#a34a00;
   --s-backlog:#8a94a3;--s-todo:#e8590c;--s-doing:#1d63ed;--s-review:#0d8a80;--s-done:#9468ee;
   --lift:0 1px 2px rgba(20,24,34,.05),0 2px 6px rgba(20,24,34,.04);
@@ -12,10 +12,16 @@
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#14161b;--lane:#1a1d24;--card:#23272f;--fg:#eceef2;--muted:#a8b0bd;--line:#353b46;--field:#707a8a;
-  --primary:#7c5cf0;--soft:#312a52;--danger:#ff9d94;
+  --primary:#2a8445;--danger:#ff9d94;
   --urgent:#ff93a4;--high:#ffb262;
   --s-backlog:#7d8796;--s-todo:#f0702a;--s-doing:#4d86f5;--s-review:#21a598;--s-done:#9b78f2;
   --lift:0 1px 2px rgba(0,0,0,.3);color-scheme:dark}}
+/* The main colours to choose from: on the page itself, and on each circle in the profile
+   settings. White words must be readable on them, and they must stand out from --card. */
+[data-main=green]{--primary:#1e6b34}[data-main=teal]{--primary:#0b6868}[data-main=blue]{--primary:#1f5fbf}[data-main=purple]{--primary:#6b46e5}[data-main=pink]{--primary:#b0246b}[data-main=orange]{--primary:#a14e00}[data-main=grey]{--primary:#3f4d5e}
+@media (prefers-color-scheme:dark){[data-main=green]{--primary:#2a8445}[data-main=teal]{--primary:#0f8078}[data-main=blue]{--primary:#2a70d0}[data-main=purple]{--primary:#7c5cf0}[data-main=pink]{--primary:#c8327c}[data-main=orange]{--primary:#bd5c0c}[data-main=grey]{--primary:#68788b}}
+#mains{width:100%}
+#mains label{background:var(--primary)}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--fg);font:15px/1.45 var(--body)}
@@ -60,7 +66,10 @@ button:disabled{opacity:.45;cursor:default}
 label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted);min-width:0}
 label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
 
-/* The homepage for people who aren't logged in. The same look as the app */
+/* The homepage and log in page, for people who aren't logged in: the same shapes as the
+   app, always in green */
+#welcome{--soft:#dff0e3;--ink:#14472a}
+@media (prefers-color-scheme:dark){#welcome{--soft:#1c3425;--ink:#a9dcb6}.feats>div::before{color:#78c78b!important}}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:7px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--fg);font-weight:500;text-decoration:none;white-space:nowrap}
 .btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
 @media (hover:hover){.btn:not(.primary):hover{background:var(--lane)}.btn.primary:hover{opacity:.9}}
@@ -69,14 +78,14 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .front>section{padding-top:56px;padding-bottom:56px}
 .front>section+section{border-top:1px solid var(--line)}
 .front h2{font-size:24px;margin-bottom:24px}
-.front h3{font-size:16px;font-weight:600;margin:0 0 4px}
+.front h3{color:var(--ink);font-size:16px;font-weight:600;margin:0 0 4px}
 .front p{margin:0;color:var(--muted);font-size:16px;text-wrap:pretty}
 .hero{background:linear-gradient(var(--soft),var(--bg))}
-.hero h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.02em;max-width:16em;text-wrap:balance}
+.hero h1{color:var(--ink);font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.02em;max-width:16em;text-wrap:balance}
 .hero>p{font-size:18px;max-width:34em;margin:16px 0 24px}
 .hero .btn,.free .btn{min-height:46px;padding-inline:20px;font-size:16px}
 /* A small copy of the app. Change it when the app's look changes */
-.demo{display:grid;grid-template-columns:190px minmax(0,1fr);margin-top:48px;font-size:14px;background:var(--bg);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 50px rgba(40,24,110,.13);overflow:hidden}
+.demo{display:grid;grid-template-columns:190px minmax(0,1fr);margin-top:48px;font-size:14px;background:var(--bg);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 50px rgba(15,50,28,.14);overflow:hidden}
 .demo i{flex:none;font-style:normal}
 .demo :is(.on,b,strong){font-weight:600}
 .dside{display:flex;flex-direction:column;gap:2px;padding:12px}
@@ -121,10 +130,10 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .begin{list-style:none;margin:0;padding:0;counter-reset:step}
 .begin li{counter-increment:step;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px}
 .begin li::before{content:counter(step);grid-row:1/3;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);font-weight:600}
-.front .free{background:#2b1e63;border-top-color:#2b1e63!important;display:flex;flex-wrap:wrap;gap:20px 40px;align-items:center;justify-content:space-between}
+.front .free{background:#14472a;border-top-color:#14472a!important;display:flex;flex-wrap:wrap;gap:20px 40px;align-items:center;justify-content:space-between}
 .free h2{margin-bottom:6px;color:#fff}
-.front .free p{color:#d8d0f5}
-.front .free .btn.primary{background:#fff;border-color:#fff;color:#2b1e63}
+.front .free p{color:#cfe6d6}
+.front .free .btn.primary{background:#fff;border-color:#fff;color:#14472a}
 @media (max-width:859px){
   .front>section{padding-top:36px;padding-bottom:36px}
   .front h2{font-size:21px}
@@ -453,10 +462,15 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
   .sided>.top>[aria-current=page]::before{color:var(--primary);background:currentColor}
   .sided>.top [aria-current=page]::after{content:"";position:absolute;left:-10px;top:4px;bottom:4px;width:3px;border-radius:2px;background:var(--primary)}
   /* A long list of boards scrolls by itself, so Account stays in view */
-  .sided>.top>#side{flex:0 1 auto;min-height:130px;margin:18px -16px 8px;padding:0 16px;overflow-y:auto}
+  .sided>.top>#side{flex:none;margin:18px -16px 0;padding:0 16px}
+  .sided>.top>#side:has(a:nth-child(3)){flex:0 1 auto;min-height:130px;overflow-y:auto}
   #side h2{font-size:14px;font-weight:400;color:var(--muted);padding:0 12px 6px}
   #side i{flex:none;width:12px;height:12px;margin:0 4px;border-radius:4px}
   #side span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #bin-open{display:none}
+  #side-bin{display:flex;align-items:center;gap:12px;min-height:42px;padding:8px 12px;border:0;border-radius:10px;background:none;color:var(--muted);font-weight:400;text-align:left}
+  #side-bin::before{content:"";flex:none;width:21px;height:21px;background:currentColor;mask:url("bin.svg") center/contain no-repeat;-webkit-mask:url("bin.svg") center/contain no-repeat}
+  #side-bin:enabled:hover{background:var(--card)}
   #account-link{margin-top:auto!important}
   .sided .back{display:none}
   #board-view .page-head{margin:0 var(--gutter) 16px;padding:14px 0 0;border-bottom:1px solid var(--line);gap:12px 28px}

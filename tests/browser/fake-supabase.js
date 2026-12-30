@@ -41,7 +41,7 @@
       const [kind, email] = (S.codes || {})[token_hash] || []; if (kind !== type) return { data: { session: null }, error: { ...err("Email link is invalid or has expired", "otp_expired"), status: 403 } };
       delete S.codes[token_hash]; S.session = { user: { id: "u:" + email, email, user_metadata: { ...S.meta[email] } } }; emit(type === "recovery" ? "PASSWORD_RECOVERY" : "SIGNED_IN"); return { data: { session: S.session }, error: null };
     },
-    async updateUser(v) { S.calls.push(["updateUser"]); if (v.data) Object.assign(S.meta[S.session.user.email] ||= {}, v.data); return { error: null }; },
+    async updateUser(v) { S.calls.push(["updateUser", v.data]); if (S.noUpdate) return { data: {}, error: err("no", "X") }; if (v.data) Object.assign(S.meta[S.session.user.email] ||= {}, v.data); return { error: null }; },
   };
   // The rules below copy schema.sql closely enough for the website; the real ones
   // are tested in tests/db.

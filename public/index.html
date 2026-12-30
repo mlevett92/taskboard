@@ -369,13 +369,9 @@
         <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
         <!-- The buttons come after the box, so Tab goes from the title to the description. CSS puts them above it -->
         <div class="field dfield">
-          <label for="desc" class="cap">Description</label>
-          <textarea id="desc" rows="1" maxlength="4000" placeholder="Add a description"></textarea>
-          <div id="dview" class="words" hidden></div>
-          <div class="dtools">
-            <div id="dbar" class="fbar" role="group" aria-label="Format the description"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div>
-            <button type="button" id="dswap" class="link" hidden></button>
-          </div>
+          <span id="dcap" class="cap">Description</span>
+          <div id="desc" class="rich words" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="dcap" data-max="4000" data-hint="Add a description" aria-placeholder="Add a description"></div>
+          <div id="dbar" class="fbar" role="group" aria-label="Format the description"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div>
         </div>
       </form>
       <section id="checklist" class="panel" hidden>
@@ -393,7 +389,7 @@
         <p id="cmsg" class="msg" role="status" hidden></p>
         <ul id="clist" class="clist"></ul>
         <form id="cform">
-          <label><span class="sr">Add a comment</span><textarea id="ctext" rows="1" maxlength="2000" placeholder="Write a comment, or @ to mention" aria-autocomplete="list" aria-controls="names"></textarea></label>
+          <div id="ctext" class="rich words" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Add a comment" data-max="2000" data-hint="Write a comment, or @ to mention" aria-placeholder="Write a comment, or @ to mention" aria-autocomplete="list" aria-controls="names"></div>
           <ul id="names" role="listbox" aria-label="Mention someone" hidden></ul>
           <div class="row end"><div id="cbar" class="fbar first" role="group" aria-label="Format the comment"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div><button id="cadd">Add comment</button></div>
         </form>
@@ -426,6 +422,21 @@
     <button type="button" id="cancel" class="plain">Cancel</button>
     <button class="primary" id="save" form="form">Save ticket</button>
   </div>
+</dialog>
+
+<!-- A link in a description or comment -->
+<dialog id="linkdlg" aria-labelledby="wlink-title">
+  <form id="wlink-form" class="stack" novalidate>
+    <strong id="wlink-title"></strong>
+    <label id="wlink-said"><span>Words to show</span><input id="wlink-words" maxlength="200" autocomplete="off"></label>
+    <label><span>Web address</span><input id="wlink-url" inputmode="url" maxlength="1000" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://"></label>
+    <p id="wlink-msg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="wlink-off" class="danger first">Remove link</button>
+      <button type="button" id="wlink-cancel" class="plain">Cancel</button>
+      <button class="primary" id="wlink-ok"></button>
+    </div>
+  </form>
 </dialog>
 
 <!-- Closing a ticket with unsaved changes -->

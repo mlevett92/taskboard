@@ -2036,24 +2036,9 @@ $("jform").onsubmit = async e => {
 // ------------------------------------------------------------ ticket dialog
 // Boxes grow with what's in them, so nothing scrolls inside the ticket.
 const fit = n => { const at = $("dlg").scrollTop; n.style.height = "auto"; n.style.height = n.scrollHeight + 2 + "px"; $("dlg").scrollTop = at; };
-const fitAll = () => { if ($("dlg").open) ["title", "desc", "ctext"].forEach(id => fit($(id))); };
-["title", "desc", "ctext"].forEach(id => { $(id).oninput = () => fit($(id)); });
+const fitAll = () => { if ($("dlg").open) fit($("title")); };
+$("title").oninput = () => fit($("title"));
 window.addEventListener("resize", fitAll);
-// A description with formatting is shown formatted, with Edit to change it. One without
-// is the same either way, so it stays in its box. It never swaps by itself while someone
-// is typing, as that would move everything below it.
-let descOpen = false;                  // whether the box is showing, not the formatted words
-function paintDesc() {
-  const fancy = hasFormat($("desc").value), box = descOpen || !fancy;
-  $("desc").hidden = !box; $("dview").hidden = box;
-  $("dbar").hidden = !box || !canWrite();
-  $("dswap").hidden = !fancy || !canWrite(); $("dswap").textContent = box ? "Preview" : "Edit description";
-  $("dview").replaceChildren(...box ? [] : formatted($("desc").value));
-}
-function openDesc() { descOpen = true; paintDesc(); fit($("desc")); $("desc").focus(); }
-$("dswap").onclick = () => { if ($("desc").hidden) return openDesc(); descOpen = false; paintDesc(); };
-$("dview").onclick = e => { if (canWrite() && !e.target.closest("a") && !String(getSelection())) openDesc(); };
-$("desc").addEventListener("input", () => { descOpen = true; paintDesc(); });
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
 function openEditor(t) {
@@ -2065,7 +2050,7 @@ function openEditor(t) {
   const at = t ? placeOf(t) : planning ? "backlog" : "todo";
   $("status").replaceChildren(...places().map(p => new Option(p.name, p.id)));
   $("status").value = at;
-  ["title", "desc"].forEach(id => { $(id).readOnly = !canWrite(); });
+  $("title").readOnly = !canWrite(); $("desc").contentEditable = canWrite(); $("desc").setAttribute("aria-readonly", !canWrite()); $("dbar").hidden = !canWrite();
   ["status", "assignee", "priority", "due"].forEach(id => { $(id).disabled = !canWrite(); });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
@@ -2085,7 +2070,6 @@ function openEditor(t) {
   // The heading takes focus (autofocus in the HTML), so opening a ticket doesn't start
   // editing its title. A new ticket goes straight to the title.
   say($("tmsg"), "");
-  descOpen = false; paintDesc();
   $("dlg").showModal(); $("dlg").scrollTop = 0; fitAll();
   if (!t) $("title").focus();
   opened = formNow(); paintTicket();
@@ -2160,6 +2144,7 @@ $("form").onsubmit = async e => {
 let saving = false;
 async function saveTicket(title, archive) {
   const id = editing, boardId = board.id;
+  if (typed("desc").length > 4000) return "The description is too long. It can be up to 4,000 characters, and formatting uses a few.";
   // A comment that was typed but not added yet is saved too.
   if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
   // So is a checklist step.
@@ -2243,11 +2228,12 @@ async function loadComments() {
 async function addComment() {
   const body = typed("ctext"), id = editing;
   if (!body || !id) return false;
+  if (body.length > 2000) { say($("cmsg"), "That comment is too long. It can be up to 2,000 characters, and formatting uses a few.", true); return false; }
   $("cadd").disabled = true; say($("cmsg"), "");
   const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body, mentions: mentionedIn(body) });
   $("cadd").disabled = false;
   if (error) { say($("cmsg"), offline(error) ? "Your comment wasn't added. Check your connection and try again." : "Your comment wasn't added. Please try again.", true); return false; }
-  $("ctext").value = ""; fit($("ctext")); mentioned.clear(); closeWho();
+  $("ctext").value = ""; mentioned.clear(); closeWho();
   sendEmails(); loadComments();
   return true;
 }
@@ -2256,8 +2242,8 @@ $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
 // Mentions: typing @ in a comment lists the team. The database drops anyone who isn't in
 // the team, and emails the rest.
 const mentioned = new Set();           // the people chosen from the list, to tell two with one name apart
-let whoShut = null;                    // an @ whose list was closed, or that has its name: { at, text }
-let whoAt = -1;                        // where the @ being typed is
+let whoShut = null;                    // an @ whose list was closed, or that has its name: { block, at, text }
+let whoAt = -1;                        // where the @ being typed is on its line
 // Splits words around "@Name" for these people. Every second part is a name.
 function splitNames(body, people) {
   const names = people.map(p => p.name).sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -2279,10 +2265,10 @@ function markWho(i) {
   $("ctext").setAttribute("aria-activedescendant", on.id); on.scrollIntoView({ block: "nearest" });
 }
 function offerWho() {
-  const box = $("ctext"), before = box.value.slice(0, box.selectionStart), m = before.match(/(?:^|[^\p{L}\p{N}])@([^@\n]{0,60})$/u);
-  if (!m || box.selectionStart !== box.selectionEnd) return closeWho();
-  const q = m[1].toLowerCase(); whoAt = before.length - m[1].length - 1;
-  if (whoShut && whoShut.at === whoAt && box.value.startsWith(whoShut.text, whoAt)) return closeWho();
+  const c = caretIn($("ctext")), m = c && c.alone && c.before.match(/(?:^|[^\p{L}\p{N}])@([^@\n]{0,60})$/u);
+  if (!m) return closeWho();
+  const q = m[1].toLowerCase(); whoAt = c.before.length - m[1].length - 1;
+  if (whoShut && whoShut.block === c.block && whoShut.at === whoAt && c.text.startsWith(whoShut.text, whoAt)) return closeWho();
   whoShut = null;
   const fits = members.filter(p => p.user_id !== session.user.id && (" " + p.name.toLowerCase()).includes(" " + q));
   if (!fits.length) return closeWho();
@@ -2297,10 +2283,11 @@ function offerWho() {
 }
 function pickWho(p) {
   const box = $("ctext"), name = "@" + p.name;
-  box.setRangeText(name + " ", whoAt, box.selectionStart, "end");
-  if (box.value.length > box.maxLength) box.value = box.value.slice(0, box.maxLength);
-  mentioned.add(p.user_id); whoShut = { at: whoAt, text: name };
-  closeWho(); fit(box); box.focus();
+  box.focus(); const c = caretIn(box); if (!c) return;
+  if (box.value.length + name.length > 2000) { closeWho(); return say($("cmsg"), "There isn't room to add that.", true); }
+  c.pick(whoAt); document.execCommand("insertText", false, name + " ");
+  mentioned.add(p.user_id); whoShut = { block: caretIn(box).block, at: whoAt, text: name };
+  closeWho();
 }
 $("names").onmousedown = e => e.preventDefault();   // keeps the keyboard in the comment
 $("ctext").addEventListener("input", offerWho);
@@ -2312,7 +2299,7 @@ $("ctext").addEventListener("keydown", e => {
   if (e.key === "ArrowDown") markWho(i + 1);
   else if (e.key === "ArrowUp") markWho(i - 1);
   else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) all[i].click();
-  else if (e.key === "Escape") { whoShut = { at: whoAt, text: $("ctext").value.slice(whoAt, $("ctext").selectionStart) }; closeWho(); }
+  else if (e.key === "Escape") { const c = caretIn($("ctext")); whoShut = { block: c.block, at: whoAt, text: c.before.slice(whoAt) }; closeWho(); }
   else return;
   e.preventDefault(); e.stopPropagation();
 });
@@ -2320,12 +2307,14 @@ $("ctext").addEventListener("keydown", e => {
 // -------------------------------------------------------------- formatting
 // Descriptions and comments are stored as the words with a few marks in them: **bold**,
 // _italic_, [words](https://address), and lines starting "- " or "1. ". Anything else is
-// shown as it was typed. Marks inside a word don't count, so file_names_like_this are safe.
+// shown as it was typed. People never see the marks: the boxes show the formatting itself,
+// and `value` below turns it into marks. Marks inside a word don't count, so file_names_like_this are safe.
 const MARKS = {
   bold: ["**", /(?<![\p{L}\p{N}*])\*\*(?![\s*])(.+?)(?<![\s*])\*\*(?![\p{L}\p{N}*])/gu],
   italic: ["_", /(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])/gu],
 };
 // Only web addresses can be links, so a link can't run anything.
+const WEB = /^(?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*$/u;
 const LINK = /\[([^[\]\n]+)\]\(((?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/u;
 // Whichever comes first: bold, italic, a link, or a bare address, which is left alone.
 const INLINE = new RegExp([MARKS.bold[1].source, MARKS.italic[1].source, LINK.source, "https?:\\/\\/\\S+"].join("|"), "gu");
@@ -2362,99 +2351,236 @@ function formatted(text, people = []) {
   flush();
   return out;
 }
-const hasFormat = text => text.split(/\r?\n/).some(l => ITEM.test(l)) || [...text.matchAll(INLINE)].some(m => m[1] || m[2] || m[4]);
 // The same words without the marks, for searching and for the cards.
 const plain = text => /[*_[]/.test(text || "") ? text.replace(INLINE, (all, bold, italic, label, url) =>
   bold || italic ? plain(bold || italic) : url ? `${plain(label)} (${url})` : all) : text || "";
 
-// Changes part of a box and selects from `a` to `b`. insertText keeps the browser's undo.
-function swapText(box, from, to, text, a, b) {
-  if (box.value.length - (to - from) + text.length > box.maxLength) return say($(box.id === "desc" ? "tmsg" : "cmsg"), "There isn't room to add that.", true);
-  box.focus(); box.setSelectionRange(from, to);
-  if (from !== to || text) {
-    const want = box.value.slice(0, from) + text + box.value.slice(to);
-    document.execCommand(text ? "insertText" : "delete", false, text);
-    if (box.value !== want) { box.value = want; box.dispatchEvent(new Event("input", { bubbles: true })); }
+// The boxes for descriptions and comments (.rich). Each works like a textarea to the rest
+// of this file, through `value`, which is the text with its marks. The browser does the
+// editing, with execCommand, so undo works. What it makes is only ever read by textOf(),
+// which takes the words, bold, italic, links and lists, and leaves everything else.
+const BLOCKS = /^(?:DIV|P|LI|H\d|BLOCKQUOTE|PRE|TR|SECTION|ARTICLE)$/;
+// One line's characters, each { c, b, i, url }, as text with marks around the runs.
+function marked(line, kinds = ["url", "b", "i"]) {
+  if (!kinds.length) return line.map(x => x.c).join("");
+  const [kind, ...rest] = kinds; let out = "";
+  for (let i = 0, j; i < line.length; i = j) {
+    for (j = i; j < line.length && line[j][kind] === line[i][kind];) j++;
+    const on = line[i][kind], words = marked(line.slice(i, j), rest);
+    if (!on || !words.trim()) { out += words; continue; }
+    const [, before, said, after] = /^(\s*)([^]*?)(\s*)$/.exec(words), mark = kind === "b" ? "**" : "_";
+    out += before + (kind === "url" ? `[${said.replace(/\[/g, "(").replace(/\]/g, ")")}](${on})` : mark + said + mark) + after;
   }
-  box.setSelectionRange(a, b);
+  return out;
 }
-function markWords(box, [mark, find]) {
-  const v = box.value, n = mark.length, letter = i => /[\p{L}\p{N}]/u.test(v[i] || "");
-  let a = box.selectionStart, b = box.selectionEnd; const caret = a === b, at = a;
-  while (a < b && /\s/.test(v[a])) a++;
-  while (b > a && /\s/.test(v[b - 1])) b--;
-  // Part of a word means all of it.
-  if (a === b ? letter(a - 1) || letter(a) : letter(a)) while (letter(a - 1)) a--;
-  if (a === b ? letter(b) : letter(b - 1)) while (letter(b)) b++;
-  const start = v.lastIndexOf("\n", a - 1) + 1, end = (v.indexOf("\n", b) + 1 || v.length + 1) - 1;
-  const runs = [...v.slice(start, end).matchAll(find)].map(m => [start + m.index, start + m.index + m[0].length]);
-  if (caret) {
-    if (runs.some(r => at === r[1] - n)) return box.setSelectionRange(at + n, at + n);      // the end of it, so carry on without
-    if (v.slice(at - n, at) === mark && v.slice(at, at + n) === mark) return swapText(box, at - n, at + n, "", at - n, at - n);
-  }
-  const run = runs.find(r => r[0] <= a && r[1] >= b);
-  if (run) {
-    const back = i => Math.min(Math.max(i - n, run[0]), run[1] - 2 * n);
-    return swapText(box, run[0], run[1], v.slice(run[0] + n, run[1] - n), back(caret ? at : a), back(caret ? at : b));
-  }
-  if (a === b) return swapText(box, a, a, mark + mark, a + n, a + n);
-  // Marks can't run over a line, so each line gets its own, after its bullet or number.
-  const parts = v.slice(a, b).split("\n").map((line, i) => {
-    const lead = ((!i && a !== start ? null : ITEM.exec(line)) || /^\s*/.exec(line))[0], words = line.slice(lead.length).trimEnd();
-    return { lead, words, bare: words.replace(find, "$1"), done: words !== "" && words.replace(find, "") === "" };
+function textOf(box) {
+  const lines = []; let line = null, lead = "";
+  const end = () => {
+    if (!line) return;
+    // Bold and italic cover whole words, as marks inside a word don't count.
+    for (const k of ["b", "i"]) for (let i = 0, j; i < line.length; i = j + 1) {
+      for (j = i; j < line.length && /[\p{L}\p{N}]/u.test(line[j].c);) j++;
+      if (line.slice(i, j).some(x => x[k])) line.slice(i, j).forEach(x => { x[k] = true; });
+    }
+    const words = marked(line);
+    if (!lead) lines.push(words); else if (words.trim()) lines.push(lead + words.trim());
+    line = null; lead = "";
+  };
+  const walk = (node, how, deep) => node.childNodes.forEach(n => {
+    if (n.nodeType === 3) return n.data.replace(/\u00a0/g, " ").split(/\r?\n/).forEach((s, i) => {
+      if (i) { line = line || []; end(); }
+      if (s) (line = line || []).push(...[...s].map(c => ({ c, ...how })));
+    });
+    if (n.nodeType !== 1) return;
+    if (n.tagName === "BR") { line = line || []; return end(); }     // one at the end of a line adds nothing
+    if (/^[UO]L$/.test(n.tagName)) {
+      end(); let num = n.start || 1;
+      return [...n.children].forEach(li => {
+        end(); lead = "  ".repeat(deep + (li.className === "in" ? 1 : 0)) + (n.tagName === "OL" ? num + ". " : "- ");
+        const had = lines.length; walk(li, how, deep + 1); end(); lead = "";
+        if (lines.length > had) num++;
+      });
+    }
+    const weight = n.style.fontWeight, slope = n.style.fontStyle, block = BLOCKS.test(n.tagName);
+    const own = { ...how };
+    if (/^(?:B|STRONG)$/.test(n.tagName) || weight) own.b = !weight || weight === "bold" || Number(weight) >= 600 || undefined;
+    if (/^(?:I|EM)$/.test(n.tagName) || slope) own.i = !slope || slope === "italic" || undefined;
+    if (n.tagName === "A") own.url = webAddress(n.getAttribute("href") || "") || undefined;
+    if (block) end();
+    walk(n, own, deep);
+    if (block) end();
   });
-  const off = parts.every(p => p.done || !p.words);
-  const text = parts.map(p => p.lead + (!p.words || off ? p.bare : mark + p.bare + mark)).join("\n");
-  const one = !off && parts.length === 1 ? n + parts[0].lead.length : 0;
-  swapText(box, a, b, text, caret ? at + n : a + one, caret ? at + n : a + text.length - (one && n));
+  walk(box, {}, 0); end();
+  return lines.join("\n");
 }
-function markLines(box, numbered) {
-  const v = box.value, s = box.selectionStart, e = box.selectionEnd;
-  const from = v.lastIndexOf("\n", s - 1) + 1, to = (v.indexOf("\n", Math.max(s, e - 1)) + 1 || v.length + 1) - 1;
-  const lines = v.slice(from, to).split("\n"), item = /^( *)(?:([-*•])|(\d{1,3})[.)]) +/;
-  const on = l => { const m = item.exec(l); return !!m && !!m[3] === numbered; };
-  const real = l => lines.length === 1 || l.trim() !== "", off = lines.filter(real).every(on);
-  // Carries on from a numbered line just above.
-  const above = numbered && item.exec(v.slice(v.lastIndexOf("\n", from - 2) + 1, Math.max(0, from - 1)));
-  let i = from && above && above[3] ? Number(above[3]) : 0;
-  const text = lines.map(l => {
-    if (!real(l)) return l;
-    const m = item.exec(l), pad = m ? m[1] : "", words = m ? l.slice(m[0].length) : l.trimStart();
-    return pad + (off ? "" : numbered ? ++i + ". " : "- ") + words;
-  }).join("\n");
-  const at = Math.max(from, from + text.length - (to - e));
-  swapText(box, from, to, text, s === e ? at : from, s === e ? at : from + text.length);
+// The text back as the lines and lists to edit.
+function toEdit(text) {
+  const out = []; let list = null;
+  for (const line of text ? text.split(/\r?\n/) : []) {
+    const m = ITEM.exec(line), kind = m && (m[2] ? "UL" : "OL");
+    if (!m) { const d = el("div"); d.append(...line ? inline(line, []) : [el("br")]); out.push(d); list = null; continue; }
+    if (!list || list.tagName !== kind) { list = el(kind.toLowerCase()); if (m[3]) list.start = Number(m[3]); out.push(list); }
+    const li = el("li", m[1].length > 1 ? "in" : ""); li.append(...inline(line.slice(m[0].length), [])); list.append(li);
+  }
+  return out;
 }
-function markLink(box) {
-  const v = box.value; let a = box.selectionStart, b = box.selectionEnd;
-  while (a < b && /\s/.test(v[a])) a++;
-  while (b > a && /\s/.test(v[b - 1])) b--;
-  const said = v.slice(a, b).replace(/\s*\n\s*/g, " ").replace(/[[\]]/g, ""), url = /^(?:https?:\/\/|www\.)\S+$/.test(said);
-  const words = url || !said ? "link text" : said, to = url ? said : "https://";
-  // Leaves selected whichever half still needs filling in.
-  const at = url ? a + 1 : a + words.length + 3;
-  swapText(box, a, b, `[${words}](${to})`, at, at + (url ? words : to).length);
+// A web address that's safe to link to, or "". Brackets would end the mark early.
+function webAddress(typed) {
+  const s = typed.trim().replace(/\(/g, "%28").replace(/\)/g, "%29"), full = /^[a-z][a-z\d+.-]*:(?!\d)/i.test(s) ? s : "https://" + s;
+  try { const u = new URL(full); return /^https?:$/.test(u.protocol) && /\.|^localhost$/.test(u.hostname) && WEB.test(u.href) ? u.href : ""; }
+  catch { return ""; }
 }
-const FORMATS = { bold: b => markWords(b, MARKS.bold), italic: b => markWords(b, MARKS.italic), bullets: b => markLines(b, false), numbers: b => markLines(b, true), link: markLink };
-[["dbar", "desc"], ["cbar", "ctext"]].forEach(([bar, id]) => {
-  const box = $(id);
-  $(bar).onmousedown = e => e.preventDefault();   // keeps the keyboard, and what's selected, in the box
-  $(bar).onclick = e => { const b = e.target.closest("button"); if (b) FORMATS[b.dataset.mark](box); };
+// The line the cursor is on: its text, the part before the cursor, and pick(n), which
+// selects from the nth character to the cursor.
+function caretIn(box) {
+  const sel = getSelection(); if (!sel.rangeCount) return null;
+  const at = sel.getRangeAt(0); if (!box.contains(at.endContainer)) return null;
+  const near = at.endContainer.nodeType === 1 ? at.endContainer : at.endContainer.parentElement;
+  const holder = near.closest("li,div,p"), block = box.contains(holder) ? holder : box, line = document.createRange();
+  line.selectNodeContents(block);
+  if (block === box) {                // the first line can be straight in the box, with others after it
+    let n = at.endContainer === box ? box.childNodes[Math.max(0, at.endOffset - 1)] : at.endContainer;
+    while (n && n.parentNode !== box) n = n.parentNode;
+    const edge = x => !x || /^(?:DIV|P|UL|OL|BR)$/.test(x.nodeName);
+    if (n && !edge(n)) {
+      let a = n, z = n; while (!edge(a.previousSibling)) a = a.previousSibling; while (!edge(z.nextSibling)) z = z.nextSibling;
+      line.setStartBefore(a); line.setEndAfter(z);
+    }
+  }
+  const clean = r => r.toString().replace(/\u00a0/g, " "), text = clean(line), upto = line.cloneRange(); upto.setEnd(at.endContainer, at.endOffset);
+  return {
+    block, text, before: clean(upto), alone: at.collapsed,
+    pick(n) {
+      const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let t, left = n;
+      while ((t = walk.nextNode())) {
+        if (!line.intersectsNode(t)) continue;
+        if (left <= t.length) return sel.setBaseAndExtent(t, left, at.endContainer, at.endOffset);
+        left -= t.length;
+      }
+    },
+  };
+}
+const inList = box => { const s = getSelection(), n = s.rangeCount && s.getRangeAt(0).startContainer; const li = n && (n.nodeType === 1 ? n : n.parentElement).closest("li"); return !!li && box.contains(li); };
+function makeList(box, numbered, first = 1) {
+  document.execCommand(numbered ? "insertOrderedList" : "insertUnorderedList");
+  const n = getSelection().anchorNode, li = n && (n.nodeType === 1 ? n : n.parentElement).closest("li");
+  if (numbered && first !== 1 && li && box.contains(li) && !li.previousElementSibling) li.parentElement.start = first;
+}
+const FORMATS = {
+  bold: () => document.execCommand("bold"), italic: () => document.execCommand("italic"),
+  bullets: box => makeList(box, false), numbers: box => makeList(box, true), link: box => askLink(box),
+};
+const ASKS = { bold: "bold", italic: "italic", bullets: "insertUnorderedList", numbers: "insertOrderedList" };
+document.execCommand("defaultParagraphSeparator", false, "div"); document.execCommand("styleWithCSS", false, false);
+[["dbar", "desc"], ["cbar", "ctext"]].forEach(([barId, id]) => {
+  const box = $(id), bar = $(barId), max = Number(box.dataset.max);
+  // What was put in is given back untouched until something is typed, so opening a ticket
+  // never counts as a change.
+  let raw = "", changed = false;
+  const blank = () => box.classList.toggle("blank", !box.textContent && !box.querySelector("li,div+div,br+br"));
+  Object.defineProperty(box, "value", {
+    get: () => changed ? textOf(box) : raw,
+    set(text) { raw = text; changed = false; box.replaceChildren(...toEdit(text)); blank(); },
+  });
+  box.value = "";
+  box.addEventListener("input", () => { changed = true; blank(); });
+  const paint = () => {
+    const here = document.activeElement === box;
+    bar.querySelectorAll("button").forEach(b => { const ask = ASKS[b.dataset.mark]; if (ask) b.setAttribute("aria-pressed", here && document.queryCommandState(ask)); });
+  };
+  // Firefox can leave the cursor between lines, where typing would start a new one.
+  const tuck = () => {
+    const s = getSelection(); if (!s.isCollapsed || s.anchorNode !== box) return;
+    const before = box.childNodes[s.anchorOffset - 1], after = box.childNodes[s.anchorOffset], n = before || after;
+    if (after && !/^(?:DIV|P|UL|OL)$/.test(after.nodeName)) return;      // a line of its own
+    if (!n || !/^(?:DIV|P|UL|OL)$/.test(n.nodeName)) return;
+    let to = n; while (/^(?:DIV|P|UL|OL|LI)$/.test(to.nodeName) && to.childNodes.length && !/^(?:BR|#text)$/.test((before ? to.lastChild : to.firstChild).nodeName)) to = before ? to.lastChild : to.firstChild;
+    const end = before ? to.lastChild : to.firstChild;
+    if (end && end.nodeName === "#text") s.collapse(end, before ? end.length : 0); else s.collapse(to, before && end && end.nodeName !== "BR" ? to.childNodes.length : 0);
+  };
+  document.addEventListener("selectionchange", () => { tuck(); paint(); }); box.addEventListener("input", paint);
+  bar.onmousedown = e => e.preventDefault();      // keeps the keyboard, and what's selected, in the box
+  bar.onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (document.activeElement !== box) { box.focus(); if (last && box.contains(last.startContainer)) { getSelection().removeAllRanges(); getSelection().addRange(last); } }
+    FORMATS[b.dataset.mark](box); paint();
+  };
+  let last = null;                                // where the cursor was, for using the bar with the keyboard
+  box.addEventListener("blur", () => { const s = getSelection(); last = s.rangeCount && box.contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : last; });
+  const insert = text => {
+    if (!getSelection().isCollapsed) document.execCommand("delete");
+    const room = max - box.value.length;
+    if (text.length > room) say($(id === "desc" ? "tmsg" : "cmsg"), "That was too long, so only part of it was added.", true);
+    if (room > 0 && text) document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n").slice(0, room));
+  };
+  box.addEventListener("beforeinput", e => {
+    if (e.isComposing) return;
+    // "- " or "1. " at the start of a line makes a list.
+    if (e.inputType === "insertText" && e.data === " " && !inList(box)) {
+      const c = caretIn(box), m = c && c.alone && /^(?:[-*•]|(\d{1,3})[.)])$/.exec(c.before);
+      if (m) {
+        e.preventDefault(); c.pick(0); document.execCommand("delete");
+        return makeList(box, !!m[1], Number(m[1] || 1));
+      }
+    }
+    if (/^insert(?:Text|Paragraph|LineBreak)$/.test(e.inputType) && getSelection().isCollapsed && box.value.length >= max) e.preventDefault();
+  });
+  box.addEventListener("paste", e => { e.preventDefault(); insert(e.clipboardData.getData("text/plain")); });
+  box.addEventListener("dragstart", e => e.preventDefault());
+  box.addEventListener("drop", e => { if (!e.dataTransfer.types.includes("Files")) { e.preventDefault(); box.focus(); insert(e.dataTransfer.getData("text/plain")); } });
   box.addEventListener("keydown", e => {
-    if (e.defaultPrevented || e.isComposing || box.readOnly) return;
+    if (e.defaultPrevented || e.isComposing || !box.isContentEditable) return;
+    // Backspace at the start of an item takes off its bullet or number.
+    if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey && inList(box)) {
+      const c = caretIn(box);
+      if (c.alone && !c.before) { e.preventDefault(); return FORMATS[c.block.closest("ol,ul").tagName === "OL" ? "numbers" : "bullets"](box); }
+    }
+    if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); if (box.value.length < max) document.execCommand("insertParagraph"); return; }
     const does = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && { b: "bold", i: "italic", k: "link" }[e.key.toLowerCase()];
-    if (does) { e.preventDefault(); return FORMATS[does](box); }
-    // Enter carries a list on, or ends it from an empty item.
-    if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || box.selectionStart !== box.selectionEnd) return;
-    const at = box.selectionStart, from = box.value.lastIndexOf("\n", at - 1) + 1, end = (box.value.indexOf("\n", at) + 1 || box.value.length + 1) - 1;
-    const m = /^( *)(?:([-*•])|(\d{1,3})([.)])) +/.exec(box.value.slice(from, end));
-    if (!m || at < from + m[0].length) return;
-    e.preventDefault();
-    if (from + m[0].length === end) return swapText(box, from, end, "", from, from);
-    const next = "\n" + m[1] + (m[2] || Number(m[3]) + 1 + m[4]) + " ";
-    swapText(box, at, at, next, at + next.length, at + next.length);
+    if (does) { e.preventDefault(); FORMATS[does](box); paint(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "u") e.preventDefault();       // underlining isn't kept
+  });
+  // Links open from the box too. The Link button changes one.
+  box.addEventListener("click", e => {
+    const a = e.target.closest("a"); if (!a || !box.isContentEditable || !getSelection().isCollapsed) return;
+    e.preventDefault(); const url = webAddress(a.getAttribute("href") || ""); if (url) window.open(url, "_blank", "noopener,noreferrer");
   });
 });
+$("dcap").onclick = () => $("desc").focus();
+
+// Adding, changing or removing a link. `linking` is the box and what was selected in it.
+let linking = null;
+function askLink(box) {
+  const sel = getSelection(); if (!sel.rangeCount || !box.contains(sel.anchorNode)) return;
+  let at = sel.getRangeAt(0).cloneRange();
+  const near = at.startContainer.nodeType === 1 ? at.startContainer : at.startContainer.parentElement, a = near.closest("a");
+  if (a && box.contains(a)) { at = document.createRange(); at.selectNodeContents(a); }
+  const said = at.toString().trim(), old = a && box.contains(a);
+  linking = { box, at };
+  $("wlink-title").textContent = old ? "Change link" : "Add a link"; $("wlink-ok").textContent = old ? "Save link" : "Add link";
+  $("wlink-off").hidden = !old; $("wlink-said").hidden = !!said;
+  $("wlink-words").value = ""; $("wlink-url").value = old ? a.getAttribute("href") : webAddress(/^(?:https?:\/\/|www\.)\S+$/.test(said) ? said : "");
+  say($("wlink-msg"), ""); $("linkdlg").showModal(); $(said ? "wlink-url" : "wlink-words").focus();
+}
+// Closes the window and goes back to what was selected.
+function leaveLink() {
+  const { box, at } = linking; $("linkdlg").close(); box.focus();
+  getSelection().removeAllRanges(); getSelection().addRange(at); return box;
+}
+$("wlink-cancel").onclick = () => leaveLink();
+$("linkdlg").addEventListener("cancel", e => { e.preventDefault(); leaveLink(); });
+$("wlink-off").onclick = () => { leaveLink(); document.execCommand("unlink"); };
+$("wlink-form").onsubmit = e => {
+  e.preventDefault();
+  const url = webAddress($("wlink-url").value), words = $("wlink-words").value.trim() || $("wlink-url").value.trim();
+  if (!url) { say($("wlink-msg"), "Enter a web address, such as https://example.com.", true); return $("wlink-url").focus(); }
+  const { box, at } = linking;
+  if (box.value.length + url.length + 4 + (at.collapsed ? words.length : 0) > Number(box.dataset.max)) return say($("wlink-msg"), "There isn't room to add that.", true);
+  leaveLink();
+  if (at.collapsed) { document.execCommand("insertText", false, words); const c = caretIn(box); c.pick(c.before.length - words.length); }
+  document.execCommand("createLink", false, url);
+  getSelection().collapseToEnd();
+};
 
 // --------------------------------------------------------------- checklist
 // Steps are saved as soon as they're ticked, added or reworded, like comments. The

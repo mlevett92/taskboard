@@ -1438,7 +1438,7 @@ function openEditor(t) {
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
   if (t) loadComments();
-  $("checklist").hidden = !t; $("sform").hidden = !canWrite();
+  $("checklist").hidden = !t; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
   if (t) loadSteps();
   $("files").hidden = !t; $("fadd").hidden = !canWrite();
@@ -1649,7 +1649,7 @@ function paintSteps() {
   const on = document.activeElement, row = list.contains(on) && on.closest("li"), open = list.querySelector("li:has(.sedit)");
   // The one being reworded stays as it is, so nothing typed is lost.
   list.replaceChildren(...steps.map(s => s.id !== stepOpen ? stepRow(s) : open && open.dataset.id === s.id ? open : stepForm(s)));
-  if (row) (on.isConnected ? on : stepButton(row.dataset.id, on.dataset.act) || (canWrite() ? $("stext") : $("dhead"))).focus({ preventScroll: true });
+  if (row) (on.isConnected ? on : stepButton(row.dataset.id, on.dataset.act) || (!$("sopen").hidden ? $("sopen") : !$("sform").hidden ? $("stext") : $("dhead"))).focus({ preventScroll: true });
 }
 const stepButton = (id, act) => $("slist").querySelector(`li[data-id="${id}"] [data-act="${act}"]`);
 function stepRow(s) {
@@ -1728,6 +1728,17 @@ function addStep() {
   }).finally(() => { stepAdding = null; });
   return stepAdding;
 }
+// "Add a step" is a button until it's wanted. The box stays open to add several, and
+// goes back to a button when it's left empty.
+function showAddStep(open) { $("sform").hidden = !open; $("sopen").hidden = open || !canWrite(); }
+$("sopen").onclick = () => { showAddStep(true); $("stext").focus(); };
+$("sform").addEventListener("focusout", e => {
+  if (document.hasFocus() && !$("sform").contains(e.relatedTarget) && !$("stext").value.trim() && !stepAdding) showAddStep(false);
+});
+$("sform").onkeydown = e => {
+  if (e.key !== "Escape" || e.isComposing || $("stext").value.trim()) return;
+  e.preventDefault(); e.stopPropagation(); showAddStep(false); $("sopen").focus();
+};
 $("sform").onsubmit = e => { e.preventDefault(); $("stext").focus(); addStep(); };
 
 // -------------------------------------------------------------- attachments

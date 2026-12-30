@@ -313,13 +313,14 @@
         <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
         <label><span class="cap">Description</span><textarea id="desc" rows="1" maxlength="4000" placeholder="Add a description"></textarea></label>
       </form>
-      <section id="checklist" class="stack" hidden>
+      <section id="checklist" class="panel" hidden>
         <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
         <p id="smsg" class="msg" role="status" hidden></p>
         <ul id="slist" class="slist"></ul>
-        <form id="sform" class="sadd">
-          <label><span class="sr">Add a step</span><input id="stext" maxlength="200" autocomplete="off" placeholder="Add a step"></label>
-          <button id="sadd">Add step</button>
+        <button type="button" id="sopen" class="icon">Add a step</button>
+        <form id="sform" class="sadd" hidden>
+          <label><span class="sr">Add a step</span><input id="stext" maxlength="200" autocomplete="off" placeholder="What's the next step?"></label>
+          <button id="sadd">Add</button>
         </form>
       </section>
       <section id="comments" class="stack" hidden>
@@ -345,8 +346,8 @@
           <button type="button" class="link" id="labels-edit">Edit labels</button>
         </details>
       </div>
-      <section id="files" class="stack" hidden>
-        <div class="ctop"><h2>Files</h2><button type="button" id="fadd" class="plain" title="Up to 10 MB each. You can also drop files here." aria-describedby="fhint">Add files</button></div>
+      <section id="files" class="panel" hidden>
+        <div class="ctop"><h2>Files</h2><button type="button" id="fadd" class="icon" title="Up to 10 MB each. You can also drop files here." aria-describedby="fhint">Upload</button></div>
         <span id="fhint" hidden>Up to 10 MB each</span>
         <input type="file" id="fpick" multiple hidden>
         <p id="fmsg" class="msg" role="status" hidden></p>

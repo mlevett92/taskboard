@@ -565,6 +565,8 @@ legend{padding:0;margin-bottom:5px}
 .slist{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .slist:empty{display:none}
 .slist li{display:flex;align-items:flex-start;gap:8px}
+.events .check{min-height:44px;font-weight:400}
+.events legend{padding:0;margin-bottom:4px;font-weight:600}
 .slist .check{flex:1;min-width:0;align-items:flex-start;padding:8px 0;cursor:pointer}
 .slist .check span{min-width:0;overflow-wrap:anywhere}
 .slist .check:has(:checked) span{color:var(--muted);text-decoration:line-through}

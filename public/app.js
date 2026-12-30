@@ -94,6 +94,13 @@ let needPassword = false;              // people arriving from an invitation hav
 let link = location.hash.match(LINK_ROUTE);
 let badLink = !link && /^#\/link\/|[#&](error(_code)?|access_token)=/.test(location.hash);
 if (link || badLink) history.replaceState(null, "", "#/login");
+// Coming back from Slack's page (see slack-connect). The code in the address works once, and
+// only for the person who started, so it's taken out straight away too.
+let fromSlack = null;
+{
+  const q = new URLSearchParams(location.search), state = q.get("state") || "";
+  if (state.startsWith("slack-")) { fromSlack = { state, code: q.get("code") || "" }; history.replaceState(null, "", location.pathname + "#/account/team"); }
+}
 const TITLE = document.title;
 let editing = null, boardArmed = false, dragId = null, dragCol = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
@@ -221,6 +228,7 @@ async function route(event) {
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
     boards = []; boardsLoaded = false; doing = null; board = null; tickets = []; loaded = false;
+    clearTimeout(tellTimer); slack = null; renderSlack(); say($("slack-msg"), "");
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
     showSignedOut(); return;
   }
@@ -230,6 +238,7 @@ async function route(event) {
   await enter();
   if (access.team_id) clearStrays();
   const said = recall(sessionStorage, "note"); keep(sessionStorage, "note"); if (said) note(said);
+  if (fromSlack) await finishSlack();
   const q = new URLSearchParams(location.search).get("checkout");
   if (q) { history.replaceState(null, "", location.pathname + location.hash); if (q === "success") waitForSubscription(); }
 }
@@ -450,9 +459,9 @@ async function openAccount(tab) {
     if (a.dataset.tab !== tab) return a.removeAttribute("aria-current");
     a.setAttribute("aria-current", "page"); document.title = a.textContent + " · Account settings · Kanbarn";
   });
-  say($("invite-msg"), "");
+  say($("invite-msg"), ""); say($("slack-msg"), "");
   renderAccess(); renderTeam();
-  const [, ok] = await Promise.all([loadAccess(), loadPeople()]);
+  const [, ok] = await Promise.all([loadAccess(), loadPeople(), tab === "team" && loadSlack()]);
   if (seq !== navSeq) return;
   if (!ok) note("Your team couldn't be loaded. Reload the page to try again.");
   renderTeam();
@@ -864,6 +873,7 @@ function move(id, place) {
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
+    if (to.status === "done") tellSlack();
   });
 }
 // Puts a column at a place along the board, counting from 0 without it.
@@ -899,6 +909,7 @@ function moveTicked(place) {
         if (error) throw error;
       }
     }
+    if (to.status === "done") tellSlack();
   });
   list.forEach(t => { queue[t.id] = run; });   // later changes to these tickets wait for this one
   run.then(err => {
@@ -1606,6 +1617,73 @@ function expectedRow(p) {
   return li;
 }
 const focusInvite = id => { const b = document.querySelector(`[data-invite="${id}"]`); if (b) b.focus(); };
+// -------------------------------------------------------------------- Slack
+// The address Slack gave us never comes here: my_slack() says only where updates go.
+let slack = null;
+const SLACK_STOPPED = { removed: "Kanbarn was removed from Slack, or the channel was deleted.", archived: "The channel has been archived.", blocked: "Slack's settings don't let Kanbarn post there." };
+// `quiet` leaves the box alone if nothing has changed, so a live update can't undo a first press.
+async function loadSlack(quiet) {
+  const { data, error } = await sb.rpc("my_slack");
+  if (error) offline(error);             // the box stays away, so there's no message
+  if (quiet && JSON.stringify(data) === JSON.stringify(slack)) return;
+  slack = error ? null : data; renderSlack();
+}
+function renderSlack() {
+  const owner = !!access.is_owner, s = slack || {}, on = !!s.connected, stopped = !on && !!s.problem;
+  $("slack").hidden = !slack || !owner && !on;
+  $("slack-text").textContent = on ? `Updates about this team's tickets go to ${s.channel} in ${s.workspace} on Slack. Anyone in that channel can see them, even if they aren't in this team.`
+    : stopped ? `Updates have stopped going to ${s.channel} in ${s.workspace}. ${SLACK_STOPPED[s.problem]} Connect again to choose a channel.`
+    : "Post updates about this team's tickets to a Slack channel. They give people's names and the titles of tickets and boards, but not what comments say. Anyone in the channel can see them, even if they aren't in this team.";
+  $("slack-events").hidden = !owner || !on; $("slack-events").disabled = !!access.suspended;
+  slackPicks().forEach(p => { p.checked = !!s[p.dataset.event]; });
+  $("slack-add").hidden = !owner || on; $("slack-add").textContent = stopped ? "Reconnect Slack" : "Add to Slack";
+  $("slack-test").hidden = !owner || !on;
+  $("slack-stop").hidden = !owner || !(on || stopped); $("slack-stop").textContent = "Disconnect";
+  $("slack-add").disabled = $("slack-test").disabled = $("slack-stop").disabled = !!access.suspended;
+  twoStep($("slack-stop"), "Confirm: disconnect Slack", stopSlack);
+}
+const slackPicks = () => [...document.querySelectorAll("#slack-events input")];
+slackPicks().forEach(p => {
+  p.onchange = async () => {
+    const want = Object.fromEntries(slackPicks().map(x => [x.dataset.event, x.checked]));
+    if (slack) Object.assign(slack, want);
+    const err = await attempt("slack", async () => { const { error } = await sb.rpc("set_slack", want); if (error) throw error; });
+    say($("slack-msg"), err ? teamError(err) : "Saved.", !!err);
+    if (err) await loadSlack();
+  };
+});
+$("slack-add").onclick = async () => {
+  $("slack-add").disabled = true; say($("slack-msg"), "Taking you to Slack…");
+  try { const { url } = await callFunction("slack-connect", { action: "start" }); location.href = url; }
+  catch (err) { say($("slack-msg"), err.message, true); $("slack-add").disabled = false; }
+};
+$("slack-test").onclick = async () => {
+  $("slack-test").disabled = true; say($("slack-msg"), "Sending…");
+  let text = `Sent. Check ${slack.channel} in Slack.`, bad = false;
+  try { if ((await callFunction("slack-connect", { action: "test" })).stopped) { text = "The message couldn't be sent."; bad = true; } }
+  catch (err) { text = err.message; bad = true; }
+  await Promise.all([loadAccess(), loadSlack()]); say($("slack-msg"), text, bad);
+};
+async function stopSlack() {
+  const at = slack && slack.settings_url, { error } = await sb.rpc("disconnect_slack");
+  await Promise.all([loadAccess(), loadSlack()]);
+  if (error) return say($("slack-msg"), teamError(error), true);
+  say($("slack-msg"), "Slack is disconnected, and nothing more will be sent. The Kanbarn app is still in your Slack workspace."); $("slack-title").focus();
+  // Another team may use the same workspace, so taking the app out is left to them.
+  if (/^https:\/\/[a-z0-9.-]+\.slack\.com\//.test(at || "")) { const a = el("a", null, "Remove it in Slack"); a.href = at; a.target = "_blank"; a.rel = "noopener"; $("slack-msg").append(" ", a); }
+}
+async function finishSlack() {
+  const { state, code } = fromSlack; fromSlack = null;
+  if (!access.team_id) return;
+  if (!code) return say($("slack-msg"), "Slack wasn't connected.");
+  say($("slack-msg"), "Connecting to Slack…");
+  let team, channel;
+  try { ({ team, channel } = await callFunction("slack-connect", { action: "finish", state, code })); }
+  catch (err) { return say($("slack-msg"), err.message, true); }
+  const done = `Slack is connected. Updates will go to ${channel}.`;
+  if (team !== access.team_id) return openTeam(team, done, "#/account/team");
+  await Promise.all([loadAccess(), loadSlack()]); say($("slack-msg"), done);
+}
 // ------------------------------------------------------------------ profile
 function paintLook() {
   $("look").replaceChildren(avatar({ name: typed("pname") || myself().name, colour: pickedColour("colour"), picture: picked }, "big"));
@@ -2086,7 +2164,7 @@ async function saveTicket(title, archive) {
     if (err) return whyNot(err);
     close();
     if (here() && !tickets.some(t => t.id === row.id)) { tickets.push(row); render(); }
-    if (given) sendEmails();
+    if (given) sendEmails(); else tellSlack();
     return "";
   }
   const t = tickets.find(x => x.id === id), gone = "This ticket has been deleted, or you can't change it any more. Copy anything you want to keep.";
@@ -2106,6 +2184,7 @@ async function saveTicket(title, archive) {
   if (!found) return gone;
   close();
   if (given && changed.assignee_id) sendEmails();
+  else if (changed.assignee_id || changed.status === "done") tellSlack();
   if (!here()) return "";
   Object.assign(tickets.find(x => x.id === id) || t, changed);
   if (changed.archived) {
@@ -2496,7 +2575,16 @@ async function showStorage() {
 // The database has already queued any emails; this asks the server to send them.
 // If it can't, nothing is lost for the person here, so there's no message.
 function sendEmails() {
-  if (members.length > 1) sb.functions.invoke("notify", { method: "POST", body: { team: access.team_id } }).catch(() => {});
+  clearTimeout(tellTimer);
+  if (members.length > 1 || access.slack) sb.functions.invoke("notify", { method: "POST", body: { team: access.team_id } }).catch(() => {});
+}
+
+// The same for changes that only go to Slack. It waits a moment, so that several made
+// together are one message there.
+let tellTimer = 0;
+function tellSlack() {
+  if (!access.slack) return;
+  clearTimeout(tellTimer); tellTimer = setTimeout(sendEmails, 2000);
 }
 
 // ------------------------------------------------------------- live updates
@@ -2542,6 +2630,7 @@ async function refresh() {
   // Something was saved meanwhile, so this copy may already be old.
   if (at !== writes || writing) { stale = true; if (!writing) refreshSoon(); return; }
   if (onAccount && was !== JSON.stringify([access, members, invites, expected])) renderTeam();
+  if (onAccount && !document.querySelector("[data-panel=team]").hidden) await loadSlack(true);
   if (!news) return;
   const before = JSON.stringify([boards, tickets, labels, columns, columnOrder]);
   boards = news.sums; boardsLoaded = true;

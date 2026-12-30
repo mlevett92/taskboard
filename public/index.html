@@ -293,6 +293,24 @@
           <button type="button" id="leave" class="danger plain">Leave team</button>
         </div>
       </section>
+      <!-- Everyone sees where updates go. Only the owner gets the rest -->
+      <section class="setting" id="slack" hidden>
+        <h2 id="slack-title" tabindex="-1">Slack</h2>
+        <p id="slack-text"></p>
+        <fieldset id="slack-events" class="events" hidden>
+          <legend>Tell the channel when</legend>
+          <label class="check"><input type="checkbox" data-event="assigned"><span>Someone is given a ticket</span></label>
+          <label class="check"><input type="checkbox" data-event="comment"><span>Someone comments</span></label>
+          <label class="check"><input type="checkbox" data-event="done"><span>A ticket moves to Done</span></label>
+          <label class="check"><input type="checkbox" data-event="new"><span>A ticket is added</span></label>
+        </fieldset>
+        <div class="row">
+          <button type="button" id="slack-add" class="primary" hidden>Add to Slack</button>
+          <button type="button" id="slack-test" hidden>Send a test message</button>
+          <button type="button" id="slack-stop" class="danger" hidden>Disconnect</button>
+        </div>
+        <p id="slack-msg" class="msg" role="status" hidden></p>
+      </section>
     </div>
     <div class="settings" data-panel="plan" hidden>
       <section class="setting">

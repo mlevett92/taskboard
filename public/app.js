@@ -227,7 +227,7 @@ async function route(event) {
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
-    boards = []; boardsLoaded = false; doing = null; board = null; tickets = []; loaded = false;
+    boards = []; boardsLoaded = false; renderSide(); doing = null; board = null; tickets = []; loaded = false;
     clearTimeout(tellTimer); slack = null; renderSlack(); say($("slack-msg"), "");
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
     showSignedOut(); return;
@@ -292,7 +292,21 @@ async function showRoute() {
   else await openHome((location.hash.match(TEAM_ROUTE) || [])[1]);
 }
 
-const showPage = id => ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; });
+const showPage = id => { ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; }); renderSide(); };
+// The links down the side on a wide screen: which page is open, and every board.
+function renderSide() {
+  const mark = (a, on) => { if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); };
+  mark($("boards-link"), !$("home").hidden); mark($("mine-link"), !$("mine").hidden); mark($("account-link"), !$("account").hidden);
+  const open = !$("board-view").hidden && board ? board.id : "", shown = JSON.stringify([open, boards.map(b => [b.id, b.name, b.colour])]);
+  $("side").hidden = !boards.length;
+  if ($("side-list").dataset.shown === shown) return;      // so a live update doesn't move the keyboard
+  $("side-list").dataset.shown = shown;
+  $("side-list").replaceChildren(...boards.map(b => {
+    const a = el("a"); a.href = "#/b/" + b.id; a.title = b.name;
+    a.append(el("i", tint(b)), el("span", null, b.name)); mark(a, b.id === open);
+    return a;
+  }));
+}
 const teamLink = id => "#/t/" + id;
 async function openHome(id) {
   const seq = ++navSeq;
@@ -795,7 +809,7 @@ function avatar(p, size) {
 async function loadBoards(id) {
   const { data, error } = await sb.rpc("my_boards");
   if (error) { note(offline(error) ? "Your boards couldn't be loaded. Check your connection and reload the page." : "Your boards couldn't be loaded" + OUR_SIDE); return null; }
-  boards = data; boardsLoaded = true;
+  boards = data; boardsLoaded = true; renderSide();
   if (id) {
     const found = boards.find(b => b.id === id);
     if (found && board && board.id === id) { board = found; paintBoardName(); }
@@ -1134,8 +1148,11 @@ function render() {
     const i = all.indexOf(at), k = at.status;
     const c = el("section", "col col-" + k), h = el("h2", null, at.name);
     const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
-    h.append(el("span", "count", String(list.length))); c.append(h);
-    if (at.id === "done") { const top = el("div", "ctop"); h.replaceWith(top); top.append(h, doneDots()); }
+    const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); top.append(h); c.append(top);
+    n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
+    add.type = "button"; add.title = "New ticket in " + at.name; add.setAttribute("aria-label", add.title); add.disabled = !writable; add.onclick = () => openEditor(null, at.id);
+    if (at.id === "done") top.append(doneDots());
+    top.append(add);
     // Tickets are dropped in a column, and columns to its left or right. A column is
     // dragged by its heading. On phones they're stacked, so Board settings moves them.
     const past = e => { const r = c.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }, clear = () => c.classList.remove("over", "left", "right");
@@ -1169,6 +1186,7 @@ function render() {
       const foot = el("div", "foot"); const who = el("span", "who", nameOf(t) || "Unassigned"); who.title = who.textContent;
       const person = personOf(t); if (person) foot.append(avatar(person));
       foot.append(who);
+      if (fileCount(t)) foot.append(clipOf(t));
       if (phone.matches) {
         const prev = all[i - 1], next = all[i + 1];
         const step = (text, to, cls) => {
@@ -1177,23 +1195,24 @@ function render() {
         };
         if (prev) step(k === "done" && prev.status !== "done" ? "Reopen" : "Put back", prev, "");
         if (next) step(NEXT_STEP[at.id + " " + next.id] || "Move to " + next.name, next, " next");
-      } else [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
+      } else foot.append(el("span", "moves")), [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
         const b = el("button", "move", s), to = all[i + d]; b.dataset.act = d > 0 ? "next" : "back";
         b.disabled = !to || !writable;
         if (to) { b.title = "Move to " + to.name; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to.id); }
-        foot.append(b);
+        foot.lastChild.append(b);
       });
       const meta = el("div", "meta"); {
         const num = el("span", "keyed"); if (writable) num.append(tickBox(t, paintPicked)[1]);
         num.append(el("span", "key", key(t))); meta.append(num);
       }
-      if (t.steps) meta.append(ticksOf(t));
-      if (fileCount(t)) meta.append(clipOf(t));
       meta.append(flag(t));
       card.append(meta, title);
+      if (t.description && (k === "doing" || !phone.matches)) card.append(el("p", "about", plain(t.description)));
       if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
-      if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", plain(t.description)));
-      if (dueText(t)) card.append(dueLine(t));
+      if (dueText(t) || t.steps) {
+        const line = el("div", "facts"); if (dueText(t)) line.append(dueLine(t)); if (t.steps) line.append(ticksOf(t));
+        card.append(line);
+      }
       card.append(foot); c.append(card);
     });
     if (!list.length) c.append(el("p", "empty", none));
@@ -1464,7 +1483,7 @@ async function teamAction(name, args, done) {
   if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
 }
-const homeLinks = document.querySelectorAll("#app .brand, #app .back");      // the logo and "All boards"
+const homeLinks = document.querySelectorAll("#app .brand, #app .back, #boards-link");      // the logo and "All boards"
 // The menu beside the logo: changing team, joining one and making one.
 function renderTeams() {
   const list = myTeams(), menu = $("team-menu"), many = list.length > 1;
@@ -1770,7 +1789,7 @@ $("tform").onsubmit = e => {
 };
 
 // ------------------------------------------------------------- board dialog
-function paintBoardName() { $("board-name").textContent = board.name; $("board-colour").className = tint(board); }
+function paintBoardName() { renderSide(); $("board-name").textContent = board.name; $("board-colour").className = tint(board); }
 function openBoardDialog(m) {
   boardMode = m; boardArmed = false;
   $("bdtitle").textContent = m === "new" ? "New board" : "Board settings";
@@ -2041,13 +2060,14 @@ $("title").oninput = () => fit($("title"));
 window.addEventListener("resize", fitAll);
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
-function openEditor(t) {
+// `into` is the column a new ticket goes in, if one was chosen.
+function openEditor(t, into) {
   editing = t ? t.id : null;
   $("dlg").classList.toggle("fresh", !t);   // a new ticket is a plain form in one column
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
   $("dhead").textContent = t ? key(t) : "New ticket";
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
-  const at = t ? placeOf(t) : planning ? "backlog" : "todo";
+  const at = t ? placeOf(t) : into || (planning ? "backlog" : "todo");
   $("status").replaceChildren(...places().map(p => new Option(p.name, p.id)));
   $("status").value = at;
   $("title").readOnly = !canWrite(); $("desc").contentEditable = canWrite(); $("desc").setAttribute("aria-readonly", !canWrite()); $("dbar").hidden = !canWrite();
@@ -3000,7 +3020,7 @@ async function refresh() {
   if (onAccount && !document.querySelector("[data-panel=team]").hidden) await loadSlack(true);
   if (!news) return;
   const before = JSON.stringify([boards, tickets, labels, columns, columnOrder]);
-  boards = news.sums; boardsLoaded = true;
+  boards = news.sums; boardsLoaded = true; renderSide();
   if (b) {
     const found = boards.find(x => x.id === b.id);
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }

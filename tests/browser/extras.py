@@ -80,6 +80,14 @@ with sync_playwright() as p:
     check('duplicate: but not who, when or what was said', pg.input_value('#assignee') == '' and pg.input_value('#due') == '' and pg.locator('#clist li').count() == 0 and not pg.is_visible('#save'))
     pg.click('#tclose'); check('duplicate: both are on the board', pg.locator('.card').count() == 2)
 
+    pg = start(viewport={'width': 1280, 'height': 700}); pg.evaluate('for(let i=0;i<30;i++)__fake.boards.push({...__fake.boards[0],id:"00000000-0000-4000-8000-0000000001"+(10+i),name:"Extra "+i});__fake.ping()'); until(pg, 'document.querySelectorAll("#side-list a").length==31')
+    check('side: every board is listed, with the open one marked', pg.locator('#side [aria-current=page]').all_inner_texts() == ['M'] and pg.locator('#boards-link[aria-current]').count() == 0)
+    check('side: Account stays in view with many boards, and nothing is too wide', pg.evaluate('document.querySelector("#account-link").getBoundingClientRect().bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth')); pg.screenshot(path='shot-extras-side.png')
+    pg.click('#side-list a >> nth=5'); until(pg, 'document.querySelector("#board-name").textContent=="Extra 4"'); check('side: opens a board', pg.locator('#side [aria-current=page]').inner_text() == 'Extra 4')
+    pg.click('#mine-link'); pg.wait_for_selector('#mine:visible'); check('side: marks the page that is open', pg.locator('.top [aria-current=page]').all_inner_texts() == ['My tickets']); pg.click('#boards-link'); pg.wait_for_selector('#home:visible'); check('side: and goes back to the boards', pg.get_attribute('#boards-link', 'aria-current') == 'page')
+    pg.click('#side-list a >> nth=0'); pg.wait_for_selector('.card'); pg.click('.col-review .add'); check('the plus on a column adds a ticket there', pg.input_value('#status') == 'review' and pg.inner_text('#dhead') == 'New ticket'); pg.click('#tclose')
+    for w in (390, 999, 1000): pg.set_viewport_size({'width': w, 'height': 800}); pg.wait_for_timeout(80); check(f'side: right at {w}px', pg.is_visible('#side') == (w == 1000) and pg.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+
     pg = start(viewport={'width': 390, 'height': 844}, color_scheme='dark', has_touch=True); ticket(pg); pg.locator('#clist > li').nth(0).get_by_role('button', name='Edit').click(); pg.wait_for_timeout(250)
     check('phone: the box being edited is in view', pg.evaluate('(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelector("#ctext").getBoundingClientRect())')); pg.screenshot(path='shot-extras-phone.png')
     pg.click('#cstop'); pg.click('#history summary'); pg.wait_for_timeout(150); check('phone: nothing is wider than the screen', pg.evaluate('(d=>d.scrollWidth<=d.clientWidth)(document.querySelector("#dlg"))'))

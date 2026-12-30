@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#262e37" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#23272f" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="page">
@@ -135,14 +135,18 @@
 </main>
 
 <!-- Logged in -->
-<div id="app" class="app" hidden>
+<div id="app" class="app sided" hidden>
   <header class="top">
     <a href="#/" class="brand" aria-label="Kanbarn">anbarn</a>
     <button type="button" id="team-pick" class="team-pick" popovertarget="team-menu" title="Teams"><span class="sr">Team: </span><span id="team-now"></span></button>
+    <!-- Wide screens show this header down the side, with a link to each board -->
+    <a href="#/" id="boards-link" class="side-only">All boards</a>
     <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
+    <nav id="side" class="side-only" aria-labelledby="side-title" hidden><h2 id="side-title">Boards</h2><div id="side-list"></div></nav>
     <a href="#/account" id="account-link" class="account-link"><span id="me"></span><span class="acc">Account</span></a>
   </header>
 
+  <div id="work">
   <section id="banner" class="banner" hidden>
     <p id="banner-text"></p>
     <button id="subscribe" class="primary">See plans</button>
@@ -200,19 +204,21 @@
         <a href="#/" class="back">&larr; All boards</a>
         <div class="named"><span id="board-colour"></span><h1 id="board-name"></h1></div>
       </div>
+      <nav id="views" class="tabnav" aria-label="This board">
+        <a id="on-board" href="#/" draggable="false">Board <span id="on-count" class="count"></span></a>
+        <a id="in-backlog" href="#/" draggable="false">Backlog <span id="in-count" class="count"></span></a>
+      </nav>
       <div class="row">
-        <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets">
-        <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
-        <select id="pfilter" aria-label="Filter by person" hidden><option value="">Everyone</option></select>
-        <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
         <button id="board-settings">Board settings</button>
         <button id="new" class="primary">New ticket</button>
       </div>
     </div>
-    <nav id="views" class="tabnav" aria-label="This board">
-      <a id="on-board" href="#/" draggable="false">Board <span id="on-count" class="count"></span></a>
-      <a id="in-backlog" href="#/" draggable="false">Backlog <span id="in-count" class="count"></span></a>
-    </nav>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets">
+      <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
+      <select id="pfilter" aria-label="Filter by person" hidden><option value="">Everyone</option></select>
+      <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
+    </div>
     <main id="board" class="board"></main>
     <div id="picked" role="group" aria-label="Selected tickets" hidden>
       <strong id="pick-count" role="status"></strong>
@@ -344,6 +350,7 @@
       </section>
     </div>
   </section>
+  </div>
 </div>
 
 <!-- On every page. The links come from config.js -->

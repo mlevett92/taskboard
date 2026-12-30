@@ -72,6 +72,15 @@
     stray_files: () => { const have = new Set([...S.tickets, ...S.bin.flatMap(b => b.tickets)].map(t => t.id)); S.files = S.files.filter(f => have.has(f.ticket_id)); return ok(Object.keys(S.stored).filter(p => !S.files.some(f => "team/" + f.id === p))); },
     my_storage: () => ok({ used: used(), max: plan().storage_mb * 1048576 }),
     // A board in the bin takes its tickets with it, so nothing else can see them.
+    // As in the database: all or none, and nobody is emailed.
+    import_tickets: a => {
+      if (S.failAfter != null && S.failAfter-- <= 0) return { data: null, error: err("broken", "XX000") };
+      if (a.items.length > 100) return no("Up to 100 tickets can be added at a time.");
+      if (!canEdit(a.to_board)) return { data: null, error: err("new row violates row-level security policy", "42501") };
+      const b = S.boards.find(x => x.id === a.to_board);
+      a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; nameIt(row); tidy(row); S.tickets.push(row); });
+      return ok(a.items.length);
+    },
     delete_board: a => {
       const b = S.boards.find(x => x.id === a.board); if (!b || !(owner() || b.created_by === me())) return no("That board has already been deleted, or it isn't yours to delete.");
       S.boards = S.boards.filter(x => x !== b); S.bin.unshift({ ...b, tickets: S.tickets.filter(t => t.board_id === b.id), at: now(), by: S.members.find(m => m.user_id === me()).name }); S.tickets = S.tickets.filter(t => t.board_id !== b.id); return ok(null);

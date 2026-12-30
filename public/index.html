@@ -142,7 +142,10 @@
         <h1 id="home-title">Your boards</h1>
         <p id="home-summary" class="hint"></p>
       </div>
-      <button id="new-board" class="primary">New board</button>
+      <div class="row">
+        <button type="button" id="import-open">Import from Jira</button>
+        <button id="new-board" class="primary">New board</button>
+      </div>
     </div>
     <div id="boards" class="boards"></div>
     <div id="home-empty" class="empty-home" hidden>
@@ -422,6 +425,36 @@
   </form>
 </dialog>
 
+<!-- Import from Jira: choose a file, then check where everything goes -->
+<dialog id="jdlg" aria-labelledby="jtitle">
+  <form id="jform" class="stack">
+    <strong id="jtitle" tabindex="-1" autofocus>Import from Jira</strong>
+    <div id="jstart" class="stack">
+      <ol class="how">
+        <li>In Jira, open the list of all your work and filter it to one project.</li>
+        <li>Open the Export menu and choose the CSV file with all fields.</li>
+        <li>Choose that file here. You can check everything before it's added.</li>
+      </ol>
+      <button type="button" id="jpick" class="icon primary">Choose CSV file</button>
+      <input type="file" id="jfile" accept=".csv,text/csv" hidden>
+    </div>
+    <div id="jcheck" class="stack" hidden>
+      <p id="jfound"></p>
+      <label>Add them to<select id="jboard"></select></label>
+      <label id="jname-row">Board name<input id="jname" maxlength="80"></label>
+      <fieldset><legend class="field">Where each Jira status goes</legend><div id="jstatus" class="match"></div></fieldset>
+      <label id="jsprint-row" class="check"><input type="checkbox" id="jsprint" checked><span id="jsprint-text"></span></label>
+      <fieldset id="jpeople-row"><legend class="field">Who each person is</legend><div id="jpeople" class="match"></div></fieldset>
+      <ul id="jnotes" class="hint how"></ul>
+    </div>
+    <p id="jmsg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="jcancel" class="plain">Cancel</button>
+      <button class="primary" id="jgo" hidden>Import</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Rename the team -->
 <dialog id="tdlg">
   <form id="tform" class="stack">
@@ -515,6 +548,7 @@
 <script src="config.js"></script>
 <script src="report.js"></script>
 <script src="human.js"></script>
+<script src="jira.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

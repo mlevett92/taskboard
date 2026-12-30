@@ -579,5 +579,50 @@ with sync_playwright() as p:
     pg.click('#sopen'); pg.fill('#stext','Tell Sam'); pg.screenshot(path='shot-ticket-addstep.png'); check('ticket: the right column stays inside its edge', pg.evaluate('(s=>s.scrollWidth<=s.clientWidth)(document.querySelector(".tside"))')); pg.fill('#stext','')
     check('ticket: Add comment waits until it is needed', not pg.is_visible('#cadd')); pg.focus('#ctext'); check('ticket: and shows once you start', pg.is_visible('#cadd'))
     pg.fill('#desc','Line\n'*30); check('ticket: a long description shows in full', pg.evaluate('(d=>d.scrollHeight<=d.clientHeight+2)(document.querySelector("#desc"))') and pg.is_visible('#save')); pg.screenshot(path='shot-ticket-long.png'); pg.click('#cancel'); check('ticket: Cancel asks before losing it', pg.is_visible('#sure')); b.close()
+    # import from Jira
+    def csv(rows): return ('\ufeff'+'\r\n'.join(','.join('"'+c.replace('"','""')+'"' for c in r) for r in rows)+'\r\n').encode()
+    head=['Summary','Issue key','Issue Type','Status','Project name','Priority','Assignee','Created','Due date','Labels','Labels','Description','Sprint','Status Category','Parent summary']
+    jira=[head,
+      ['Send it, then "check"','WEB-3','Task','In Development','Website','Highest','Priya','30/Dec/26 9:00 AM','30/Jan/27 12:00 AM','bug','urgent','h2. Why\nSam asked.\n\n{code:js}x{code} [the page|https://example.com]','Sprint 1','In Progress',''],
+      ['First one','WEB-1','Task','Done','Website','Low','Sam Old','','','','','','Sprint 1','Done',''],
+      ['No sprint yet','WEB-10','Sub-task','To Do','Website','Medium','','','someday','Bug','','','','To Do','Big job'],
+      ['L'*200,'WEB-2','Task','Peer Review','Website','Major','priya','','2027-03-04 00:00:00.0','','','D'*5000,'Sprint 1','In Progress',''],
+      ['','WEB-9','Task','To Do','Website','Medium','','','','','','','','To Do',''],
+      ['<img src=x onerror=alert(1)>','WEB-4','Task',"Won't Do",'Website','Lowest','','','','','','','Sprint 1','Done','']]
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':900},reduced_motion='reduce'); pg=setup(ctx,seed+'__fake.addMember("p@x.com","Priya");')
+    def home(): enter_board(); pg.click('text=All boards >> visible=true'); pg.wait_for_selector('.bcard >> visible=true')
+    home()
+    give=lambda data,name='jira.csv': pg.set_input_files('#jfile',[{'name':name,'mimeType':'text/csv','buffer':data}])
+    fields=lambda q: pg.evaluate('q=>Object.fromEntries([...document.querySelectorAll(q+" select")].map(s=>[s.dataset.value,s.selectedOptions[0].text]))',q)
+    pg.click('#import-open'); check('import: starts with what to do in Jira', pg.is_visible('#jpick') and not pg.is_visible('#jgo')); pg.screenshot(path='shot-import-start.png')
+    give(b'name,age\r\nBob,3\r\n'); msg('#jmsg','no Summary column'); give(b''); msg('#jmsg','empty'); give(b'Summary\n'); msg('#jmsg','no tickets'); check('import: a wrong file is explained, and another can be chosen', pg.is_visible('#jpick'))
+    give(('Summary\n'+'x\n'*2001).encode()); msg('#jmsg','2,001 tickets'); check('import: too many at once is refused', not pg.is_visible('#jgo'))
+    give(csv(jira)); pg.wait_for_selector('#jgo'); check('import: says what it found', pg.inner_text('#jfound')=='Found 5 tickets in Website.' and pg.input_value('#jname')=='Website')
+    check('import: guesses where each status goes', fields('#jstatus')=={'In Development':'In progress','Done':'Done','To Do':'To do','Peer Review':'Review',"Won't Do":'Done'})
+    check('import: matches people by name', fields('#jpeople')=={'Priya':'Priya','priya':'Priya','Sam Old':'Just keep the name'})
+    check('import: says what is left out', '1 row without a title' in pg.inner_text('#jnotes') and "1 due date couldn't be read" in pg.inner_text('#jnotes') and '1 To do ticket that' in pg.inner_text('#jsprint-text')); pg.screenshot(path='shot-import-check.png')
+    pg.locator('#jstatus select[data-value="Won\'t Do"]').select_option(''); check('import: a status can be left out', pg.inner_text('#jgo')=='Import 4 tickets')
+    pg.locator('#jstatus select[data-value="Won\'t Do"]').select_option('done'); n0=pg.evaluate('__fake.boards.length'); pg.click('#jgo'); pg.wait_for_selector('#board-view:not([hidden]) .card'); msg('#notice','5 tickets imported from Jira')
+    got=pg.evaluate('__fake.tickets.filter(t=>/From Jira/.test(t.description))')
+    check('import: they go on a new board, in the order they were made', pg.evaluate('__fake.boards.length')==n0+1 and pg.inner_text('#board-name')=='Website' and [t['description'].split('From Jira: ')[1] for t in got]==['WEB-1','WEB-2','WEB-3','WEB-4','WEB-10'])
+    w=got[2]; check('import: a ticket comes across whole', w['title']=='Send it, then "check"' and w['status']=='doing' and w['priority']=='Urgent' and w['assignee']=='Priya' and w['assignee_id']=='u:p@x.com' and w['due_date']=='2027-01-30' and len(w['label_ids'])==2)
+    check("import: Jira's codes are taken out of the description", w['description']=='Why\nSam asked.\n\nx the page (https://example.com)\n\nFrom Jira: WEB-3')
+    check('import: long titles and descriptions are cut to fit, title kept in full', len(got[1]['title'])==140 and len(got[1]['description'])==4000 and got[1]['description'].startswith('L'*200) and got[1]['due_date']=='2027-03-04' and got[1]['priority']=='High')
+    check('import: someone outside the team keeps their name', got[0]['assignee']=='Sam Old' and got[0]['assignee_id'] is None and got[0]['status']=='done')
+    check('import: no sprint means the backlog, and a sub-task says what it was part of', got[4]['status']=='backlog' and got[4]['description'].startswith('Part of: Big job') and got[4]['due_date'] is None)
+    check('import: labels are made once each', sorted(x.lower() for x in pg.evaluate('__fake.labels.map(l=>l.name)'))==['bug','urgent']); check('import: titles are shown as text', pg.locator('.card img').count()==0 and pg.locator('.card .title',has_text='<img').count()==1); pg.screenshot(path='shot-import-board.png')
+    pg.click('text=All boards >> visible=true'); pg.click('#import-open'); check('import: starts afresh each time', pg.is_visible('#jpick') and not pg.is_visible('#jcheck')); give(csv(jira+[['Later','WEB-11']+['']*(len(head)-2)])); pg.wait_for_selector('#jgo'); pg.select_option('#jboard',label='Website'); check('import: an existing board needs no name', not pg.is_visible('#jname')); pg.click('#jgo'); msg('#notice','1 ticket imported from Jira. 5 tickets were already on this board'); check('import: importing again adds only what is new', pg.evaluate('__fake.tickets.filter(t=>/From Jira/.test(t.description)).length')==6)
+    # it stops part way, then carries on
+    big=[['Issue key','Summary','Status','Labels']]+[[f'OPS-{i}',f'Job {i}','To Do',f'l{i%25}'] for i in range(1,251)]
+    pg.click('text=All boards >> visible=true'); pg.click('#import-open'); give('\n'.join(';'.join(r) for r in big).encode()); pg.wait_for_selector('#jgo'); check('import: semicolons work, and no sprints means no question', pg.inner_text('#jfound')=='Found 250 tickets in OPS.' and not pg.is_visible('#jsprint-row') and not pg.is_visible('#jpeople-row'))
+    pg.evaluate('__fake.failAfter=1'); n0=pg.evaluate('__fake.boards.length'); pg.click('#jgo'); msg('#jmsg','100 tickets were added'); check('import: a failure part way says so, and stays open', pg.is_visible('#jgo') and pg.is_enabled('#jgo') and pg.evaluate('__fake.boards.length')==n0+1)
+    pg.evaluate('__fake.failAfter=null'); pg.click('#jgo'); msg('#notice','150 tickets imported from Jira. 100 tickets were already'); check('import: trying again adds the rest to the same board, with no repeats', pg.evaluate('(l=>l.length==250&&new Set(l.map(t=>t.title)).size==250)(__fake.tickets.filter(t=>/OPS-/.test(t.description)))') and pg.evaluate('__fake.boards.length')==n0+1 and "5 labels didn't fit" in pg.inner_text('#notice'))
+    dates=pg.evaluate('["04/13/2027","13/04/2027","31/02/2027","Apr 13, 2027","13-Apr-2027","2027/4/13","13. Mai 2027"].map(d=>Jira.read("Summary,Due date\\nx,\\""+d+"\\"").tickets[0].due)'); check('import: dates in many styles are read, and impossible ones refused', dates==['2027-04-13','2027-04-13',None,'2027-04-13','2027-04-13','2027-04-13',None])
+    check('import: 2,000 long tickets are read quickly', pg.evaluate('(t=>{const s=performance.now();Jira.read(t);return performance.now()-s})("Summary,Description\\n"+("a,\\""+"word \\"\\"x\\"\\"\\n".repeat(400)+"\\"\\n").repeat(2000))')<3000)
+    ctx.close()
+    for name,w,h,dark in [('phone',390,844,0),('small',320,700,1),('dark',1280,900,1)]:
+        ctx=b.new_context(viewport={'width':w,'height':h},reduced_motion='reduce',color_scheme='dark' if dark else 'light'); pg=setup(ctx,seed+'__fake.addMember("p@x.com","Priya");'); home(); check(f'import: homepage buttons fit on {name}', pg.evaluate('document.documentElement.scrollWidth<=innerWidth')); pg.screenshot(path=f'shot-import-home-{name}.png')
+        pg.click('#import-open'); pg.set_input_files('#jfile',[{'name':'j.csv','mimeType':'text/csv','buffer':csv(jira)}]); pg.wait_for_selector('#jgo'); check(f'import: fits on {name}', pg.evaluate('(d=>d.scrollWidth<=d.clientWidth)(document.querySelector("#jdlg"))')); pg.screenshot(path=f'shot-import-{name}.png'); ctx.close()
+    ctx=b.new_context(viewport={'width':1280,'height':900}); pg=setup(ctx,seed+'__fake.fail=null;'); home(); pg.click('#import-open'); pg.keyboard.press('Escape'); check('import: Escape closes it', not pg.is_visible('#jdlg')); b.close()
 for n,ok in results: print('PASS' if ok else 'FAIL', n)
 print('ERRORS:', errs)

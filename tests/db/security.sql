@@ -585,4 +585,30 @@ delete from auth.users where id in ('88888888-8888-8888-8888-888888888888','7777
 reset role; reset search_path;
 select pg_temp.t('checklists: deleting the owner takes the team''s steps too', not exists(select 1 from ticket_steps));
 select pg_temp.t('checklists: the server functions can use them', has_table_privilege('service_role','public.ticket_steps','select') and has_table_privilege('service_role','public.ticket_steps','delete'));
+-- Importing from Jira: a team of two and a board, and another team's board
+reset role; insert into auth.users(id,email) values ('99999999-9999-9999-9999-999999999991','imp@x.com'),('99999999-9999-9999-9999-999999999992','mate@x.com'),('99999999-9999-9999-9999-999999999993','other@x.com');
+set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999993';
+select create_team('Others','Olu') \g /dev/null
+insert into boards(name) values ('Theirs'); select set_config('i.theirs',(select id::text from boards),false) \g /dev/null
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999991';
+select create_team('Importers','Ida') \g /dev/null
+insert into boards(name) values ('J1'); select set_config('i.b',(select id::text from boards),false) \g /dev/null
+insert into labels(board_id,name) values (current_setting('i.b')::uuid,'bug');
+reset role; insert into team_members(user_id,team_id,name,email) select '99999999-9999-9999-9999-999999999992',id,'Mo','mate@x.com' from teams where name='Importers'; set role authenticated;
+select set_config('i.n', import_tickets(current_setting('i.b')::uuid, jsonb_build_array(
+  jsonb_build_object('title','One','description','d','status','done','priority','Low','assignee','Sam Old','assignee_id',null,'due_date','2027-01-30','label_ids',(select jsonb_agg(id) from labels)),
+  jsonb_build_object('title','Two','status','backlog','priority','High','assignee_id','99999999-9999-9999-9999-999999999992')))::text, false) \g /dev/null
+select pg_temp.t('import: tickets are added in order, with everything they had', current_setting('i.n')='2' and (select string_agg(num||title||status||assignee||cardinality(label_ids),',' order by num) from tickets)='1OnedoneSam Old1,2TwobacklogMo0' and (select due_date from tickets where num=1)='2027-01-30');
+reset role; select pg_temp.t('import: nobody is emailed', not exists(select 1 from notifications where user_id='99999999-9999-9999-9999-999999999992')); set role authenticated;
+insert into tickets(board_id,title,assignee_id) values (current_setting('i.b')::uuid,'By hand','99999999-9999-9999-9999-999999999992');
+reset role; select pg_temp.t('import: but they are for tickets made afterwards', (select count(*) from notifications where user_id='99999999-9999-9999-9999-999999999992')=1); set role authenticated;
+select pg_temp.t('import: one bad ticket means none are added', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[{"title":"Fine","status":"todo","priority":"Low"},{"title":"Bad","status":"nope","priority":"Low"}]')$q$) and not exists(select 1 from tickets where title='Fine'));
+select pg_temp.t('import: 100 at a time, as a list', pg_temp.says($q$select import_tickets(current_setting('i.b')::uuid,(select jsonb_agg('{"title":"x","status":"todo","priority":"Low"}'::jsonb) from generate_series(1,101)))$q$,'Up to 100') and pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'{}')$q$));
+select pg_temp.t('import: not onto another team''s board', pg_temp.fails($q$select import_tickets(current_setting('i.theirs')::uuid,'[{"title":"Sneaky","status":"todo","priority":"Low"}]')$q$));
+select pg_temp.t('import: nor given to someone in another team', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[{"title":"x","status":"todo","priority":"Low","assignee_id":"99999999-9999-9999-9999-999999999993"}]')$q$));
+reset role; update teams set suspended_at=now() where name='Importers'; set role authenticated;
+select pg_temp.t('import: not by a suspended team', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[{"title":"x","status":"todo","priority":"Low"}]')$q$));
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.t('import: not by visitors', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[]')$q$));
+reset role; update teams set suspended_at=null where name='Importers';
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

@@ -766,6 +766,7 @@ function showDoing(b) {
 $("nclose").onclick = () => $("ndlg").close();
 function renderHome() {
   $("new-board").disabled = $("first-board").disabled = !canAddBoard();
+  $("import-open").disabled = !importInto().length && !canAddBoard();
   $("home-empty").hidden = boards.length > 0 || !boardsLoaded;
 
   $("home-title").textContent = "Your boards";
@@ -1413,6 +1414,156 @@ $("bform").onsubmit = e => {
   }
 };
 
+// -------------------------------------------------------- import from Jira
+// jira.js reads the file on this device. Only the tickets people choose to import are sent.
+const MAX_IMPORT = 2000, MAX_CSV = 30 * 1048576;
+let jira = null;          // what was read from the file, and the new board once it's been made
+let importing = false;
+const importInto = () => boards.filter(b => b.can_edit !== false);
+$("import-open").onclick = () => {
+  jira = null; $("jstart").hidden = false; $("jcheck").hidden = $("jgo").hidden = true;
+  say($("jmsg"), ""); $("jdlg").showModal();
+};
+$("jcancel").onclick = () => $("jdlg").close();
+$("jdlg").addEventListener("cancel", e => { if (importing) e.preventDefault(); });
+$("jpick").onclick = () => $("jfile").click();
+$("jfile").onchange = async () => {
+  const file = $("jfile").files[0]; $("jfile").value = "";
+  if (!file) return;
+  say($("jmsg"), "Reading the file…");
+  let got;
+  try { got = file.size > MAX_CSV ? { problem: "That file is too big. Export one project at a time from Jira." } : Jira.read(await file.text()); }
+  catch { got = { problem: "That file couldn't be read. Export it from Jira again and try once more." }; }
+  if (!got.problem && got.tickets.length > MAX_IMPORT)
+    got = { problem: `That file has ${got.tickets.length.toLocaleString("en-GB")} tickets, and up to ${MAX_IMPORT.toLocaleString("en-GB")} can be imported at a time. Filter them in Jira and export fewer.` };
+  if (!$("jdlg").open) return;
+  if (got.problem) return say($("jmsg"), got.problem, true);
+  jira = got; say($("jmsg"), ""); showImport();
+};
+// Each different value of `field`, with how many tickets have it, most used first.
+function tally(field) {
+  const n = new Map();
+  jira.tickets.forEach(t => { if (t[field]) n.set(t[field], (n.get(t[field]) || 0) + 1); });
+  return [...n].sort((a, b) => b[1] - a[1]);
+}
+function matchRow(value, n, options, pick) {
+  const row = el("label"), name = el("span", null, value), sel = el("select");
+  name.append(el("span", "hint", " " + plural(n, "ticket")));
+  options.forEach(([v, words]) => sel.add(new Option(words, v)));
+  sel.value = pick; sel.dataset.value = value; sel.onchange = paintImport;
+  row.append(name, sel);
+  return row;
+}
+function showImport() {
+  const { tickets: found, projects, skipped, badDates } = jira;
+  $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
+  $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.name, b.id)));
+  $("jname").value = (projects[0] || "From Jira").slice(0, 80);
+  $("jstatus").replaceChildren(...tally("status").map(([s, n]) => matchRow(s, n, [...COLS, ["", "Leave out"]], found.find(t => t.status === s).column)));
+  const people = tally("person");
+  $("jpeople-row").hidden = !people.length;
+  $("jpeople").replaceChildren(...people.map(([who, n]) => {
+    const same = members.find(m => m.name.trim().toLowerCase() === who.toLowerCase());
+    return matchRow(who, n, [[KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : KEEP);
+  }));
+  $("jsprint").checked = true;
+  const notes = ["Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
+  if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
+  $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
+  $("jstart").hidden = true; $("jcheck").hidden = $("jgo").hidden = false;
+  paintImport(); $("jboard").focus(); $("jdlg").scrollTop = 0;
+}
+const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
+// The tickets being brought in, with the column each goes to.
+function importList() {
+  const to = matched("jstatus");
+  return jira.tickets.filter(t => to[t.status]).map(t => ({ ...t, column: to[t.status] === "todo" && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
+}
+function paintImport() {
+  const to = matched("jstatus"), waiting = jira.tickets.filter(t => t.sprint === false && to[t.status] === "todo").length, n = importList().length;
+  $("jname-row").hidden = !!$("jboard").value; $("jname").required = !$("jboard").value;
+  // Jira shows work that isn't in a sprint in its backlog. A file with no sprints at all says nothing.
+  $("jsprint-row").hidden = !waiting || !jira.tickets.some(t => t.sprint);
+  if ($("jsprint-row").hidden) $("jsprint").checked = false;
+  $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
+  $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || importing;
+}
+$("jboard").onchange = paintImport;
+// The Jira key goes at the end of the description, which is how a second import knows
+// what's already here.
+const FROM_JIRA = /^From Jira: (\S+)$/m;
+function importRow(t, who, tags) {
+  const end = t.key ? "From Jira: " + t.key : "", top = [t.title.length > 140 && t.title, t.parent && "Part of: " + t.parent].filter(Boolean).join("\n\n").slice(0, 1000);
+  const body = [top, t.description].filter(Boolean).join("\n\n"), room = 4000 - (end ? end.length + 2 : 0);
+  const pick = who[t.person] || "";
+  return {
+    title: t.title.length > 140 ? t.title.slice(0, 139) + "…" : t.title,
+    description: [body.length > room ? body.slice(0, room - 1) + "…" : body, end].filter(Boolean).join("\n\n"),
+    status: t.column, priority: t.priority, due_date: t.due,
+    assignee: pick === KEEP ? t.person : "", assignee_id: pick && pick !== KEEP ? pick : null,
+    label_ids: t.labels.map(l => tags.get(l.toLowerCase())).filter(Boolean).slice(0, 5),
+  };
+}
+// Labels the tickets need, by name in lower case. A board can have 20, so the most used go first.
+async function importLabels(id, list) {
+  const { data, error } = await labelsOn(id);
+  if (error) throw error;
+  const tags = new Map(data.map(l => [l.name.toLowerCase(), l.id])), wanted = new Map();
+  list.forEach(t => t.labels.forEach(l => { const k = l.toLowerCase(), w = wanted.get(k) || { name: l, n: 0 }; w.n++; wanted.set(k, w); }));
+  const fresh = [...wanted].filter(([k]) => !tags.has(k)).sort((a, b) => b[1].n - a[1].n);
+  const room = Math.max(0, 20 - data.length);
+  for (const [k, { name }] of fresh.slice(0, room)) {
+    const { data: made, error: bad } = await sb.from("labels").insert({ board_id: id, name, colour: COLOURS[tags.size % COLOURS.length] }).select().single();
+    if (bad) throw bad;
+    tags.set(k, made.id);
+  }
+  return { tags, left: Math.max(0, fresh.length - room) };
+}
+$("jform").onsubmit = async e => {
+  e.preventDefault();
+  if (!jira || importing) return;
+  const list = importList(), who = matched("jpeople"), name = $("jname").value.trim();
+  if (!list.length) return;
+  if (!$("jboard").value && !name) { $("jname").value = ""; $("jname").reportValidity(); return; }
+  importing = true;
+  const fields = [...$("jform").elements], were = fields.map(f => f.disabled);
+  fields.forEach(f => { f.disabled = true; });
+  let id = $("jboard").value, added = 0, had = 0, left = 0;
+  say($("jmsg"), "Getting ready…");
+  const err = await attempt("import", async () => {
+    if (!id) {
+      const { data, error } = await sb.from("boards").insert({ name }).select().single();
+      if (error) throw error;
+      id = data.id; jira.made = data;
+    }
+    const old = await allRows(() => sb.from("tickets").select("id,num,description").eq("board_id", id).order("num", { ascending: true }));
+    if (old.error) throw old.error;
+    const here = new Set(old.data.map(t => (FROM_JIRA.exec(t.description) || [])[1]).filter(Boolean));
+    const todo = list.filter(t => !t.key || !here.has(t.key)); had = list.length - todo.length;
+    const { tags, left: over } = await importLabels(id, todo); left = over;
+    for (let i = 0; i < todo.length; i += 100) {
+      say($("jmsg"), `Adding tickets: ${i} of ${todo.length}…`);
+      const { error } = await sb.rpc("import_tickets", { to_board: id, items: todo.slice(i, i + 100).map(t => importRow(t, who, tags)) });
+      if (error) throw error;
+      added += Math.min(100, todo.length - i);
+    }
+  });
+  importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
+  if (err) {
+    // The board may have been made already, so trying again uses it.
+    if (jira.made && id === jira.made.id && !$("jboard").value) { $("jboard").add(new Option(jira.made.name, id)); $("jboard").value = id; }
+    paintImport();
+    say($("jmsg"), whyNot(err).replace("That change wasn't saved", "The import didn't finish") + (added ? ` ${plural(added, "ticket")} ${added === 1 ? "was" : "were"} added. Importing again adds the rest, except that tickets without a Jira key would be added twice.` : ""), true);
+    return;
+  }
+  carryNote = `${added ? plural(added, "ticket") + " imported from Jira." : "Nothing new to import."}`
+    + (had ? ` ${plural(had, "ticket")} ${had === 1 ? "was" : "were"} already on this board.` : "")
+    + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "");
+  $("jdlg").close(); jira = null;
+  location.hash = "#/b/" + id;
+};
+
 // ------------------------------------------------------------ ticket dialog
 // Boxes grow with what's in them, so nothing scrolls inside the ticket.
 const fit = n => { const at = $("dlg").scrollTop; n.style.height = "auto"; n.style.height = n.scrollHeight + 2 + "px"; $("dlg").scrollTop = at; };
@@ -1861,7 +2012,7 @@ document.addEventListener("drop", e => {
   e.preventDefault(); $("files").classList.remove("over");
   if ($("dlg").open) addFiles(e.dataTransfer.files);
 });
-window.addEventListener("beforeunload", e => { if (sending || saving || unsaved()) e.preventDefault(); });
+window.addEventListener("beforeunload", e => { if (sending || saving || importing || unsaved()) e.preventDefault(); });
 
 // Deletes stored files whose ticket or attachment has gone. If it can't, the next
 // person in the team to open the site does it, so there's no message.

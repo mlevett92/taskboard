@@ -1083,7 +1083,7 @@ function listPeople() {
 const matching = () => {
   const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
   return tickets.filter(t => (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
-    (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+    (!q || `${key(t)} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 };
 // A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
 const onView = t => (statusOf(t) === "backlog") === planning;
@@ -1192,7 +1192,7 @@ function render() {
       meta.append(flag(t));
       card.append(meta, title);
       if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
-      if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", t.description));
+      if (phone.matches && k === "doing" && t.description) card.append(el("p", "about", plain(t.description)));
       if (dueText(t)) card.append(dueLine(t));
       card.append(foot); c.append(card);
     });
@@ -2039,6 +2039,21 @@ const fit = n => { const at = $("dlg").scrollTop; n.style.height = "auto"; n.sty
 const fitAll = () => { if ($("dlg").open) ["title", "desc", "ctext"].forEach(id => fit($(id))); };
 ["title", "desc", "ctext"].forEach(id => { $(id).oninput = () => fit($(id)); });
 window.addEventListener("resize", fitAll);
+// A description with formatting is shown formatted, with Edit to change it. One without
+// is the same either way, so it stays in its box. It never swaps by itself while someone
+// is typing, as that would move everything below it.
+let descOpen = false;                  // whether the box is showing, not the formatted words
+function paintDesc() {
+  const fancy = hasFormat($("desc").value), box = descOpen || !fancy;
+  $("desc").hidden = !box; $("dview").hidden = box;
+  $("dbar").hidden = !box || !canWrite();
+  $("dswap").hidden = !fancy || !canWrite(); $("dswap").textContent = box ? "Preview" : "Edit description";
+  $("dview").replaceChildren(...box ? [] : formatted($("desc").value));
+}
+function openDesc() { descOpen = true; paintDesc(); fit($("desc")); $("desc").focus(); }
+$("dswap").onclick = () => { if ($("desc").hidden) return openDesc(); descOpen = false; paintDesc(); };
+$("dview").onclick = e => { if (canWrite() && !e.target.closest("a") && !String(getSelection())) openDesc(); };
+$("desc").addEventListener("input", () => { descOpen = true; paintDesc(); });
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
 function openEditor(t) {
@@ -2070,6 +2085,7 @@ function openEditor(t) {
   // The heading takes focus (autofocus in the HTML), so opening a ticket doesn't start
   // editing its title. A new ticket goes straight to the title.
   say($("tmsg"), "");
+  descOpen = false; paintDesc();
   $("dlg").showModal(); $("dlg").scrollTop = 0; fitAll();
   if (!t) $("title").focus();
   opened = formNow(); paintTicket();
@@ -2209,7 +2225,7 @@ async function loadComments() {
     const p = members.find(m => m.user_id === c.author_id), name = p ? p.name : c.author_name || "Someone who left";
     const li = el("li"), said = el("div", "said"), top = el("div");
     top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at)));
-    said.append(top, wordsWithNames(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
+    said.append(top, ...formatted(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
     li.append(avatar(p || { name, colour: "grey" }), said);
     if (c.author_id === session.user.id || access.is_owner) {
       const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " comment by " + name));
@@ -2250,9 +2266,6 @@ function splitNames(body, people) {
   let from = 0;
   for (const m of body.matchAll(find)) { const at = m.index + m[1].length; parts.push(body.slice(from, at), m[2]); from = at + m[2].length; }
   return [...parts, body.slice(from)];
-}
-function wordsWithNames(body, people) {
-  const p = el("p"); p.append(...splitNames(body, people).map((s, i) => i % 2 ? el("span", "at", s) : s)); return p;
 }
 function mentionedIn(body) {
   const said = new Set(splitNames(body, members).filter((s, i) => i % 2).map(s => s.slice(1).toLowerCase()));
@@ -2302,6 +2315,145 @@ $("ctext").addEventListener("keydown", e => {
   else if (e.key === "Escape") { whoShut = { at: whoAt, text: $("ctext").value.slice(whoAt, $("ctext").selectionStart) }; closeWho(); }
   else return;
   e.preventDefault(); e.stopPropagation();
+});
+
+// -------------------------------------------------------------- formatting
+// Descriptions and comments are stored as the words with a few marks in them: **bold**,
+// _italic_, [words](https://address), and lines starting "- " or "1. ". Anything else is
+// shown as it was typed. Marks inside a word don't count, so file_names_like_this are safe.
+const MARKS = {
+  bold: ["**", /(?<![\p{L}\p{N}*])\*\*(?![\s*])(.+?)(?<![\s*])\*\*(?![\p{L}\p{N}*])/gu],
+  italic: ["_", /(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])/gu],
+};
+// Only web addresses can be links, so a link can't run anything.
+const LINK = /\[([^[\]\n]+)\]\(((?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/u;
+// Whichever comes first: bold, italic, a link, or a bare address, which is left alone.
+const INLINE = new RegExp([MARKS.bold[1].source, MARKS.italic[1].source, LINK.source, "https?:\\/\\/\\S+"].join("|"), "gu");
+const ITEM = /^( *)(?:([-*•])|(\d{1,3})[.)]) +(?=\S)/;
+function inline(text, people) {
+  const out = [], words = s => out.push(...splitNames(s, people).map((w, i) => i % 2 ? el("span", "at", w) : w).filter(w => w !== ""));
+  let from = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const [all, bold, italic, label, url] = m;
+    if (!bold && !italic && !url) continue;
+    words(text.slice(from, m.index)); from = m.index + all.length;
+    const n = el(bold ? "b" : italic ? "em" : "a"); n.append(...inline(bold || italic || label, people));
+    if (url) { n.href = url.startsWith("www.") ? "https://" + url : url; n.title = n.href; n.target = "_blank"; n.rel = "noopener noreferrer"; }
+    out.push(n);
+  }
+  words(text.slice(from));
+  return out;
+}
+// The words as paragraphs and lists, built from text only.
+function formatted(text, people = []) {
+  const out = []; let lines = [], list = null;
+  const flush = () => {
+    const said = lines.join("\n").replace(/^\n+|\s+$/g, ""); lines = [];
+    if (said) { const p = el("p"); p.append(...inline(said, people)); out.push(p); }
+  };
+  for (const line of text.split(/\r?\n/)) {
+    const m = ITEM.exec(line);
+    if (!m) { list = null; lines.push(line); continue; }
+    const kind = m[2] ? "UL" : "OL";
+    flush();
+    if (!list || list.tagName !== kind) { list = el(kind.toLowerCase()); if (m[3]) list.start = Number(m[3]); out.push(list); }
+    const li = el("li", m[1].length > 1 ? "in" : ""); li.append(...inline(line.slice(m[0].length), people)); list.append(li);
+  }
+  flush();
+  return out;
+}
+const hasFormat = text => text.split(/\r?\n/).some(l => ITEM.test(l)) || [...text.matchAll(INLINE)].some(m => m[1] || m[2] || m[4]);
+// The same words without the marks, for searching and for the cards.
+const plain = text => /[*_[]/.test(text || "") ? text.replace(INLINE, (all, bold, italic, label, url) =>
+  bold || italic ? plain(bold || italic) : url ? `${plain(label)} (${url})` : all) : text || "";
+
+// Changes part of a box and selects from `a` to `b`. insertText keeps the browser's undo.
+function swapText(box, from, to, text, a, b) {
+  if (box.value.length - (to - from) + text.length > box.maxLength) return say($(box.id === "desc" ? "tmsg" : "cmsg"), "There isn't room to add that.", true);
+  box.focus(); box.setSelectionRange(from, to);
+  if (from !== to || text) {
+    const want = box.value.slice(0, from) + text + box.value.slice(to);
+    document.execCommand(text ? "insertText" : "delete", false, text);
+    if (box.value !== want) { box.value = want; box.dispatchEvent(new Event("input", { bubbles: true })); }
+  }
+  box.setSelectionRange(a, b);
+}
+function markWords(box, [mark, find]) {
+  const v = box.value, n = mark.length, letter = i => /[\p{L}\p{N}]/u.test(v[i] || "");
+  let a = box.selectionStart, b = box.selectionEnd; const caret = a === b, at = a;
+  while (a < b && /\s/.test(v[a])) a++;
+  while (b > a && /\s/.test(v[b - 1])) b--;
+  // Part of a word means all of it.
+  if (a === b ? letter(a - 1) || letter(a) : letter(a)) while (letter(a - 1)) a--;
+  if (a === b ? letter(b) : letter(b - 1)) while (letter(b)) b++;
+  const start = v.lastIndexOf("\n", a - 1) + 1, end = (v.indexOf("\n", b) + 1 || v.length + 1) - 1;
+  const runs = [...v.slice(start, end).matchAll(find)].map(m => [start + m.index, start + m.index + m[0].length]);
+  if (caret) {
+    if (runs.some(r => at === r[1] - n)) return box.setSelectionRange(at + n, at + n);      // the end of it, so carry on without
+    if (v.slice(at - n, at) === mark && v.slice(at, at + n) === mark) return swapText(box, at - n, at + n, "", at - n, at - n);
+  }
+  const run = runs.find(r => r[0] <= a && r[1] >= b);
+  if (run) {
+    const back = i => Math.min(Math.max(i - n, run[0]), run[1] - 2 * n);
+    return swapText(box, run[0], run[1], v.slice(run[0] + n, run[1] - n), back(caret ? at : a), back(caret ? at : b));
+  }
+  if (a === b) return swapText(box, a, a, mark + mark, a + n, a + n);
+  // Marks can't run over a line, so each line gets its own, after its bullet or number.
+  const parts = v.slice(a, b).split("\n").map((line, i) => {
+    const lead = ((!i && a !== start ? null : ITEM.exec(line)) || /^\s*/.exec(line))[0], words = line.slice(lead.length).trimEnd();
+    return { lead, words, bare: words.replace(find, "$1"), done: words !== "" && words.replace(find, "") === "" };
+  });
+  const off = parts.every(p => p.done || !p.words);
+  const text = parts.map(p => p.lead + (!p.words || off ? p.bare : mark + p.bare + mark)).join("\n");
+  const one = !off && parts.length === 1 ? n + parts[0].lead.length : 0;
+  swapText(box, a, b, text, caret ? at + n : a + one, caret ? at + n : a + text.length - (one && n));
+}
+function markLines(box, numbered) {
+  const v = box.value, s = box.selectionStart, e = box.selectionEnd;
+  const from = v.lastIndexOf("\n", s - 1) + 1, to = (v.indexOf("\n", Math.max(s, e - 1)) + 1 || v.length + 1) - 1;
+  const lines = v.slice(from, to).split("\n"), item = /^( *)(?:([-*•])|(\d{1,3})[.)]) +/;
+  const on = l => { const m = item.exec(l); return !!m && !!m[3] === numbered; };
+  const real = l => lines.length === 1 || l.trim() !== "", off = lines.filter(real).every(on);
+  // Carries on from a numbered line just above.
+  const above = numbered && item.exec(v.slice(v.lastIndexOf("\n", from - 2) + 1, Math.max(0, from - 1)));
+  let i = from && above && above[3] ? Number(above[3]) : 0;
+  const text = lines.map(l => {
+    if (!real(l)) return l;
+    const m = item.exec(l), pad = m ? m[1] : "", words = m ? l.slice(m[0].length) : l.trimStart();
+    return pad + (off ? "" : numbered ? ++i + ". " : "- ") + words;
+  }).join("\n");
+  const at = Math.max(from, from + text.length - (to - e));
+  swapText(box, from, to, text, s === e ? at : from, s === e ? at : from + text.length);
+}
+function markLink(box) {
+  const v = box.value; let a = box.selectionStart, b = box.selectionEnd;
+  while (a < b && /\s/.test(v[a])) a++;
+  while (b > a && /\s/.test(v[b - 1])) b--;
+  const said = v.slice(a, b).replace(/\s*\n\s*/g, " ").replace(/[[\]]/g, ""), url = /^(?:https?:\/\/|www\.)\S+$/.test(said);
+  const words = url || !said ? "link text" : said, to = url ? said : "https://";
+  // Leaves selected whichever half still needs filling in.
+  const at = url ? a + 1 : a + words.length + 3;
+  swapText(box, a, b, `[${words}](${to})`, at, at + (url ? words : to).length);
+}
+const FORMATS = { bold: b => markWords(b, MARKS.bold), italic: b => markWords(b, MARKS.italic), bullets: b => markLines(b, false), numbers: b => markLines(b, true), link: markLink };
+[["dbar", "desc"], ["cbar", "ctext"]].forEach(([bar, id]) => {
+  const box = $(id);
+  $(bar).onmousedown = e => e.preventDefault();   // keeps the keyboard, and what's selected, in the box
+  $(bar).onclick = e => { const b = e.target.closest("button"); if (b) FORMATS[b.dataset.mark](box); };
+  box.addEventListener("keydown", e => {
+    if (e.defaultPrevented || e.isComposing || box.readOnly) return;
+    const does = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && { b: "bold", i: "italic", k: "link" }[e.key.toLowerCase()];
+    if (does) { e.preventDefault(); return FORMATS[does](box); }
+    // Enter carries a list on, or ends it from an empty item.
+    if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || box.selectionStart !== box.selectionEnd) return;
+    const at = box.selectionStart, from = box.value.lastIndexOf("\n", at - 1) + 1, end = (box.value.indexOf("\n", at) + 1 || box.value.length + 1) - 1;
+    const m = /^( *)(?:([-*•])|(\d{1,3})([.)])) +/.exec(box.value.slice(from, end));
+    if (!m || at < from + m[0].length) return;
+    e.preventDefault();
+    if (from + m[0].length === end) return swapText(box, from, end, "", from, from);
+    const next = "\n" + m[1] + (m[2] || Number(m[3]) + 1 + m[4]) + " ";
+    swapText(box, at, at, next, at + next.length, at + next.length);
+  });
 });
 
 // --------------------------------------------------------------- checklist

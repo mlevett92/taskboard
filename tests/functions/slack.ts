@@ -143,5 +143,11 @@ const mail = { id: "n", kind: "owner", actor_name: "Ann", body: "", team_members
 await test("emails still go when Slack fails, or its migration hasn't been run", async () => {
   waiting = [mail]; claimError = true; const a = await call("notify"); waiting = [mail]; claimError = false; claims = [team(update("done", [ticket(1)]))]; answer = () => { throw new Error("no"); }; const b = await call("notify"); return a.sent === 1 && b.sent === 1 && emails.length === 2;
 });
+await test("a comment's formatting marks are left out of its email, and a link shows where it goes", async () => {
+  claims = []; answer = () => reply("ok");
+  waiting = [{ ...mail, kind: "comment", body: "**Big _job_** <b>\n- see [the page](https://x.com/a_(b)) my_file_name 2**3", tickets: { ...ticket(1), num: 1, title: "Job", board_id: "b", boards: { name: "Work" } } }];
+  await call("notify"); const sent = JSON.stringify(emails.at(-1));
+  return sent.includes("Big job <b>\\n- see the page (https://x.com/a_(b)) my_file_name 2**3") && sent.includes("Big job &lt;b&gt;") && !sent.includes('href=\\"https://x.com');
+});
 await test("every request was one the stand-ins know", () => { if (unknown.length) console.log(unknown); return !unknown.length; });
 Deno.exit(failed ? 1 : 0);

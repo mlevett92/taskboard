@@ -2,7 +2,7 @@
 // their Slack channels. The database decides what's sent (see queue_email and queue_slack
 // in schema.sql). The website calls this after someone assigns a ticket, comments,
 // mentions someone or hands over the team, and with Slack, adds or finishes a ticket too.
-import { esc, layout, para, ticketBox } from "../_shared/email.ts";
+import { esc, layout, para, ticketBox, plain } from "../_shared/email.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
 import { sendSlack } from "../_shared/slack.ts";
 
@@ -17,6 +17,7 @@ type Waiting = {
 };
 
 function email(n: Waiting) {
+  const said = plain(n.body);
   const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
   const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
     : n.kind === "mention" ? `${n.actor_name} mentioned you on ${ticket}`
@@ -27,7 +28,7 @@ function email(n: Waiting) {
   const lines = [`Hello ${n.team_members.name},`, ""];
   if (t) {
     lines.push(`${n.actor_name} ${did} on ${t.boards.name}:`, "", ticket!);
-    if (n.body) lines.push("", n.body);
+    if (said) lines.push("", said);
     lines.push("", `Open the ticket: ${siteUrl}/#/b/${t.board_id}/${t.num}`);
   } else {
     lines.push(`${n.actor_name} has made you the owner of ${n.teams.name}. You can now add and remove people and manage its plan.`,
@@ -38,8 +39,8 @@ function email(n: Waiting) {
   const who = `<strong>${esc(n.actor_name)}</strong>`, off = (words: string) => `<a href="${siteUrl}/#/account/profile" style="color:#55616f">${words}</a>`;
   const html = t
     ? layout({
-      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned" : "New comment", preview: n.body || ticket!,
-      body: para(`${who} ${did} on ${esc(t.boards.name)}:`) + ticketBox(ticket!, n.body),
+      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned" : "New comment", preview: said || ticket!,
+      body: para(`${who} ${did} on ${esc(t.boards.name)}:`) + ticketBox(ticket!, said),
       button: "Open the ticket", url: `${siteUrl}/#/b/${t.board_id}/${t.num}`,
       foot: `Don't want these? ${off("Turn off emails about tickets and comments")}.`,
     })

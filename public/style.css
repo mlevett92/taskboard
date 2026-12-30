@@ -57,7 +57,7 @@ button:disabled{opacity:.45;cursor:default}
 .doc li{margin-bottom:6px}
 .doc a{color:inherit}
 label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted);min-width:0}
-label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
+label>input,label>select,label>textarea,.field>textarea{font-size:15px;font-weight:400;width:100%}
 
 /* The homepage for people who aren't logged in. Greener than the app: a pale green
    welcome, green buttons and a dark green band at the end. */
@@ -503,6 +503,28 @@ dialog p{margin:0}
 .tfoot{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 24px;background:var(--card);border-top:1px solid var(--line)}
 .tfoot .msg{flex:1}
 #cform .row{margin-top:8px}
+/* The format buttons, and formatted words. A description's are level with its label */
+.fbar{display:flex;gap:2px}
+.fbar button{display:grid;place-items:center;width:34px;min-height:34px;padding:0;background:none;border-color:transparent;color:var(--muted);font-size:16px;font-weight:700}
+@media (hover:hover){.fbar button:enabled:hover{color:var(--fg)}}
+.fbar [data-mark=italic]{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:400;font-size:18px}
+.fbar :is([data-mark=bullets],[data-mark=numbers],[data-mark=link])::before{content:"";width:19px;height:19px;background:currentColor;mask:var(--icon) center/contain no-repeat;-webkit-mask:var(--icon) center/contain no-repeat}
+.fbar [data-mark=bullets]{--icon:url("bullets.svg")}
+.fbar [data-mark=numbers]{--icon:url("numbers.svg")}
+.fbar [data-mark=link]{--icon:url("link.svg")}
+.dfield{grid-template-columns:auto minmax(0,1fr);align-items:center}
+.dfield>:is(#desc,#dview){grid-column:1/-1;grid-row:2}
+.dtools{grid-row:1;grid-column:2;display:flex;align-items:center;justify-content:flex-end;gap:10px;min-height:34px}
+#dswap{min-height:34px;font-size:14px;color:var(--fg)}
+#dview{border:1px solid var(--field);border-radius:6px;padding:7px 12px;color:var(--fg);font-size:15px;font-weight:400}
+.words,.said{display:grid;gap:6px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr);align-content:start}
+.said{gap:4px}
+.words p{white-space:pre-wrap}
+:is(.words,.said) :is(ul,ol){display:block;margin:0;padding-left:26px}
+:is(.words,.said) li{display:list-item}
+:is(.words,.said) li.in{margin-left:20px}
+:is(.words,.said) a{color:inherit;text-decoration:underline}
+@media (pointer:coarse),(max-width:600px){.fbar button{width:38px;min-height:44px}#dswap{min-height:44px}}
 #names{list-style:none;margin:6px 0 0;scroll-margin-bottom:8px;padding:4px;max-height:212px;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
 #names li{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 10px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
 #names [aria-selected=true]{background:var(--lane)}
@@ -548,7 +570,7 @@ legend{padding:0;margin-bottom:5px}
 .check input{flex:none;width:20px;height:20px;min-height:0;margin:0;accent-color:var(--primary)}
 .clist{list-style:none;margin:0!important;padding:0!important;display:grid;gap:16px!important}
 .clist:empty{display:none}
-.clist li{display:flex;gap:10px}
+.clist>li{display:flex;gap:10px}
 .clist .avatar{width:30px;height:30px;margin-top:2px}
 .said{flex:1;min-width:0}
 .said .by{font-size:inherit}

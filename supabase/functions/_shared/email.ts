@@ -7,6 +7,12 @@
 export const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+// A comment without its formatting marks (see MARKS in public/app.js, and change both
+// together). Links stay as words and an address, so a comment can't disguise where one goes.
+const FORMAT = /(?<![\p{L}\p{N}*])\*\*(?![\s*])(.+?)(?<![\s*])\*\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])|\[([^[\]\n]+)\]\(((?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|https?:\/\/\S+/gu;
+export const plain = (text: string): string =>
+  text.replace(FORMAT, (all, bold, italic, label, url) => bold || italic ? plain(bold || italic) : url ? `${plain(label)} (${url})` : all);
+
 const FONT = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 export const para = (html: string) => `<p style="margin:0 0 16px;${FONT};font-size:16px;line-height:24px;color:#1c2530">${html}</p>`;
 // A ticket, with what was said about it if there's anything.

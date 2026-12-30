@@ -367,7 +367,16 @@
     <div class="tmain">
       <form id="form" class="stack">
         <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
-        <label><span class="cap">Description</span><textarea id="desc" rows="1" maxlength="4000" placeholder="Add a description"></textarea></label>
+        <!-- The buttons come after the box, so Tab goes from the title to the description. CSS puts them above it -->
+        <div class="field dfield">
+          <label for="desc" class="cap">Description</label>
+          <textarea id="desc" rows="1" maxlength="4000" placeholder="Add a description"></textarea>
+          <div id="dview" class="words" hidden></div>
+          <div class="dtools">
+            <div id="dbar" class="fbar" role="group" aria-label="Format the description"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div>
+            <button type="button" id="dswap" class="link" hidden></button>
+          </div>
+        </div>
       </form>
       <section id="checklist" class="panel" hidden>
         <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
@@ -386,7 +395,7 @@
         <form id="cform">
           <label><span class="sr">Add a comment</span><textarea id="ctext" rows="1" maxlength="2000" placeholder="Write a comment, or @ to mention" aria-autocomplete="list" aria-controls="names"></textarea></label>
           <ul id="names" role="listbox" aria-label="Mention someone" hidden></ul>
-          <div class="row end"><button id="cadd">Add comment</button></div>
+          <div class="row end"><div id="cbar" class="fbar first" role="group" aria-label="Format the comment"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div><button id="cadd">Add comment</button></div>
         </form>
       </section>
     </div>

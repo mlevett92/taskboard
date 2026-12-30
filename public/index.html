@@ -29,9 +29,9 @@
     <div class="row"><a class="btn primary" id="front-up" href="#/signup">Create a free account</a><a class="btn" href="#/login">Log in</a></div>
     <!-- An example of the app, only for show. It has its own class names, so nothing that looks for the real board finds it -->
     <div class="demo" aria-hidden="true">
-      <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">All boards</span><span class="dmine">My tickets</span><small>Boards</small><span class="on"><i class="p-purple"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
+      <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">All boards</span><span class="dmine">My tickets</span><small>Boards</small><span class="on"><i class="p-green"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
       <div class="dwork">
-        <div class="dhead"><strong><i class="p-purple"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><b>+ New ticket</b></div>
+        <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><b>+ New ticket</b></div>
         <div class="dcols">
           <div class="col-todo"><b>To do<small>2</small></b>
             <div><p><small>TKT-014</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
@@ -149,6 +149,7 @@
     <a href="#/" id="boards-link" class="side-only">All boards</a>
     <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
     <nav id="side" class="side-only" aria-labelledby="side-title" hidden><h2 id="side-title">Boards</h2><div id="side-list"></div></nav>
+    <button type="button" id="side-bin" class="side-only" hidden></button>
     <a href="#/account" id="account-link" class="account-link"><span id="me"></span><span class="acc">Account</span></a>
   </header>
 
@@ -257,6 +258,12 @@
           <div class="id"><strong id="account-name"></strong><span id="who" class="hint"></span></div>
         </div>
         <button type="button" id="profile" hidden>Edit profile</button>
+      </section>
+      <section class="setting">
+        <h2 id="mains-title">Main colour</h2>
+        <p>For buttons and whatever is selected. Only you see it, on every device you log in on.</p>
+        <div id="mains" class="colours" role="radiogroup" aria-labelledby="mains-title"></div>
+        <p id="mains-msg" class="msg" role="status" hidden></p>
       </section>
       <section class="setting" id="install">
         <h2>Add Kanbarn to your phone</h2>

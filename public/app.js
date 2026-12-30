@@ -150,9 +150,9 @@ const niceError = e => {
 };
 
 const tint = thing => "p-" + (COLOURS.includes(thing.colour) ? thing.colour : "grey");
-function colourChoices(box, name, onchange) {
-  COLOURS.forEach(c => {
-    const pick = el("input"), label = el("label", "p-" + c);
+function colourChoices(box, name, onchange, list = COLOURS) {
+  list.forEach(c => {
+    const pick = el("input"), label = el("label", list === COLOURS ? "p-" + c : ""); if (list !== COLOURS) label.dataset.main = c;
     pick.type = "radio"; pick.name = name; pick.value = c; pick.onchange = onchange;
     label.title = c[0].toUpperCase() + c.slice(1); pick.setAttribute("aria-label", label.title);
     label.append(pick); box.append(label);
@@ -160,6 +160,30 @@ function colourChoices(box, name, onchange) {
 }
 const pickColour = (name, c) => { document.querySelector(`input[name=${name}][value="${COLOURS.includes(c) ? c : "grey"}"]`).checked = true; };
 const pickedColour = name => document.querySelector(`input[name=${name}]:checked`).value;
+
+// ----------------------------------------------------------------- main colour
+// Each person's own, kept with their login (user_metadata) so it's the same on every device
+// and in every team. Red isn't offered, because it means deleting. People can write anything
+// there, so only a name in this list is used. style.css has the colours.
+const MAINS = ["green", "teal", "blue", "purple", "pink", "orange", "grey"];
+const mainColour = () => { const c = session && (session.user.user_metadata || {}).main_colour; return MAINS.includes(c) ? c : MAINS[0]; };
+function paintMain(c = mainColour()) {
+  document.documentElement.dataset.main = c;
+  document.querySelector(`input[name=main][value=${c}]`).checked = true;
+}
+let mainTry = 0;
+function pickMain() {
+  const c = pickedColour("main"), at = ++mainTry;
+  paintMain(c); say($("mains-msg"), "");
+  attempt("main", async () => {
+    if (at !== mainTry || !session) return;              // they've picked another since
+    const user = session.user, { error } = await sb.auth.updateUser({ data: { main_colour: c } });
+    if (error) throw error;
+    user.user_metadata = { ...user.user_metadata, main_colour: c };
+    if (session && session.user.id === user.id) session.user.user_metadata = user.user_metadata;
+    if (at === mainTry) say($("mains-msg"), "Saved.");
+  }).then(err => { if (err && at === mainTry) { offline(err); paintMain(); say($("mains-msg"), "Your colour wasn't saved. Please try again.", true); } });
+}
 
 // ------------------------------------------------------------- which team is open
 // Each tab keeps its own, so two can be open side by side. A new tab starts on the last
@@ -189,6 +213,7 @@ async function start() {
   PRI.forEach(p => { $("filter").add(new Option(p, p)); $("priority").add(new Option(p, p)); });
   colourChoices($("colours"), "colour", paintLook);
   colourChoices($("bcolours"), "bcolour", null);
+  colourChoices($("mains"), "main", pickMain, MAINS);
 
   if (!window.supabase || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("YOUR-PROJECT")) {
     show("boot");
@@ -221,12 +246,12 @@ async function route(event) {
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
-    inAs = null; teamId = ""; asks = [];
+    inAs = null; teamId = ""; asks = []; mainTry++; paintMain(); say($("mains-msg"), "");
     keep(sessionStorage, "team"); keep(localStorage, "team"); $("asks").replaceChildren();
     access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
-    $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
+    $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
     boards = []; boardsLoaded = false; renderSide(); doing = null; board = null; tickets = []; loaded = false;
     clearTimeout(tellTimer); slack = null; renderSlack(); say($("slack-msg"), "");
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
@@ -234,7 +259,7 @@ async function route(event) {
   }
   if (LOGIN_ROUTE.test(location.hash)) history.replaceState(null, "", "#/");
   $("who").textContent = session.user.email || "";
-  inAs = session.user.id;
+  inAs = session.user.id; paintMain();
   await enter();
   if (access.team_id) clearStrays();
   const said = recall(sessionStorage, "note"); keep(sessionStorage, "note"); if (said) note(said);
@@ -290,6 +315,7 @@ async function showRoute() {
   else if (TAB_ROUTE.test(location.hash)) await openAccount(location.hash.match(TAB_ROUTE)[1] || "profile");
   else if (location.hash === "#/mine") await openMine();
   else await openHome((location.hash.match(TEAM_ROUTE) || [])[1]);
+  if (session && access.team_id && !binAsked) loadBin();     // the homepage has already asked
 }
 
 const showPage = id => { ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; }); renderSide(); };
@@ -996,13 +1022,14 @@ function renderHome() {
 }
 
 // ------------------------------------------------------------ deleted boards
-let bin = [];
+let bin = [], binAsked = false;
 // If it can't be loaded the link stays away, so there's no message.
 async function loadBin() {
   const { data, error } = await sb.rpc("my_bin");
   bin = error ? [] : data;
-  $("bin-open").hidden = !bin.length;
-  $("bin-open").textContent = `Deleted boards (${bin.length})`;
+  binAsked = true;
+  // It's in the side bar on a wide screen, and under the boards on a narrow one.
+  [$("bin-open"), $("side-bin")].forEach(b => { b.hidden = !bin.length; b.textContent = `Deleted boards (${bin.length})`; });
   return !error;
 }
 function renderBin() {
@@ -1031,7 +1058,7 @@ async function binAction(name, b, done) {
   if (!$("home").hidden) renderHome();
   renderBin(); say($("rmsg"), done); $("rtitle").focus();
 }
-$("bin-open").onclick = () => { say($("rmsg"), ""); renderBin(); $("rdlg").showModal(); };
+$("bin-open").onclick = $("side-bin").onclick = () => { say($("rmsg"), ""); renderBin(); $("rdlg").showModal(); };
 $("rclose").onclick = () => $("rdlg").close();
 
 // -------------------------------------------------------------------- board
@@ -3020,6 +3047,7 @@ async function refresh() {
   if (onAccount && !document.querySelector("[data-panel=team]").hidden) await loadSlack(true);
   if (!news) return;
   const before = JSON.stringify([boards, tickets, labels, columns, columnOrder]);
+  if (!onHome && boards.length !== news.sums.length) loadBin();     // one was deleted or put back
   boards = news.sums; boardsLoaded = true; renderSide();
   if (b) {
     const found = boards.find(x => x.id === b.id);

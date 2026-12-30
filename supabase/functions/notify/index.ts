@@ -1,4 +1,4 @@
-// Sends the emails waiting for the caller's team, through Resend. The database
+// Sends the emails waiting for the caller's teams, through Resend. The database
 // decides who gets one (see queue_email in schema.sql). The website calls this
 // after someone assigns a ticket, comments, or hands over the team.
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
@@ -39,15 +39,15 @@ Deno.serve(async (req) => {
     if (!user) return json({ error: "Please sign in again." }, 401);
     if (!key || !from || !siteUrl) return json({ error: "Emails aren't set up yet." }, 503);
 
-    const { data: me, error: meError } = await admin.from("team_members").select("team_id").eq("user_id", user.id).maybeSingle();
-    if (meError) throw meError;
-    if (!me) return json({ sent: 0 });
+    const { data: mine, error: mineError } = await admin.from("team_members").select("team_id").eq("user_id", user.id);
+    if (mineError) throw mineError;
+    if (!mine.length) return json({ sent: 0 });
 
     // Claim them first, so two calls at once can't send the same email twice.
     // Anything over a day old is too late to be useful.
     const { data, error } = await admin.from("notifications")
       .update({ sent_at: new Date().toISOString() })
-      .eq("team_id", me.team_id).is("sent_at", null)
+      .in("team_id", mine.map((m) => m.team_id)).is("sent_at", null)
       .gt("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
       .select("id,kind,actor_name,body,team_members(name,email,email_me),teams(name),tickets(num,title,board_id,boards(name))");
     if (error) throw error;

@@ -45,8 +45,8 @@ check('the library is the file we checked', hashlib.sha256(open(ROOT + '/vendor/
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
     page = browser.new_page()
-    asked, problems = [], []
-    page.on('request', lambda r: asked.append(r.url))
+    asked, problems, named = [], [], []
+    page.on('request', lambda r: (asked.append(r.url), named.append((r.url, r.headers.get('x-team'))) if r.method != 'OPTIONS' else None))
     page.on('pageerror', lambda e: problems.append(str(e)))
     page.on('console', lambda m: problems.append(m.text) if 'Content Security Policy' in m.text else None)
     page.route('**/config.js', lambda r: r.fulfill(body='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};', content_type='application/javascript'))
@@ -55,6 +55,8 @@ with sync_playwright() as p:
     page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit')
     page.wait_for_selector('.bcard'); check('signing in shows the boards', 'Work' in page.inner_text('#boards'))
     page.click('.bcard h2 a'); page.wait_for_selector('#board .card'); check('a board opens with its tickets', 'First ticket' in page.inner_text('#board'))
+    check('requests for data say which team is open', any('/tickets' in u for u, _ in named) and all(t == 't' for u, t in named if '/rest/v1/' in u and 'my_access' not in u))
+    check('nothing else does', all(t is None for u, t in named if '/rest/v1/' not in u))
     page.reload(); page.wait_for_selector('#board .card'); check('still signed in after reloading', True)
     other = [u for u in asked if not u.startswith((URL, 'https://abc.supabase.co/', 'data:', 'blob:'))]
     check('nothing is loaded from any other website', not other)

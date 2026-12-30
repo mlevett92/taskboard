@@ -1,5 +1,6 @@
 // Deleting an account, whether its owner asks (delete-account) or a site admin does
-// (admin-account). An owned team goes with its owner: its boards, tickets and files.
+// (admin-account), or just one team (delete-team). Owned teams go with their owner: their
+// boards, tickets and files.
 import { admin, closeCheckouts, liveSubscriptions, LIVE_STATUSES, stripe } from "./shared.ts";
 
 async function deleteFiles(teamId: string) {
@@ -32,15 +33,22 @@ export async function endPayments(teamId: string) {
   }
 }
 
-export async function deletePerson(userId: string, teamId?: string) {
-  if (teamId) {
-    await endPayments(teamId);
-    // The team's files go before the team, so none can be left behind.
-    await deleteFiles(teamId);
-  }
+// Ends a team's payments and clears its files, which go before the team so none can be left behind.
+async function emptyTeam(teamId: string) {
+  await endPayments(teamId);
+  await deleteFiles(teamId);
+}
+export async function deleteTeam(teamId: string) {
+  await emptyTeam(teamId);
+  const { error } = await admin.from("teams").delete().eq("id", teamId);
+  if (error) throw error;
+}
+
+export async function deletePerson(userId: string, teamIds: string[]) {
+  for (const id of teamIds) await emptyTeam(id);
   // A member's files stay with their team, but the login has to stop owning them first.
   const { error: releaseError } = await admin.rpc("release_files", { person: userId });
   if (releaseError) console.error("release_files", releaseError);
-  const { error } = await admin.auth.admin.deleteUser(userId); // an owned team is removed with it
+  const { error } = await admin.auth.admin.deleteUser(userId); // the teams they own are removed with it
   if (error) throw error;
 }

@@ -77,6 +77,8 @@ let tickets = [];                      // tickets on that board
 const ticked = new Set();             // IDs of the tickets ticked on the board or in the backlog, whichever is showing
 let planning = false;                  // showing its backlog rather than its columns
 let labels = [];                       // that board's labels
+let teamId = "";                       // the team open in this tab, named in every request (see my_team in schema.sql)
+let asks = [];                         // invitations to other teams
 let access = {};                       // the team, its plan and what this person may do (my_access)
 let members = [], invites = [];        // people in the team, and invitations not used yet
 let expected = [], inviting = null;    // people from a Jira import to invite (owner only), and the one being invited
@@ -146,6 +148,28 @@ function colourChoices(box, name, onchange) {
 const pickColour = (name, c) => { document.querySelector(`input[name=${name}][value="${COLOURS.includes(c) ? c : "grey"}"]`).checked = true; };
 const pickedColour = name => document.querySelector(`input[name=${name}]:checked`).value;
 
+// ------------------------------------------------------------- which team is open
+// Each tab keeps its own, so two can be open side by side. A new tab starts on the last
+// one chosen. Storage can be switched off, and then it's the first team they joined.
+function recall(where, name = "team") { try { return where.getItem(name) || ""; } catch (_) { return ""; } }
+function keep(where, name, value) { try { if (value) where.setItem(name, value); else where.removeItem(name); } catch (_) {} }
+function withTeam(input, init = {}) {
+  if (!teamId || !String(input).includes("/rest/v1/")) return Reports.fetch(input, init);
+  const headers = new Headers(init.headers); headers.set("x-team", teamId);
+  return Reports.fetch(input, { ...init, headers });
+}
+// Opens another team by starting the page again, so nothing from the old one can be left on
+// screen or arrive late. Saves under way finish first. `text` is shown once it's open.
+async function openTeam(id, text, hash) {
+  await Promise.all(Object.values(queue));
+  keep(sessionStorage, "team", id); if (id) keep(localStorage, "team", id);
+  keep(sessionStorage, "note", text);
+  if (hash != null) history.replaceState(null, "", hash);
+  location.reload();
+  return new Promise(() => {});        // nothing after this should run
+}
+const myTeams = () => access.teams || [];
+
 // -------------------------------------------------------------------- start
 async function start() {
   footerLinks();
@@ -158,7 +182,8 @@ async function start() {
     $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js.";
     return;
   }
-  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch } });
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: withTeam } });
+  teamId = recall(sessionStorage) || recall(localStorage);
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
     () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
 
@@ -181,7 +206,8 @@ async function route(event) {
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
-    inAs = null;
+    inAs = null; teamId = ""; asks = [];
+    keep(sessionStorage, "team"); keep(localStorage, "team"); $("asks").replaceChildren();
     access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
@@ -195,6 +221,7 @@ async function route(event) {
   inAs = session.user.id;
   await enter();
   if (access.team_id) clearStrays();
+  const said = recall(sessionStorage, "note"); keep(sessionStorage, "note"); if (said) note(said);
   const q = new URLSearchParams(location.search).get("checkout");
   if (q) { history.replaceState(null, "", location.pathname + location.hash); if (q === "success") waitForSubscription(); }
 }
@@ -207,7 +234,7 @@ async function enter() {
   goLive();
   if (ok && !access.team_id) { await openSetup(); return; }
   show("app");
-  await Promise.all([showRoute(), loadPeople()]);
+  await Promise.all([showRoute(), loadPeople(), loadAsks()]);
 }
 
 // The homepage, or the log in page. A link to a board, a ticket or the settings asks
@@ -356,6 +383,11 @@ async function openBoard(id, part) {
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
   if (seq !== navSeq) return;
   if (found === null) return;
+  if (!found && myTeams().length > 1) {          // a link to a board in another of their teams
+    const { data } = await sb.rpc("board_team", { board: id });
+    if (seq !== navSeq) return;
+    if (data && data !== access.team_id) return openTeam(data, `This board is in ${myTeams().find(t => t.id === data).name}, so that team is now open.`);
+  }
   if (!found) { carryNote = "That board has been deleted."; note(carryNote); location.hash = "#/"; return; }
   render();
   if (!num || !loaded) return;
@@ -404,6 +436,7 @@ async function openAccount(tab) {
   if (seq !== navSeq) return;
   if (!ok) note("Your team couldn't be loaded. Reload the page to try again.");
   renderTeam();
+  if (tab === "team") await loadAsks();
   if (tab === "plan") await Promise.all([loadInvoices(seq), showStorage()]);
 }
 // Invoices live in Stripe, so only ask once the team has been through payment.
@@ -597,17 +630,48 @@ $("signout").onclick = async () => {
 
 // --------------------------------------------------------------------- data
 async function loadAccess() {
-  const { data, error } = await sb.rpc("my_access");
+  let { data, error } = await sb.rpc("my_access");
+  if (!error && data && !data.team_id && !data.banned && teamId) {
+    // Removed from the team that was open, or someone else used this browser before.
+    teamId = ""; keep(sessionStorage, "team"); keep(localStorage, "team");
+    ({ data, error } = await sb.rpc("my_access"));
+  }
   if (!error && data && data.banned) {
     history.replaceState(null, "", "#/login");
     await sb.auth.signOut({ scope: "local" });
     setTimeout(() => say($("auth-msg"), BANNED, true), 0);   // after the sign-in form is shown
     return false;
   }
+  if (!error && data && data.team_id) {
+    if (liveTeam && data.team_id !== liveTeam) return openTeam(data.team_id, `You're no longer in ${access.team_name || "that team"}. This is ${data.team_name}.`, "#/");
+    if (teamId !== data.team_id) { teamId = data.team_id; keep(sessionStorage, "team", teamId); }
+  }
   if (!error && data) access = data;
   else if (error) offline(error);       // logs the details
   renderAccess();
   return !error && !!data;
+}
+async function loadAsks() {
+  const { data, error } = await sb.rpc("my_invites");
+  if (error || !session) return;
+  asks = data; $("asks").replaceChildren(...asks.map(askBox)); renderTeams();
+}
+// An invitation to another team. Their name comes with them.
+function askBox(i) {
+  const box = el("div", "ask"), row = el("div", "row"), join = el("button", "primary", "Join " + i.team_name), no = el("button", null, "Decline");
+  join.type = no.type = "button"; no.append(el("span", "sr", " the invitation to " + i.team_name));
+  join.onclick = async () => {
+    join.disabled = true;
+    const { data, error } = await sb.rpc("accept_invite", { invite: i.id, person_name: (myself() || {}).name });
+    if (!error) return openTeam(data, `You've joined ${i.team_name}.`, "#/");
+    note(teamError(error)); await loadAsks();
+  };
+  twoStep(no, "Confirm: decline", async () => {
+    const { error } = await sb.rpc("decline_invite", { invite: i.id });
+    note(error ? teamError(error) : `You've turned down the invitation to ${i.team_name}.`); await loadAsks();
+  });
+  row.append(join, no); box.append(el("p", null, `${i.invited_by} invited you to join ${i.team_name}.`), row);
+  return box;
 }
 async function loadPeople() {
   const at = access.people_at;
@@ -1178,21 +1242,23 @@ function doneDots() {
   return b;
 }
 // Three-dot menus. `prepare` sets up the choices each time the menu opens.
-function dotMenu(menuId, dotsId, prepare) {
+function dotMenu(menuId, dotsId, prepare, left) {
   const menu = $(menuId);
   // Under the dots, or above them near the bottom of the screen. It's held by its
-  // right edge, so it stays lined up when the wording changes.
+  // right edge, so it stays lined up when the wording changes. With `left` it's held by
+  // the other one, for a button near the left.
   const place = () => {
     const at = $(dotsId) && $(dotsId).getBoundingClientRect();
     if (!at || !at.width || at.bottom < 0 || at.top > innerHeight || at.left > innerWidth) return menu.hidePopover();
     const above = at.bottom + 130 > innerHeight;
-    menu.style.right = Math.max(8, document.documentElement.clientWidth - at.right) + "px";
+    if (left) menu.style.left = Math.max(8, at.left) + "px";
+    else menu.style.right = Math.max(8, document.documentElement.clientWidth - at.right) + "px";
     menu.style.top = above ? "auto" : at.bottom + 4 + "px";
     menu.style.bottom = above ? innerHeight - at.top + 4 + "px" : "auto";
   };
   const follow = () => { if (menu.matches(":popover-open")) place(); };
   menu.addEventListener("beforetoggle", e => {
-    if (e.newState !== "open" || !board) return;
+    if (e.newState !== "open" || !(board || left)) return;
     place();                             // before it shows, so it never appears elsewhere
     prepare();
   });
@@ -1201,6 +1267,7 @@ function dotMenu(menuId, dotsId, prepare) {
   window.addEventListener("resize", follow);
   window.addEventListener("hashchange", () => menu.hidePopover());
 }
+dotMenu("team-menu", "team-pick", () => {}, true);
 dotMenu("done-menu", "done-dots", () => {
   // It always means every finished ticket, even when a search hides some.
   const n = tickets.filter(t => statusOf(t) === "done").length, all = $("archive-all");
@@ -1272,6 +1339,7 @@ function renderAccess() {
   $("account-plan").textContent = free ? "See plans" : "Change plan";
 
   $("to-admin").hidden = !a.site_admin;
+  renderTeams();
   if (!a.team_id) return;
   if (a.suspended) {
     banner.hidden = false; $("subscribe").hidden = true;
@@ -1323,8 +1391,65 @@ function twoStep(button, ask, act) {
 async function teamAction(name, args, done) {
   const { error } = await sb.rpc(name, args);
   note(error ? teamError(error) : done);
-  if (await loadAccess() && !access.team_id) return openSetup();
+  if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
+}
+// The team menu in the header, for anyone in more than one, and the list on the Team tab.
+function renderTeams() {
+  const list = myTeams(), many = list.length > 1;
+  $("team-pick").hidden = !many; $("team-now").textContent = access.team_name || "";
+  $("team-menu").replaceChildren(...list.map(t => {
+    const b = el("button", null, t.name), on = t.id === access.team_id; b.type = "button";
+    if (on) b.setAttribute("aria-current", "true");
+    b.onclick = () => { $("team-menu").hidePopover(); if (!on) openTeam(t.id, "", "#/"); };
+    return b;
+  }), Object.assign(el("a", null, "Manage teams"), { href: "#/account/team" }));
+  $("team-list").replaceChildren(...list.map(t => {
+    const li = el("li", "member"), id = el("div", "id"), on = t.id === access.team_id;
+    id.append(el("strong", null, t.name), el("span", "hint", t.is_owner ? "You own this team" : "You're a member"));
+    li.append(id);
+    if (on) li.append(el("span", "hint", "Open now"));
+    else { const b = el("button", null, "Open"); b.type = "button"; b.append(el("span", "sr", " " + t.name)); b.onclick = () => openTeam(t.id, "", "#/account/team"); li.append(b); }
+    return li;
+  }));
+  $("team-asks").replaceChildren(...asks.map(askBox));
+  const full = list.filter(t => t.is_owner).length >= 3;
+  $("new-team").hidden = full; $("teams-full").hidden = !full;
+  $("mine-team").textContent = many && access.team_name ? "In " + access.team_name : "";
+  $("pteams").hidden = !many; $("pteams").textContent = `You look the same in all your teams. Emails are set for each one: this is for ${access.team_name}.`;
+}
+$("new-team").onsubmit = async e => {
+  e.preventDefault();
+  const name = typed("new-team-name");
+  if (!name) return say($("new-team-msg"), "Enter a team name.", true);
+  $("new-team-go").disabled = true; say($("new-team-msg"), "");
+  const { data, error } = await sb.rpc("create_team", { team_name: name, person_name: (myself() || {}).name });
+  if (!error) return openTeam(data, `${name} is ready. Add a board, or invite people in Account, under Team.`, "#/");
+  $("new-team-go").disabled = false; say($("new-team-msg"), teamError(error), true);
+};
+// Deleting a team. The server checks everything again.
+$("team-delete").onclick = async () => {
+  await loadPeople();
+  const others = members.length > 1, name = access.team_name;
+  $("tgone-title").textContent = `Delete ${name}?`; say($("tgone-msg"), "");
+  $("tgone-text").textContent = others ? `${name} still has other people in it. Remove them first, or make someone else the owner.`
+    : `This permanently deletes ${name}, with all its boards, tickets and files.` + (isLive() ? " Its subscription is cancelled straight away." : "") + " Your login and any other teams stay. This cannot be undone.";
+  $("tgone-go").disabled = others; $("tgone").showModal();
+};
+$("tgone-go").onclick = async () => {
+  const name = access.team_name, next = myTeams().find(t => t.id !== access.team_id);
+  $("tgone-go").disabled = $("tgone-cancel").disabled = true; say($("tgone-msg"), "Deleting…");
+  try { await callFunction("delete-team"); }
+  catch (err) { say($("tgone-msg"), err.message, true); $("tgone-go").disabled = $("tgone-cancel").disabled = false; return; }
+  $("tgone").close(); $("tgone-cancel").disabled = false;
+  if (next) return openTeam(next.id, `${name} has been deleted.`, "#/");
+  await enter();
+};
+async function leaveTeam() {
+  const name = access.team_name, next = myTeams().find(t => t.id !== access.team_id), { error } = await sb.rpc("leave_team");
+  if (!error && next) return openTeam(next.id, `You've left ${name}.`, "#/");
+  note(error ? teamError(error) : "");
+  await enter();
 }
 // People plus invitations that still work: both count towards the plan.
 const isOwner = p => p.user_id === (access.owner_id || (members[0] || {}).user_id);
@@ -1337,7 +1462,9 @@ function renderTeam() {
   $("member-of").hidden = owner || !access.team_id;
   $("member-text").textContent = `You're a member of ${access.team_name || "this team"}` + (members.length ? `, owned by ${(members.find(isOwner) || members[0]).name}.` : ".");
   $("leave").textContent = "Leave team"; $("leave").disabled = false;
-  twoStep($("leave"), "Confirm: leave team", () => teamAction("leave_team", {}, ""));
+  twoStep($("leave"), "Confirm: leave team", leaveTeam);
+  $("team-end").hidden = !owner; $("team-delete").disabled = !!access.suspended;
+  renderTeams();
 
   const me = session && session.user.id;
   const rows = members.map(p => {
@@ -2227,7 +2354,7 @@ async function showStorage() {
 // The database has already queued any emails; this asks the server to send them.
 // If it can't, nothing is lost for the person here, so there's no message.
 function sendEmails() {
-  if (members.length > 1) sb.functions.invoke("notify", { method: "POST", body: {} }).catch(() => {});
+  if (members.length > 1) sb.functions.invoke("notify", { method: "POST", body: { team: access.team_id } }).catch(() => {});
 }
 
 // ------------------------------------------------------------- live updates
@@ -2500,7 +2627,7 @@ $("export").onclick = async () => {
 };
 
 async function callFunction(name, body) {
-  const { data, error } = await sb.functions.invoke(name, { method: "POST", body: body || {} });
+  const { data, error } = await sb.functions.invoke(name, { method: "POST", body: { ...body, team: access.team_id } });
   if (error) {
     let msg = "";
     try { msg = (await error.context.json()).error; } catch (_) {}
@@ -2572,9 +2699,10 @@ async function waitForSubscription(plan) {
 $("delete-account").onclick = $("setup-delete").onclick = async () => {
   say($("gone-msg"), "");
   if (access.team_id) await loadPeople();
-  const others = access.is_owner && members.length > 1;
+  const others = access.is_owner && members.length > 1, owned = myTeams().filter(t => t.is_owner).map(t => t.name);
   $("gone-text").textContent = others ? "You own this team, so remove the other people from it first, or make someone else the owner on the Team tab. Deleting your account then deletes the team with all its boards and tickets."
-    : access.is_owner ? "This permanently deletes your login, your team and all its boards and tickets. An active subscription is cancelled straight away. This cannot be undone."
+    : owned.length > 1 ? `This permanently deletes your login and the teams you own (${owned.join(", ")}), with all their boards and tickets. Active subscriptions are cancelled straight away. This cannot be undone.`
+    : access.is_owner || owned.length ? `This permanently deletes your login, ${owned.length && myTeams().length > 1 ? "your team " + owned[0] : "your team"} and all its boards and tickets. An active subscription is cancelled straight away. This cannot be undone.`
     : access.team_id ? "This permanently deletes your login. Boards, tickets and comments you made stay with your team. This cannot be undone."
     : "This permanently deletes your login. This cannot be undone.";
   $("gone-go").disabled = !!others; $("gone").showModal();

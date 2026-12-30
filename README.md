@@ -39,6 +39,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `011_email_limits.sql` limits how many invitations and emails can be sent. Deploy `invite-member` again too if you had already deployed it.
    - `012_admin.sql` is needed for the admin page and error reports. Then follow "The admin page" below. Deploy `create-checkout` again if you had already deployed it.
    - `015_storage_limit.sql` cuts file storage from 10 GB to 100 MB a team while payments are off. The website works without it.
+   - `021_several_teams.sql` lets one account be in several teams. Run it first, then deploy `invite-member`, `notify`, `delete-account`, `admin-account` and `delete-team` (and the payment functions, if you use them), and put the new website online last.
    - `020_column_order.sql` lets columns be put in any order. Run it before you put the new website online: without it, boards don't show their extra columns or live updates.
    - `019_columns.sql` adds extra columns, and people from Jira to invite. Run it before you put the new website online: without it, live updates and board columns don't work.
    - `018_import.sql` adds importing from Jira. Run it before you put the new website online: without it, importing doesn't work.
@@ -59,6 +60,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    supabase secrets set SITE_URL=https://tickets.example.com
    supabase functions deploy invite-member
    supabase functions deploy delete-account
+   supabase functions deploy delete-team
    supabase functions deploy admin-account
    ```
 
@@ -205,8 +207,9 @@ On the free Supabase plan nothing is backed up for you. Use **Database > Backups
 - After signing in, people land on a homepage listing their boards. Each one shows its ticket count, a bar of how many tickets are in each column, when it last changed, and a button listing the tickets in progress on it, each linking straight to that ticket. Opening a board shows its columns. Each board can be renamed, given a colour or deleted from **Board settings**, and a paid team can have up to 50 boards.
 - **Deleted boards** go to a bin for 30 days with their tickets, comments and files. The link appears at the bottom of the homepage when there's something in it. People can put back boards they made, and the owner can put back any board or delete it for good. Boards in the bin don't count towards the plan's board limit, but their files still use storage. After 30 days a board is removed the next time someone in the team opens the site.
 - Boards and tickets belong to the team. The database refuses to show another team's rows, even if someone edits the website code.
-- Each person is in one team. The **owner** (whoever created it, until they hand it over) invites and removes people, renames the team and pays. **Members** can add and edit boards and tickets, but only delete boards they made themselves.
-- Each person can change their name, colour and picture, from the Account page. They show beside Account, in the owner's team list, on comments and on tickets assigned to them. Only the team can see them. The website crops and shrinks the picture before saving it, which also removes hidden details such as where a photo was taken. It is deleted when the person leaves the team or deletes their account.
+- One account can be in several teams, each with its own boards, people, files and plan. People can own up to 3 and join any number. With more than one, a menu beside the logo changes team, and each browser tab remembers its own. Links open the right team by themselves. My tickets, downloads and the email setting are for the team that's open. Invitations to more teams appear on the homepage, and the Team tab lists, creates and deletes teams. A team can only be deleted once its owner is the last person in it.
+- In each team, the **owner** (whoever created it, until they hand it over) invites and removes people, renames the team and pays. **Members** can add and edit boards and tickets, but only delete boards they made themselves.
+- Each person can change their name, colour and picture, from the Account page. They show beside Account, in the owner's team list, on comments and on tickets assigned to them. They're the same in all of a person's teams, and only team-mates can see them. The website crops and shrinks the picture before saving it, which also removes hidden details such as where a photo was taken. It is deleted when the person leaves their last team or deletes their account.
 - A ticket is assigned by picking someone in the team. If that person later leaves, the ticket keeps their name.
 - Tickets can have a due date. Open tickets past it say "Overdue" on the board, in the in-progress list and in My tickets. Nothing is overdue on the day itself.
 - **My tickets** lists every open ticket assigned to you on all boards, soonest due first. People can group the list by due date or by board, and the choice is remembered on that device.
@@ -234,7 +237,7 @@ On the free Supabase plan nothing is backed up for you. Use **Database > Backups
 - Only the Stripe webhook can record a subscription.
 - A team can only pay once. Opening a payment page closes any other, and Stripe is asked whether the team already pays first. If a second payment ever got through, the webhook keeps the older subscription, ends the newer one and refunds it. It only does this to subscriptions less than 7 days old: anything older is written to the function's log for you to look at.
 - **Changing plan:** a bigger plan charges the difference for the rest of the year straight away. A smaller one costs less from the next renewal, and is refused if the team has too many people.
-- **Delete account** removes the login. A member's boards and tickets stay with the team. An owner must remove everyone else or hand over the team first. If they remove everyone, the team, its boards and tickets go too and any subscription is cancelled.
+- **Delete account** removes the login. A member's boards and tickets stay with the team. An owner must remove everyone else from each team they own, or hand it over, first. The teams they still own go too, with their boards and tickets, and any subscriptions are cancelled.
 
 ## Next steps
 

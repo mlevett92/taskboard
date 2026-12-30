@@ -16,7 +16,7 @@ select pg_temp.t('no team: my_access has no team', (select my_access()->>'team_i
 select pg_temp.t('team needs a name', pg_temp.says($q$select create_team('  ','Ann')$q$,'Enter a team name'));
 select create_team('Acme','Ann') \g /dev/null
 select pg_temp.t('A owns the new team', is_owner() and (select name from teams)='Acme' and (select count(*) from team_members)=1);
-select pg_temp.t('one team per person', pg_temp.says($q$select create_team('Second','Ann')$q$,'already in a team'));
+select pg_temp.t('two teams can''t have the same name', pg_temp.says($q$select create_team(' acme ','Ann')$q$,'already have a team with that name'));
 select pg_temp.t('email stored in lower case', (select email from team_members)='a@x.com');
 
 insert into boards (name) values ('Work'), ('Home');
@@ -678,4 +678,116 @@ select pg_temp.t('columns and expected people: the server functions can use them
 update tickets set column_id=(select id from board_columns where name='N1') where board_id=current_setting('i.c')::uuid;
 delete from boards where name='C1';
 select pg_temp.t('columns: deleting a board for good takes them, with tickets in them', not exists(select 1 from board_columns where name='N1') and not exists(select 1 from tickets where board_id=current_setting('i.c')::uuid));
+-- Several teams. Pat owns East and is in West, which Quin owns. Rae is only in East.
+reset role; set request.jwt.claim.sub = '';
+insert into auth.users (id,email,email_confirmed_at) values ('88888888-8888-8888-8888-888888888881','pat@x.com',now()),('88888888-8888-8888-8888-888888888882','quin@x.com',now()),('88888888-8888-8888-8888-888888888883','rae@x.com',now());
+create function pg_temp.as_who(who int, team text) returns void language sql as $$
+  select set_config('request.jwt.claim.sub', '88888888-8888-8888-8888-88888888888'||who, false), set_config('request.headers', case when team is null then '' else json_build_object('x-team', case when team = '' then '' else coalesce(nullif(current_setting('m.'||team, true), ''), team) end)::text end, false) $$;
+grant execute on all functions in schema pg_temp to authenticated, anon; set role authenticated;
+select pg_temp.as_who(1,null) \g /dev/null
+select set_config('m.east', create_team('East','Pat')::text, false) \g /dev/null
+select save_profile('Pat','pink',null,true) \g /dev/null
+select pg_temp.as_who(2,null) \g /dev/null
+select set_config('m.west', create_team('West','Quin')::text, false) \g /dev/null
+insert into boards(name) values ('West board'); insert into tickets(board_id,title) select id,'west ticket' from boards;
+select set_config('m.wb',(select id::text from boards),false), set_config('m.wt',(select id::text from tickets),false) \g /dev/null
+select add_invite('pat@x.com') \g /dev/null
+select pg_temp.as_who(1,'east') \g /dev/null
+insert into boards(name) values ('East board'); insert into tickets(board_id,title,assignee_id) select id,'east ticket','88888888-8888-8888-8888-888888888881' from boards;
+select set_config('m.eb',(select id::text from boards),false), set_config('m.et',(select id::text from tickets),false) \g /dev/null
+select add_invite('rae@x.com') \g /dev/null
+select pg_temp.t('teams: naming one you''re only invited to gives nothing', (select pg_temp.as_who(1,'west')) is null and my_team() is null and (select count(*) from boards)=0 and not is_owner());
+select pg_temp.as_who(1,'east') \g /dev/null
+select accept_invite((select id from my_invites()),'Pat') \g /dev/null
+select pg_temp.t('teams: joining a second one leaves the first open', (select name from boards)='East board' and is_owner());
+select pg_temp.t('teams: the list has both, and says which you own', (select jsonb_agg(x-'id') from jsonb_array_elements(my_access()->'teams') x)='[{"name":"East","is_owner":true},{"name":"West","is_owner":false}]');
+select pg_temp.t('teams: without a choice, the first one joined is open', (select pg_temp.as_who(1,null)) is null and my_team()=current_setting('m.east')::uuid);
+select pg_temp.t('teams: an empty choice is the same as none', (select pg_temp.as_who(1,'')) is null and my_team()=current_setting('m.east')::uuid);
+select pg_temp.t('teams: a wrong choice gives nothing, not another team', (select pg_temp.as_who(1,'nonsense')) is null and my_team() is null and (select count(*) from boards)+(select count(*) from tickets)+(select count(*) from team_members)=0 and pg_temp.fails($q$insert into boards(name) values ('x')$q$));
+select pg_temp.as_who(1,'west') \g /dev/null
+select pg_temp.t('teams: switching shows only that team', (select string_agg(name,',') from boards)='West board' and (select string_agg(title,',') from tickets)='west ticket' and (select string_agg(name,',' order by name) from team_members)='Pat,Quin' and (select string_agg(name,',') from my_boards())='West board' and my_access()->>'team_name'='West');
+select pg_temp.t('teams: owning one gives nothing extra in another', not is_owner() and pg_temp.fails($q$select rename_team('Mine')$q$) and pg_temp.fails($q$select add_invite('z@x.com')$q$) and pg_temp.fails($q$select remove_member('88888888-8888-8888-8888-888888888882')$q$) and pg_temp.fails($q$select make_owner('88888888-8888-8888-8888-888888888881')$q$) and pg_temp.fails($q$select delete_board(current_setting('m.wb')::uuid)$q$) and not exists(select 1 from team_invites));
+select pg_temp.t('teams: the same look in both', (select colour='pink' from team_members where name='Pat'));
+select save_profile('Patricia','teal',null,false) \g /dev/null
+reset role; select pg_temp.t('teams: a new name shows in both, but emails are set for each', (select count(*)=2 and bool_and(name='Patricia' and colour='teal') from team_members where email='pat@x.com') and (select email_me from team_members where email='pat@x.com' and team_id=current_setting('m.east')::uuid) and not (select email_me from team_members where email='pat@x.com' and team_id=current_setting('m.west')::uuid)); update team_members set email_me=true; set role authenticated;
+insert into tickets(board_id,title,assignee_id) values (current_setting('m.wb')::uuid,'west two','88888888-8888-8888-8888-888888888881');
+select pg_temp.t('teams: with one open, another''s can''t be added to or changed', pg_temp.fails($q$insert into tickets(board_id,title) values (current_setting('m.eb')::uuid,'x')$q$) and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('m.et')::uuid,'x')$q$) and pg_temp.fails($q$insert into labels(board_id,name) values (current_setting('m.eb')::uuid,'x')$q$) and pg_temp.fails($q$insert into board_columns(board_id,name,status) values (current_setting('m.eb')::uuid,'x','todo')$q$));
+with x as (update tickets set title='x' where id=current_setting('m.et')::uuid returning 1), y as (delete from tickets where id=current_setting('m.et')::uuid returning 1), z as (update boards set name='x' where id=current_setting('m.eb')::uuid returning 1) select pg_temp.t('teams: nor its tickets and boards edited', (select count(*) from x)+(select count(*) from y)+(select count(*) from z)=0);
+insert into ticket_comments(ticket_id,body) values (current_setting('m.wt')::uuid,'hello');
+-- Someone who is only in East can't reach West, however they ask.
+select pg_temp.as_who(3,null) \g /dev/null
+select set_config('m.inv',(select id::text from my_invites()),false) \g /dev/null
+select pg_temp.as_who(2,null) \g /dev/null
+select decline_invite(current_setting('m.inv')::uuid) \g /dev/null
+select pg_temp.as_who(3,null) \g /dev/null
+select pg_temp.t('teams: nobody can turn down someone else''s invitation', (select count(*) from my_invites())=1);
+select accept_invite((select id from my_invites()),'Rae') \g /dev/null
+select pg_temp.as_who(3,'west') \g /dev/null
+select pg_temp.t('teams: sharing a team-mate opens nothing', my_team() is null and (select string_agg(name,',') from teams)='East' and (select count(*) from boards)+(select count(*) from tickets)+(select count(*) from ticket_comments)+(select count(*) from team_members)=0 and pg_temp.fails($q$insert into tickets(board_id,title) values (current_setting('m.wb')::uuid,'x')$q$) and not can_edit_board(current_setting('m.wb')::uuid));
+select pg_temp.as_who(3,'east') \g /dev/null
+select pg_temp.t('teams: a link finds its team, but only one of your own', board_team(current_setting('m.eb')::uuid)=current_setting('m.east')::uuid and board_team(current_setting('m.wb')::uuid) is null);
+select pg_temp.t('teams: a team-mate''s other team isn''t shown', (select count(*) from team_members)=2 and (select count(*) from teams)=1 and jsonb_array_length(my_access()->'teams')=1 and pg_temp.fails($q$insert into tickets(board_id,title,assignee_id) values (current_setting('m.eb')::uuid,'x','88888888-8888-8888-8888-888888888882')$q$));
+-- Files. Storage doesn't say which team is open.
+select pg_temp.as_who(1,'west') \g /dev/null
+insert into ticket_attachments(ticket_id,name,size) values (current_setting('m.wt')::uuid,'w.pdf',10);
+select set_config('m.file',(select team_id||'/'||id from ticket_attachments),false) \g /dev/null
+select pg_temp.as_who(1,null) \g /dev/null
+insert into storage.objects(bucket_id,name) values ('attachments',current_setting('m.file'));
+reset role; update storage.objects set metadata='{"size":10}' where name=current_setting('m.file'); set role authenticated;
+select pg_temp.as_who(1,'west') \g /dev/null
+select finish_attachment(split_part(current_setting('m.file'),'/',2)::uuid) \g /dev/null
+select pg_temp.as_who(1,null) \g /dev/null
+select pg_temp.t('teams: files work in any of your teams', (select count(*) from storage.objects where name=current_setting('m.file'))=1);
+with x as (delete from storage.objects where name=current_setting('m.file') returning 1) select pg_temp.t('teams: a file in use in another of your teams can''t be cleared away', (select count(*) from x)=0);
+select pg_temp.as_who(3,null) \g /dev/null
+select pg_temp.t('teams: someone outside the team can''t read its files', not exists(select 1 from storage.objects where name=current_setting('m.file')) and not is_stray(current_setting('m.file')) and pg_temp.fails($q$insert into storage.objects(bucket_id,name) values ('attachments',current_setting('m.west')||'/x')$q$));
+select pg_temp.as_who(2,'west') \g /dev/null
+select delete_board(current_setting('m.wb')::uuid) \g /dev/null
+with x as (delete from storage.objects where name=current_setting('m.file') returning 1) select pg_temp.t('teams: nor can one on a board in the bin', (select count(*) from x)=0);
+select restore_board(current_setting('m.wb')::uuid) \g /dev/null
+-- Emails go to the right team's people.
+reset role; delete from notifications; delete from email_log; set role authenticated; select pg_temp.as_who(2,null) \g /dev/null
+update tickets set assignee_id=null where title='west two'; update tickets set assignee_id='88888888-8888-8888-8888-888888888881' where title='west two';
+reset role; select pg_temp.t('teams: an email is for the team it happened in, once', (select count(*)=1 and bool_and(team_id=current_setting('m.west')::uuid and actor_name='Quin') from notifications)); set role authenticated;
+-- Suspending or leaving one leaves the other alone.
+reset role; update teams set suspended_at=now() where name='West'; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+insert into tickets(board_id,title) values (current_setting('m.eb')::uuid,'still fine');
+select pg_temp.t('teams: suspending one doesn''t stop another', exists(select 1 from tickets where title='still fine') and can_add_board() and not can_edit_board(current_setting('m.wb')::uuid));
+select pg_temp.as_who(1,'west') \g /dev/null
+select pg_temp.t('teams: the suspended one is closed', pg_temp.fails($q$insert into tickets(board_id,title) values (current_setting('m.wb')::uuid,'x')$q$) and not can_add_board());
+select pg_temp.as_who(2,'west') \g /dev/null
+select pg_temp.t('teams: the owner of a suspended team can''t start again', pg_temp.says($q$select create_team('Fresh start','Quin')$q$,'suspended'));
+reset role; update teams set suspended_at=null; set role authenticated; select pg_temp.as_who(1,'west') \g /dev/null
+select leave_team() \g /dev/null
+select pg_temp.t('teams: leaving one closes it', my_team() is null and not exists(select 1 from tickets));
+select pg_temp.as_who(1,'east') \g /dev/null
+select pg_temp.t('teams: and keeps the other, with its tickets still yours', my_team()=current_setting('m.east')::uuid and (select assignee_id='88888888-8888-8888-8888-888888888881' from tickets where title='east ticket') and pg_temp.says('select leave_team()','can''t leave'));
+reset role; select pg_temp.t('teams: work left behind keeps the name', (select assignee_id is null and assignee='Patricia' from tickets where title='west two') and (select author_name='Patricia' from ticket_comments where body='hello')); set role authenticated;
+-- Limits on owning.
+select create_team('Second','Pat') \g /dev/null
+select create_team('Third','Pat') \g /dev/null
+select pg_temp.t('teams: three owned at most', pg_temp.says($q$select create_team('Fourth','Pat')$q$,'already own 3 teams'));
+select pg_temp.as_who(3,null) \g /dev/null
+select set_config('m.rae', create_team('Rae team','Rae')::text, false) \g /dev/null
+select pg_temp.as_who(3,'rae') \g /dev/null
+select add_invite('pat@x.com') \g /dev/null
+select pg_temp.as_who(1,null) \g /dev/null
+select accept_invite((select id from my_invites()),'Pat') \g /dev/null
+select pg_temp.t('teams: joining isn''t limited', (select count(*) from teams)=4);
+select pg_temp.as_who(3,'rae') \g /dev/null
+select add_invite('quin@x.com') \g /dev/null
+select pg_temp.as_who(2,null) \g /dev/null
+select decline_invite((select id from my_invites())) \g /dev/null
+select pg_temp.t('teams: an invitation can be turned down', not exists(select 1 from my_invites()));
+select pg_temp.as_who(3,'rae') \g /dev/null
+select pg_temp.t('teams: nor can one be handed to someone with three', pg_temp.says($q$select make_owner('88888888-8888-8888-8888-888888888881')$q$,'already owns 3'));
+reset role; insert into banned_people values ('88888888-8888-8888-8888-888888888881'); set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+select pg_temp.t('teams: a ban closes all of them', my_team() is null and not exists(select 1 from my_teams()) and not exists(select 1 from teams) and not is_owner() and not can_edit_board(current_setting('m.eb')::uuid) and pg_temp.fails($q$select create_team('Q','Pat')$q$));
+reset role; delete from banned_people where user_id='88888888-8888-8888-8888-888888888881';
+delete from teams where name='West';
+select pg_temp.t('teams: one can be deleted, leaving the others', not exists(select 1 from boards where name='West board') and exists(select 1 from boards where name='East board') and exists(select 1 from auth.users where email='quin@x.com'));
+update boards set created_by=null where name='East board'; update tickets set assignee_id='88888888-8888-8888-8888-888888888883' where title='still fine';
+delete from auth.users where email='rae@x.com';
+select pg_temp.t('teams: deleting an account takes the teams they own and leaves the rest', not exists(select 1 from teams where name='Rae team') and (select count(*) from teams where name in ('East','Second','Third'))=3 and (select assignee_id is null and assignee='Rae' from tickets where title='still fine'));
+set request.headers = ''; set request.jwt.claim.sub = '';
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

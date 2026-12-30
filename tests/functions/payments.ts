@@ -1,4 +1,4 @@
-// Runs the real payment functions against stand-ins for Stripe and Supabase.
+// Runs the real server functions against stand-ins for Stripe and Supabase.
 //   deno run -A tests/functions/payments.ts
 // Nothing leaves this computer. Every request the functions make is answered here.
 // To test another copy of the functions, give its folder as an argument.
@@ -7,21 +7,22 @@ const root = Deno.args[0] ? `file://${await Deno.realPath(Deno.args[0])}/` : new
 for (const [k, v] of Object.entries({
   SUPABASE_URL: "https://db.test", SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_ROLE_KEY: "service",
   STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: "whsec_x", SITE_URL: "https://site.test",
+  RESEND_API_KEY: "re", NOTIFY_FROM: "Kanbarn <t@site.test>",
 })) Deno.env.set(k, v);
 
 // deno-lint-ignore-file no-explicit-any
 type Row = Record<string, any>;
 let db: Record<string, Row[]>, stripeData: Record<"customers" | "sessions" | "subs" | "refunds", Row[]>;
-let isAdmin = true, deleted: string[] = [], notes: any[] = [];
+let isAdmin = true, deleted: string[] = [], notes: any[] = [], asked: any[] = [], emails: any[] = [], cleared: string[] = [];
 let n = 0, clock = 0, fail = "", unknown: string[] = [];
 const answers = new Map<string, Row>();   // replies already given, by idempotency key
 const PRICE: Row = { p2: 199, p8: 499 };
 
 function reset() {
-  isAdmin = true; deleted = []; notes = []; fail = ""; answers.clear(); clock = Math.floor(Date.now() / 1000) - 60;
+  isAdmin = true; deleted = []; notes = []; asked = []; emails = []; cleared = []; fail = ""; answers.clear(); clock = Math.floor(Date.now() / 1000) - 60;
   db = {
     plans: [{ id: "team2", seats: 2, price_pence: 199, stripe_price_id: "p2" }, { id: "team8", seats: 8, price_pence: 499, stripe_price_id: "p8" }],
-    teams: [{ id: "T", name: "Acme", owner_id: "U" }], team_members: [{ team_id: "T", user_id: "U" }], team_invites: [], subscriptions: [], banned_people: [], site_admins: [],
+    teams: [{ id: "T", name: "Acme", owner_id: "U" }], team_members: [{ team_id: "T", user_id: "U" }], team_invites: [], subscriptions: [], banned_people: [], site_admins: [], notifications: [],
   };
   stripeData = { customers: [], sessions: [], subs: [], refunds: [] };
 }
@@ -32,19 +33,21 @@ function database(url: URL, method: string, body: any, headers: Headers) {
   if (url.pathname === "/auth/v1/user") return reply({ id: "U", email: "ann@x.com" });
   if (url.pathname.startsWith("/auth/v1/admin/users/")) {
     const id = url.pathname.split("/").pop(); if (method === "GET") return id === "gone" ? reply({ msg: "not found" }, 404) : reply({ id, email: `${id}@x.com`.toLowerCase() });
-    if (db.teams.some((t) => t.owner_id === id)) { db.teams = []; db.subscriptions = []; }
+    if (db.teams.some((t) => t.owner_id === id)) { const gone = db.teams.filter((t) => t.owner_id === id).map((t) => t.id); db.teams = db.teams.filter((t) => t.owner_id !== id); db.subscriptions = db.subscriptions.filter((s) => !gone.includes(s.team_id)); }
     deleted.push(id!); return reply({});
   }
-  if (url.pathname.startsWith("/storage/")) return reply([]);
+  if (url.pathname === "/auth/v1/invite") { emails.push(["invite", body.email, body.data?.invited_to]); return reply({ id: "new" }); }
+  if (url.pathname.startsWith("/storage/")) { if (body.prefix !== undefined) cleared.push(body.prefix); return reply([]); }
   if (url.pathname === "/rest/v1/rpc/my_admin") return reply({ admin: true, verified: isAdmin });
   if (url.pathname.startsWith("/rest/v1/rpc/")) {
     const name = url.pathname.split("/").pop()!; notes.push([name, body.what ?? body.new_plan, body.about_what]);
+    if (name === "add_invite") { asked.push([headers.get("x-team"), body.invite_email]); return reply("i1"); }
     if (name === "set_free_plan") { if (body.new_plan === "team2") return reply({ code: "P0001", message: "That size is too small." }, 400); db.teams[0].free_plan = body.new_plan; }
     return reply(null, 204);
   }
   const table = url.pathname.replace("/rest/v1/", ""), rows = db[table];
   const hits = rows.filter((r) => [...url.searchParams].every(([k, v]) =>
-    v.startsWith("eq.") ? String(r[k]) === v.slice(3) : v === "is.null" ? r[k] == null : true));
+    v.startsWith("eq.") ? String(r[k]) === v.slice(3) : v.startsWith("in.(") ? v.slice(4, -1).split(",").includes(String(r[k])) : v === "is.null" ? r[k] == null : true));
   if (method === "HEAD") return new Response(null, { headers: { "content-range": `*/${hits.length}` } });
   if (method === "GET") return headers.get("accept")?.includes("object") ? reply(hits[0]) : reply(hits);
   if (method === "POST") {
@@ -53,6 +56,7 @@ function database(url: URL, method: string, body: any, headers: Headers) {
     else if (!headers.get("prefer")?.includes("ignore-duplicates")) Object.assign(old, body);
     return reply(null, 201);
   }
+  if (method === "DELETE") { db[table] = rows.filter((r) => !hits.includes(r)); if (table === "teams") db.subscriptions = db.subscriptions.filter((s) => !hits.some((t) => t.id === s.team_id)); return reply(null, 204); }
   if (method === "PATCH") { hits.forEach((r) => Object.assign(r, body)); return reply(hits); }
   unknown.push(`${method} ${url}`); return reply({}, 500);
 }
@@ -99,6 +103,7 @@ globalThis.fetch = async (input: any, init?: any) => {
   const req = new Request(input, init), url = new URL(req.url), text = await req.text();
   await pause();
   const out = url.host === "api.stripe.com" ? stripeApi(url, req.method, new URLSearchParams(text), req.headers)
+    : url.host === "api.resend.com" ? (emails.push(...JSON.parse(text)), reply({}))
     : url.host === "db.test" ? database(url, req.method, text && text[0] === "{" ? JSON.parse(text) : {}, req.headers)
     : (unknown.push(req.url), reply({}, 500));
   await pause();
@@ -108,8 +113,8 @@ globalThis.fetch = async (input: any, init?: any) => {
 const handlers: Record<string, (r: Request) => Promise<Response>> = {};
 let loading = "";
 Object.defineProperty(Deno, "serve", { configurable: true, value: (h: any) => { handlers[loading] = h; } });
-for (loading of ["create-checkout", "stripe-webhook", "delete-account", "admin-account"]) {
-  try { await import(`${root}${loading}/index.ts`); } catch (e) { if (loading !== "admin-account") throw e; }  // older copies don't have it
+for (loading of ["create-checkout", "stripe-webhook", "delete-account", "admin-account", "delete-team", "invite-member", "notify", "billing-portal", "list-invoices"]) {
+  try { await import(`${root}${loading}/index.ts`); } catch (e) { if (!/admin-account|delete-team/.test(loading)) throw e; }  // older copies don't have them
 }
 const { stripe } = await import(`${root}_shared/shared.ts`);
 const log = console.error; console.error = () => {}; console.warn = () => {};
@@ -264,6 +269,48 @@ await test("admin: downgrading to a smaller plan, but never a bigger one or too 
   const a = await paying(); db.team_members = ["U", "M", "N"].map((user_id) => ({ team_id: "T", user_id })); const tight = await manage({ action: "downgrade", team: "T", plan: "team2" });
   db.team_members.pop(); const same = await manage({ action: "downgrade", team: "T", plan: "team8" }), r = await manage({ action: "downgrade", team: "T", plan: "team2" }); await tell("customer.subscription.updated", { id: a.id });
   return tight.status === 409 && same.status === 400 && r.ok && record().plan === "team2" && live().length === 1;
+});
+// Someone who owns two teams, and is in a third.
+const more = () => {
+  db.teams.push({ id: "T2", name: "Second", owner_id: "U" }, { id: "T3", name: "Theirs", owner_id: "X" });
+  db.team_members.push({ team_id: "T2", user_id: "U" }, { team_id: "T3", user_id: "U" }, { team_id: "T3", user_id: "X" });
+};
+await test("several teams: a payment is for the one that's open", async () => {
+  more(); const r = await call("create-checkout", { plan: "team2", team: "T2" });
+  return !!r.url && stripeData.sessions[0].team === "T2" && db.subscriptions.length === 1 && db.subscriptions[0].team_id === "T2";
+});
+await test("several teams: nothing is guessed, and only owners can pay", async () => {
+  more(); const all = await Promise.all(["create-checkout", "billing-portal", "list-invoices", "delete-team"].flatMap((f) => [call(f, { plan: "team2" }), call(f, { plan: "team2", team: "T3" }), call(f, { plan: "team2", team: "nope" })]));
+  return all.every((r) => r.status === 403) && !stripeData.sessions.length && db.teams.length === 3;
+});
+await test("several teams: deleting one ends its plan and leaves the rest", async () => {
+  const a = await paying(); more(); const second = await call("delete-team", { team: "T2" }), still = live().length === 1 && db.teams.length === 2 && cleared.join() === "T2";
+  const first = await call("delete-team", { team: "T" });
+  return second.ok && still && first.ok && a.status === "canceled" && db.teams.map((t) => t.id).join() === "T3" && !deleted.length;
+});
+await test("several teams: one with people in it, or suspended, isn't deleted", async () => {
+  more(); db.team_members.push({ team_id: "T2", user_id: "M" }); db.teams[0].suspended_at = "2026-01-01";
+  const a = await call("delete-team", { team: "T2" }), b = await call("delete-team", { team: "T" });
+  return a.status === 409 && b.status === 403 && db.teams.length === 3 && !cleared.length;
+});
+await test("several teams: if Stripe can't end the plan, the team isn't deleted", async () => {
+  await paying(); fail = "DELETE /v1/subscriptions"; const r = await call("delete-team", { team: "T" });
+  return r.status === 500 && db.teams.length === 1 && !cleared.length;
+});
+await test("several teams: an account isn't deleted while any of them has other people", async () => {
+  await paying(); more(); db.team_members.push({ team_id: "T2", user_id: "M" }); const r = await call("delete-account");
+  const kept = r.status === 409 && /Second/.test(r.error) && !deleted.length && live().length === 1 && !cleared.length;
+  db.team_members.pop(); const again = await call("delete-account");
+  return kept && again.ok && deleted.join() === "U" && live().length === 0 && cleared.sort().join() === "T,T2" && db.teams.map((t) => t.id).join() === "T3";
+});
+await test("several teams: an invitation is to the one that's open", async () => {
+  more(); const r = await call("invite-member", { email: "New@X.com", team: "T2" });
+  return r.ok && r.emailed && asked.join() === "T2,new@x.com" && emails[0].join() === "invite,new@x.com,Second";
+});
+await test("several teams: waiting emails go out for each, but not for other teams", async () => {
+  more(); const one = (id: string, team_id: string) => ({ id, team_id, kind: "owner", actor_name: "Ann", body: "", sent_at: null, team_members: { name: "Bo", email: `${id}@x.com` }, teams: { name: team_id }, tickets: null });
+  db.notifications = [one("a", "T"), one("b", "T3"), one("c", "OTHER")]; const r = await call("notify");
+  return r.sent === 2 && emails.map((e) => e.to[0]).join() === "a@x.com,b@x.com" && db.notifications[2].sent_at === null;
 });
 reset();
 check("a forged message from Stripe is refused", (await handlers["stripe-webhook"](new Request("https://fn.test", { method: "POST", headers: { "stripe-signature": "t=1,v1=00" }, body: "{}" }))).status === 400);

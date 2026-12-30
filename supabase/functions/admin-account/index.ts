@@ -1,7 +1,7 @@
 // What site admins can do to an account that needs Stripe or the service role key:
 // deleting it, and changing the plan of a team that's paying. The database does the rest.
 import { deletePerson, endPayments } from "../_shared/accounts.ts";
-import { admin, callerClient, corsHeaders, getUser, json, liveSubscriptions, ownedTeam, stripe } from "../_shared/shared.ts";
+import { admin, callerClient, corsHeaders, getUser, json, liveSubscriptions, ownedTeams, stripe } from "../_shared/shared.ts";
 
 // "a***@acme.example", so the record of a deletion doesn't keep the address.
 const mask = (email: string) => email.replace(/^([^@]?)[^@]*/, "$1***");
@@ -35,9 +35,9 @@ Deno.serve(async (req) => {
       if (String(body.email ?? "").trim().toLowerCase() !== (person.email ?? "").toLowerCase()) {
         return json({ error: "That isn't the account's email address." }, 400);
       }
-      const team = await ownedTeam(person.id);
-      await deletePerson(person.id, team?.id);
-      await note("Deleted an account", mask(person.email ?? "") + (team ? `, with the team ${team.name}` : ""));
+      const teams = await ownedTeams(person.id);
+      await deletePerson(person.id, teams.map((t) => t.id));
+      await note("Deleted an account", mask(person.email ?? "") + (teams.length ? `, with ${teams.length === 1 ? "the team" : "the teams"} ${teams.map((t) => t.name).join(", ")}` : ""));
       return json({ ok: true });
     }
 

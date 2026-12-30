@@ -30,10 +30,11 @@ alter table public.plans enable row level security;
 create policy "read plans" on public.plans for select to authenticated using (true);
 
 -- ------------------------------------------------------------------- teams
--- Everyone belongs to at most one team. The owner pays, adds and removes people.
+-- People can be in several teams, each with its own boards, people, files and plan. The
+-- owner pays, adds and removes people.
 create table public.teams (
   id         uuid primary key default gen_random_uuid(),
-  owner_id   uuid not null unique references auth.users on delete cascade,
+  owner_id   uuid not null references auth.users on delete cascade,
   name       text not null check (char_length(name) between 1 and 80),
   created_at timestamptz not null default now(),
   changed_at timestamptz not null default now(),  -- moves on every change, for live updates
@@ -41,8 +42,9 @@ create table public.teams (
   suspended_at timestamptz,                       -- set by a site admin
   free_plan  text references public.plans check (free_plan <> 'free')  -- free for life, at this size: also set by a site admin
 );
+create index teams_owner_idx on public.teams (owner_id);
 create table public.team_members (
-  user_id   uuid primary key references auth.users on delete cascade,
+  user_id   uuid not null references auth.users on delete cascade,
   team_id   uuid not null references public.teams on delete cascade,
   name      text not null check (char_length(name) between 1 and 60),
   email     text not null,
@@ -50,8 +52,10 @@ create table public.team_members (
             check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
   picture   text check (char_length(picture) <= 40000 and picture ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$'),  -- a small image
   email_me  boolean not null default true,    -- emails about tickets and comments
-  joined_at timestamptz not null default now()
+  joined_at timestamptz not null default now(),
+  primary key (team_id, user_id)
 );
+create index team_members_user_idx on public.team_members (user_id, joined_at);
 create index team_members_team_idx on public.team_members (team_id, joined_at);
 create table public.team_invites (
   id         uuid primary key default gen_random_uuid(),
@@ -111,7 +115,7 @@ create table public.tickets (
               check (status in ('backlog', 'todo', 'doing', 'review', 'done')),
   priority    text not null default 'Medium'
               check (priority in ('Urgent', 'High', 'Medium', 'Low')),
-  assignee_id uuid references public.team_members on delete set null,
+  assignee_id uuid,  -- someone in this team. members_before_delete clears it when they leave.
   assignee    text not null default '' check (char_length(assignee) <= 60),  -- their name, kept if they leave
   due_date    date,
   archived    boolean not null default false,  -- off the board, only for finished tickets
@@ -120,7 +124,8 @@ create table public.tickets (
   steps_done  smallint not null default 0,      -- how much is ticked: see steps_after_write
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
-  unique (board_id, num)
+  unique (board_id, num),
+  constraint tickets_assignee_id_fkey foreign key (team_id, assignee_id) references public.team_members (team_id, user_id)
 );
 create index tickets_board_idx on public.tickets (board_id, num);
 create index tickets_changed_idx on public.tickets (board_id, updated_at);
@@ -227,13 +232,14 @@ alter table public.expected_people enable row level security;
 create table public.notifications (
   id         uuid primary key default gen_random_uuid(),
   team_id    uuid not null references public.teams on delete cascade,
-  user_id    uuid not null references public.team_members on delete cascade,  -- who to email
+  user_id    uuid not null,  -- who to email
   ticket_id  uuid references public.tickets on delete cascade,
   kind       text not null check (kind in ('assigned', 'comment', 'owner')),
   actor_name text not null,
   body       text not null default '',
   created_at timestamptz not null default now(),
-  sent_at    timestamptz
+  sent_at    timestamptz,
+  constraint notifications_user_id_fkey foreign key (team_id, user_id) references public.team_members (team_id, user_id) on delete cascade
 );
 create index notifications_waiting_idx on public.notifications (team_id, created_at) where sent_at is null;
 alter table public.notifications enable row level security;
@@ -312,13 +318,26 @@ create function public.banned() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from banned_people where user_id = auth.uid());
 $$;
-create function public.my_team() returns uuid
+-- Every team the person asking is in.
+create function public.my_teams() returns setof uuid
 language sql stable security definer set search_path = public as $$
   select team_id from team_members where user_id = auth.uid() and not banned();
 $$;
+-- The one they have open. The website names it in the x-team header of each request, so
+-- two tabs can have different teams open. Naming a team they aren't in gives nothing,
+-- never another of their teams. Without the header it's the first team they joined.
+-- Storage and live updates don't send the header, so rules for those use my_teams().
+create function public.my_team() returns uuid
+language sql stable security definer set search_path = public as $$
+  select case when h.asked is null
+    then (select m.team_id from team_members m where m.user_id = auth.uid() order by m.joined_at, m.team_id limit 1)
+    else (select m.team_id from team_members m where m.user_id = auth.uid() and m.team_id::text = h.asked) end
+  from (select nullif(nullif(current_setting('request.headers', true), '')::json ->> 'x-team', '') as asked) h
+  where not banned();
+$$;
 create function public.is_owner() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from teams where owner_id = auth.uid()) and not banned();
+  select exists (select 1 from teams where id = my_team() and owner_id = auth.uid());
 $$;
 
 -- A site admin can suspend a team. It can still read and download everything.
@@ -345,10 +364,10 @@ $$;
 create function public.can_edit_board(board uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
-    select 1 from boards b
-    where b.id = board and b.team_id = my_team() and b.deleted_at is null and not suspended()
+    select 1 from boards b join teams t on t.id = b.team_id
+    where b.id = board and b.team_id in (select my_teams()) and b.deleted_at is null and t.suspended_at is null
       and ((team_plan(b.team_id)).id <> 'free'
-           or (is_owner() and b.id = (select o.id from boards o where o.team_id = b.team_id and o.deleted_at is null
+           or (t.owner_id = auth.uid() and b.id = (select o.id from boards o where o.team_id = b.team_id and o.deleted_at is null
                                       order by o.created_at, o.id limit 1))));
 $$;
 create function public.can_add_board() returns boolean
@@ -359,7 +378,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 create policy "read own team" on public.teams
-  for select to authenticated using (id = (select public.my_team()));
+  for select to authenticated using (id in (select public.my_teams()));
 create policy "read own team members" on public.team_members
   for select to authenticated using (team_id = (select public.my_team()));
 create policy "owner reads invites" on public.team_invites
@@ -559,7 +578,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
   if not found then raise exception 'Ticket not found'; end if;
-  select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid();
+  select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid() and team_id = new.team_id;
   new.created_at := now();
   return new;
 end $$;
@@ -618,7 +637,8 @@ create function public.queue_email(people uuid[], about uuid, what text, words t
 language plpgsql security definer set search_path = public as $$
 declare actor team_members; m team_members; day timestamptz := now() - interval '24 hours';
 begin
-  select * into actor from team_members where user_id = auth.uid();
+  select * into actor from team_members where user_id = auth.uid()
+    and team_id = coalesce((select t.team_id from tickets t where t.id = about), my_team());
   if not found then return; end if;
   perform 1 from teams where id = actor.team_id for no key update;  -- one at a time, so the limits hold
   delete from notifications where team_id = actor.team_id and created_at < now() - interval '7 days';
@@ -723,7 +743,7 @@ begin
   if storage_used(new.team_id) + new.size > storage_max(new.team_id) then
     raise exception 'There isn''t enough room left in your team''s file storage.';
   end if;
-  select user_id, name into new.uploaded_by, new.uploader_name from team_members where user_id = auth.uid();
+  select user_id, name into new.uploaded_by, new.uploader_name from team_members where user_id = auth.uid() and team_id = new.team_id;
   new.id := gen_random_uuid(); new.ready := false; new.created_at := now();
   return new;
 end $$;
@@ -857,17 +877,25 @@ create function public.can_store_file(path text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from ticket_attachments a join tickets t on t.id = a.ticket_id
-    where path = a.team_id || '/' || a.id and a.team_id = my_team() and a.uploaded_by = auth.uid() and not a.ready
+    where path = a.team_id || '/' || a.id and a.team_id in (select my_teams()) and a.uploaded_by = auth.uid() and not a.ready
       and can_edit_board(t.board_id) and storage_used(a.team_id) <= storage_max(a.team_id));
+$$;
+
+-- Whether a stored file is in one of the caller's teams and belongs to nothing there. It
+-- looks past row level security, which hides files on boards in the bin and in other teams.
+create function public.is_stray(path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select split_part(path, '/', 1) in (select my_teams()::text)
+    and not exists (select 1 from ticket_attachments a where path = a.team_id || '/' || a.id);
 $$;
 
 -- When someone leaves, their tickets, comments and files keep their last name.
 create function public.members_before_delete() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  update tickets set assignee = old.name, assignee_id = null where assignee_id = old.user_id;
-  update ticket_comments set author_name = old.name where author_id = old.user_id;
-  update ticket_attachments set uploader_name = old.name where uploaded_by = old.user_id;
+  update tickets set assignee = old.name, assignee_id = null where assignee_id = old.user_id and team_id = old.team_id;
+  update ticket_comments set author_name = old.name where author_id = old.user_id and team_id = old.team_id;
+  update ticket_attachments set uploader_name = old.name where uploaded_by = old.user_id and team_id = old.team_id;
   return old;
 end $$;
 create trigger members_before_delete before delete on public.team_members
@@ -913,14 +941,28 @@ create function public.make_owner(member uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare team uuid;
 begin
-  select id into team from teams where owner_id = auth.uid() for update;
+  select id into team from teams where id = my_team() and owner_id = auth.uid() for update;
   if not found then raise exception 'Only the team owner can do that.'; end if;
   if member = auth.uid() then raise exception 'You already own this team.'; end if;
   if not exists (select 1 from team_members where user_id = member and team_id = team) then
     raise exception 'That person isn''t in your team.';
   end if;
+  perform pg_advisory_xact_lock(hashtext('owner:' || member));
+  if (select count(*) from teams where owner_id = member) >= 3 then
+    raise exception 'That person already owns 3 teams, which is the most allowed.';
+  end if;
   update teams set owner_id = member where id = team;
   perform queue_email(array[member], null, 'owner', '');
+end $$;
+
+-- Adds the person asking to a team, looking the same as in their other teams.
+create function public.add_member(team uuid, person_name text, addr text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into team_members (user_id, team_id, name, email) values (auth.uid(), team, left(trim(person_name), 60), addr);
+  update team_members m set colour = x.colour, picture = x.picture
+    from (select o.colour, o.picture from team_members o where o.user_id = auth.uid() and o.team_id <> team order by o.joined_at limit 1) x
+   where m.user_id = auth.uid() and m.team_id = team;
 end $$;
 
 -- ------------------------------------------------------------ team actions
@@ -932,13 +974,22 @@ declare new_team uuid; my_email text;
 begin
   select lower(email) into my_email from auth.users where id = auth.uid();
   if my_email is null then raise exception 'Please sign in again.'; end if;
-  if my_team() is not null then raise exception 'You''re already in a team.'; end if;
+  if banned() then raise exception 'This account has been banned.'; end if;
   if trim(coalesce(team_name, '')) = '' or trim(coalesce(person_name, '')) = '' then
     raise exception 'Enter a team name and your name.';
   end if;
+  perform pg_advisory_xact_lock(hashtext('owner:' || auth.uid()));  -- one at a time, so the limit holds
+  if (select count(*) from teams where owner_id = auth.uid()) >= 3 then
+    raise exception 'You already own 3 teams, which is the most allowed.';
+  end if;
+  if exists (select 1 from teams where owner_id = auth.uid() and suspended_at is not null) then
+    raise exception 'One of your teams is suspended, so you can''t create another.';
+  end if;
+  if exists (select 1 from teams where owner_id = auth.uid() and lower(name) = lower(left(trim(team_name), 80))) then
+    raise exception 'You already have a team with that name.';
+  end if;
   insert into teams (owner_id, name) values (auth.uid(), left(trim(team_name), 80)) returning id into new_team;
-  insert into team_members (user_id, team_id, name, email)
-    values (auth.uid(), new_team, left(trim(person_name), 60), my_email);
+  perform add_member(new_team, person_name, my_email);
   return new_team;
 end $$;
 
@@ -947,7 +998,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
   if trim(coalesce(new_name, '')) = '' then raise exception 'Enter a team name.'; end if;
-  update teams set name = left(trim(new_name), 80) where owner_id = auth.uid();
+  update teams set name = left(trim(new_name), 80) where id = my_team();
 end $$;
 
 -- Called by the invite-member function, which then sends the email.
@@ -997,27 +1048,34 @@ language sql stable security definer set search_path = public as $$
   from auth.users u
   join team_invites i on i.email = lower(u.email) and i.expires_at > now()
   join teams t on t.id = i.team_id
-  join team_members m on m.user_id = t.owner_id
+  join team_members m on m.user_id = t.owner_id and m.team_id = t.id
   where u.id = auth.uid() and u.email_confirmed_at is not null
   order by i.created_at desc;
 $$;
 
+create function public.decline_invite(invite uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from team_invites i using auth.users u
+   where i.id = invite and u.id = auth.uid() and i.email = lower(u.email) and u.email_confirmed_at is not null;
+$$;
 create function public.accept_invite(invite uuid, person_name text) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare team uuid; my_email text;
 begin
-  if my_team() is not null then raise exception 'You''re already in a team.'; end if;
+  if banned() then raise exception 'This account has been banned.'; end if;
   if trim(coalesce(person_name, '')) = '' then raise exception 'Enter your name.'; end if;
   select i.team_id, i.email into team, my_email
     from team_invites i join auth.users u on lower(u.email) = i.email
    where i.id = invite and u.id = auth.uid() and u.email_confirmed_at is not null and i.expires_at > now();
   if team is null then raise exception 'That invitation has ended. Ask the team owner for a new one.'; end if;
   perform 1 from teams where id = team for update;
+  if exists (select 1 from team_members where team_id = team and user_id = auth.uid()) then
+    raise exception 'You''re already in that team.';
+  end if;
   if (select count(*) from team_members where team_id = team) >= (team_plan(team)).seats then
     raise exception 'That team is full. Ask its owner to choose a bigger plan.';
   end if;
-  insert into team_members (user_id, team_id, name, email)
-    values (auth.uid(), team, left(trim(person_name), 60), my_email);
+  perform add_member(team, person_name, my_email);
   delete from team_invites where id = invite;
   -- Someone named on imported tickets now gets those tickets.
   update tickets t set assignee_id = auth.uid() from expected_people e
@@ -1070,18 +1128,20 @@ create function public.leave_team() returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if is_owner() then raise exception 'The owner can''t leave the team.'; end if;
-  delete from team_members where user_id = auth.uid();
+  delete from team_members where user_id = auth.uid() and team_id = my_team();
 end $$;
 
 -- People change their own name, colour, picture and emails, never anyone else's. The website
--- shrinks the picture first; leave it null for initials.
+-- shrinks the picture first; leave it null for initials. They look the same in every team,
+-- but emails are on or off for each one.
 create function public.save_profile(new_name text, new_colour text, new_picture text, new_email_me boolean) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if trim(coalesce(new_name, '')) = '' then raise exception 'Enter your name.'; end if;
-  update team_members set name = left(trim(new_name), 60), colour = new_colour, picture = new_picture, email_me = new_email_me
+  if my_team() is null then raise exception 'Join or create a team first.'; end if;
+  update team_members set name = left(trim(new_name), 60), colour = new_colour, picture = new_picture,
+    email_me = case when team_id = my_team() then new_email_me else email_me end
    where user_id = auth.uid();
-  if not found then raise exception 'Join or create a team first.'; end if;
 end $$;
 
 -- ------------------------------------------------------- what the app shows
@@ -1089,6 +1149,8 @@ create function public.my_access() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'billing_enabled',      a.billing_enabled,
+    'teams',                (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'is_owner', x.owner_id = auth.uid()) order by lower(x.name), x.id), '[]')
+                             from teams x where x.id in (select my_teams())),
     'team_id',              t.id,
     'team_name',            t.name,
     'owner_id',             t.owner_id,
@@ -1110,6 +1172,12 @@ language sql stable security definer set search_path = public as $$
   left join teams t on t.id = my_team()
   left join lateral team_plan(t.id) p on t.id is not null
   left join subscriptions s on s.team_id = t.id;
+$$;
+
+-- Which of the caller's teams a board is in, for links to a team that isn't open.
+create function public.board_team(board uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select team_id from boards where id = board and deleted_at is null and team_id in (select my_teams());
 $$;
 
 -- One row per board with ticket counts, newest activity first. Runs as the
@@ -1143,9 +1211,10 @@ $$;
 -- happen inside other triggers, which is what pg_trigger_depth() checks.
 create function public.stop_if_suspended() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare team uuid := my_team();
+declare row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end; team uuid;
 begin
-  if tg_table_name = 'team_members' then team := new.team_id; end if;
+  -- The team the row is in. Rows being added don't always say yet, so then it's the one that's open.
+  team := coalesce((row ->> case when tg_table_name = 'teams' then 'id' else 'team_id' end)::uuid, my_team());
   if auth.uid() is not null and pg_trigger_depth() = 1
      and exists (select 1 from teams where id = team and suspended_at is not null) then
     raise exception 'This team is suspended, so nothing in it can be changed.';
@@ -1228,7 +1297,7 @@ begin
       -- the team's own plan, even while payments are off and everyone has the largest
       coalesce(h.free_plan, case when s.status in ('active', 'trialing', 'past_due') then s.plan end, 'free'), h.free_plan is not null,
       s.status, coalesce(s.cancel_at_period_end, false), storage_used(h.id), h.created_at, h.changed_at, h.suspended_at, h.n
-    from hits h left join team_members o on o.user_id = h.owner_id left join subscriptions s on s.team_id = h.id
+    from hits h left join team_members o on o.user_id = h.owner_id and o.team_id = h.id left join subscriptions s on s.team_id = h.id
     order by h.changed_at desc, h.id;
 end $$;
 create function public.admin_team(team uuid) returns jsonb
@@ -1411,7 +1480,7 @@ grant select, insert, update, delete on public.expected_people to service_role;
 -- Supabase lets signed-in people run new functions by default, so take that away
 -- first. team_plan() stays private: it would answer for any team.
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function public.my_team(), public.is_owner(), public.can_edit_board(uuid), public.can_add_board(),
+grant execute on function public.my_team(), public.my_teams(), public.is_stray(text), public.board_team(uuid), public.decline_invite(uuid), public.is_owner(), public.can_edit_board(uuid), public.can_add_board(),
   public.my_access(), public.my_boards(), public.my_invites(),
   public.create_team(text, text), public.rename_team(text), public.add_invite(text), public.cancel_invite(uuid),
   public.accept_invite(uuid, text), public.remove_member(uuid), public.leave_team(),
@@ -1436,10 +1505,9 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
   ('attachments', 'attachments', false, 10485760, array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/octet-stream']);
 create policy "team reads its files" on storage.objects
   for select to authenticated
-  using (bucket_id = 'attachments' and split_part(name, '/', 1) = (select public.my_team())::text);
+  using (bucket_id = 'attachments' and split_part(name, '/', 1) in (select public.my_teams()::text));
 create policy "team adds files" on storage.objects
   for insert to authenticated with check (bucket_id = 'attachments' and public.can_store_file(name));
 create policy "team clears away stray files" on storage.objects
   for delete to authenticated
-  using (bucket_id = 'attachments' and split_part(name, '/', 1) = (select public.my_team())::text
-         and not exists (select 1 from public.ticket_attachments a where objects.name = a.team_id || '/' || a.id));
+  using (bucket_id = 'attachments' and public.is_stray(name));

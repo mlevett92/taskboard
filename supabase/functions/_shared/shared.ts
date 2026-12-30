@@ -35,13 +35,14 @@ export function json(body: unknown, status = 200): Response {
 }
 
 // A database connection with the caller's own permissions, so the database rules apply.
-export function callerClient(req: Request) {
+// `team` is the one they have open: see my_team() in schema.sql.
+export function callerClient(req: Request, team?: unknown) {
   const header = req.headers.get("Authorization");
   if (!header) return null;
   return createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_ANON_KEY")!,
-    { global: { headers: { Authorization: header } }, auth: { persistSession: false } },
+    { global: { headers: { Authorization: header, ...(team ? { "x-team": String(team) } : {}) } }, auth: { persistSession: false } },
   );
 }
 
@@ -58,11 +59,24 @@ export async function getUser(req: Request) {
   return ban ? null : data.user;
 }
 
-// The team this person owns, or null. Only owners deal with payments.
-export async function ownedTeam(userId: string): Promise<{ id: string; name: string } | null> {
-  const { data, error } = await admin.from("teams").select("id,name").eq("owner_id", userId).maybeSingle();
+// Every team this person owns, oldest first.
+export async function ownedTeams(userId: string): Promise<{ id: string; name: string }[]> {
+  const { data, error } = await admin.from("teams").select("id,name").eq("owner_id", userId)
+    .order("created_at", { ascending: true }).order("id", { ascending: true });
   if (error) throw error;
   return data;
+}
+// The one they have open, or null if they don't own it. Only owners deal with payments. The
+// website always says which. Without that, it's only clear if they own just one.
+export async function ownedTeam(userId: string, team: unknown): Promise<{ id: string; name: string } | null> {
+  const teams = await ownedTeams(userId);
+  return (team ? teams.find((t) => t.id === team) : teams.length === 1 ? teams[0] : null) ?? null;
+}
+// How many people are in a team.
+export async function teamSize(teamId: string): Promise<number> {
+  const { count, error } = await admin.from("team_members").select("*", { count: "exact", head: true }).eq("team_id", teamId);
+  if (error) throw error;
+  return count ?? 0;
 }
 
 export const LIVE_STATUSES = ["active", "trialing", "past_due"];

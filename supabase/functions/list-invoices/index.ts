@@ -6,7 +6,8 @@ Deno.serve(async (req) => {
   try {
     const user = await getUser(req);
     if (!user) return json({ error: "Please sign in again." }, 401);
-    const team = await ownedTeam(user.id);
+    const body = await req.json().catch(() => ({}));
+    const team = await ownedTeam(user.id, body?.team);
     if (!team) return json({ error: "Only the team owner can see invoices." }, 403);
 
     const { data: row, error } = await admin.from("subscriptions")

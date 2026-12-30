@@ -36,7 +36,8 @@ Deno.serve(async (req) => {
     const user = await getUser(req);
     if (!user) return json({ error: "Please sign in again." }, 401);
     if (!siteUrl) return json({ error: "The site address isn't configured yet." }, 500);
-    const team = await ownedTeam(user.id);
+    const body = await req.json().catch(() => ({}));
+    const team = await ownedTeam(user.id, body?.team);
     if (!team) return json({ error: "Only the team owner can choose a plan." }, 403);
 
     const { data: state, error: stateError } = await admin.from("teams").select("suspended_at,free_plan").eq("id", team.id).single();
@@ -44,7 +45,6 @@ Deno.serve(async (req) => {
     if (state.suspended_at) return json({ error: "Your team is suspended, so you can't choose a plan." }, 403);
     if (state.free_plan) return json({ error: "Your team's plan is free, so there's nothing to pay." }, 409);
 
-    const body = await req.json().catch(() => ({}));
     const { data: plan, error: planError } = await admin.from("plans")
       .select("id,seats,price_pence,stripe_price_id").eq("id", String(body?.plan ?? "")).maybeSingle();
     if (planError) throw planError;

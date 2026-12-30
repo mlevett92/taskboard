@@ -12,7 +12,10 @@ def check(n,c): results.append((n,bool(c)))
 def until(pg,js):
     # wait_for_function needs eval, which the site's CSP blocks, so poll instead
     for _ in range(200):
-        if pg.evaluate(js): return
+        try:
+            if pg.evaluate(js): return
+        except Exception as e:
+            if 'context was destroyed' not in str(e): raise   # the page is starting again
         pg.wait_for_timeout(25)
     raise AssertionError('timed out waiting for '+js)
 def leave(pg):
@@ -159,7 +162,7 @@ with sync_playwright() as p:
     pg.fill('#up-name','Olive'); pg.fill('#up-team','Acme Design'); pg.click('#auth-submit'); msg('#auth-msg','emailed you a link')
     sign_in('own@x.com'); pg.wait_for_selector('#home:not([hidden])')
     check('first sign-in creates the team', pg.evaluate('__fake.team.name')=='Acme Design' and pg.evaluate('__fake.members[0].name')=='Olive')
-    tab('team'); pg.wait_for_selector('#team:not([hidden])'); until(pg,'document.querySelectorAll(".member").length==1')
+    tab('team'); pg.wait_for_selector('#team:not([hidden])'); until(pg,'document.querySelectorAll("#members .member").length==1')
     check('team page shows the owner', pg.inner_text('#team-name')=='Acme Design' and 'Olive (you)' in pg.inner_text('#members') and 'Owner' in pg.inner_text('#members') and '1 of 20 accounts' in pg.inner_text('#team-summary'))
     pg.fill('#invite-email','nope'); pg.click('#invite-send'); check('bad email refused', 'valid email' in pg.inner_text('#invite-msg'))
     pg.fill('#invite-email','Bob@x.com'); pg.click('#invite-send'); msg('#invite-msg','Invitation sent to bob@x.com')
@@ -227,7 +230,7 @@ with sync_playwright() as p:
     pg.evaluate('__fake.invoiceError="Your invoices could not be loaded."'); tab('plan'); msg('#invoice-msg','could not be loaded'); check('invoice problem is explained', not pg.is_visible('#invoices')); pg.evaluate('__fake.invoiceError=null')
     pg.click('#account-plan'); pg.wait_for_selector('#pay[open]'); check('current plan is marked', 'your plan' in pg.inner_text('#plans') and pg.is_disabled('#pay-go'))
     pg.check('input[name=plan][value=team8]'); check('upgrade explains the charge', 'pay the difference' in pg.inner_text('#pay-terms')); pg.click('#pay-go'); msg('#notice','Your plan has changed'); msg('#team-summary','2 of 8 accounts')
-    check('plan sent to the server', pg.evaluate('JSON.stringify(__fake.calls.filter(c=>c[1]=="create-checkout").pop())')=='["fn","create-checkout",{"plan":"team8"}]')
+    check('plan sent to the server', pg.evaluate('JSON.stringify(__fake.calls.filter(c=>c[1]=="create-checkout").pop())')=='["fn","create-checkout",{"plan":"team8","team":"team"}]')
     # due dates, comments, My tickets, live updates (Olive owns the team, Bob is in it)
     day=lambda n: pg.evaluate(f'(()=>{{const d=new Date();d.setDate(d.getDate()+({n}));return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(x=>String(x).padStart(2,"0")).join("-")}})()')
     sent=lambda: pg.evaluate('__fake.calls.filter(c=>c[1]=="notify").length')
@@ -309,7 +312,7 @@ with sync_playwright() as p:
     once.goto(U); once.wait_for_selector('#app:not([hidden])'); once.wait_for_timeout(300); check('already signed in: everything loads once', once.evaluate('JSON.stringify([__fake.asked.my_boards,__fake.asked.stray_files])')=='[1,1]'); once.close()
     # the same board, handed over to Bob
     was=pg.evaluate('JSON.stringify(__fake.sub||null)'); pg.evaluate('__fake.sub={plan:"team8",status:"active"}')
-    tab('team'); pg.wait_for_selector('.member'); bob=pg.locator('.member',has_text='bob@x.com'); bob.get_by_role('button',name='Make owner').click(); check('handing over asks to confirm', pg.evaluate('__fake.team.owner')=='u:own@x.com')
+    tab('team'); pg.wait_for_selector('#members .member'); bob=pg.locator('#members .member',has_text='bob@x.com'); bob.get_by_role('button',name='Make owner').click(); check('handing over asks to confirm', pg.evaluate('__fake.team.owner')=='u:own@x.com')
     bob.get_by_role('button',name='Confirm: make Bob the owner').click(); msg('#notice','Bob now owns this team'); msg('#member-text','owned by Bob'); check('handed over: old owner loses the tools and hears about the card', pg.is_visible('#member-of') and not pg.is_visible('#team') and 'owned by Bob' in pg.inner_text('#member-text') and 'same card' in pg.inner_text('#notice'))
     pg.evaluate(f'__fake.sub={was}')
     sign_out(); check('signing out stops live updates', pg.evaluate('__fake.channels.length')==0)
@@ -340,7 +343,7 @@ with sync_playwright() as p:
     pg.evaluate('__fake.team.owner="u:own@x.com";__fake.members[1].name="Bob";__fake.tickets=__fake.tickets.filter(t=>!/^x/.test(t.id))'); sign_out(); sign_in('own@x.com'); pg.wait_for_selector('.bcard')
     # removing people, deleting accounts
     tab('plan'); until(pg,'document.querySelector("#plan").textContent.includes("up to 8 accounts")'); check('account page shows the plan and lets the owner change it', pg.inner_text('#account-plan')=='Change plan' and pg.is_visible('#manage')); pg.click('#tabs a[data-tab=profile]'); pg.click('#delete-account'); pg.wait_for_selector('#gone[open]'); check('owner with a team must remove people first', 'remove the other people' in pg.inner_text('#gone-text') and pg.is_disabled('#gone-go')); pg.click('#gone-cancel')
-    tab('team'); pg.locator('.member',has_text='Bob').get_by_role('button',name='Remove').click(); check('removing asks to confirm', 'Confirm: remove Bob' in pg.inner_text('#members') and pg.evaluate('__fake.members.length')==2)
+    tab('team'); pg.locator('#members .member',has_text='Bob').get_by_role('button',name='Remove').click(); check('removing asks to confirm', 'Confirm: remove Bob' in pg.inner_text('#members') and pg.evaluate('__fake.members.length')==2)
     pg.get_by_role('button',name='Confirm: remove Bob').click(); msg('#notice','Bob has been removed'); check('member removed', pg.evaluate('__fake.members.length')==1); sign_out()
     sign_in('bob@x.com'); pg.wait_for_selector('#setup:not([hidden])'); check('removed person is not put in a new team', pg.evaluate('__fake.members.length')==1 and not pg.is_visible('#app'))
     b.close()
@@ -489,6 +492,42 @@ with sync_playwright() as p:
     pg.evaluate('__fake.tickets.find(t=>t.id=="t4").status="doing";__fake.ping()'); until(pg,'document.querySelectorAll(".col-doing .card").length==1'); check("backlog: a team-mate's move shows up live", pg.inner_text('#in-count')=='4')
     pg.evaluate('location.hash="#/b/00000000-0000-4000-9000-000000000001/5"'); pg.wait_for_selector('#dlg[open]'); check('backlog: a link to one of its tickets opens it there', pg.input_value('#title')=='Later 5' and pg.is_visible('.backlog') and pg.url.endswith('/backlog')); leave(pg)
     pg.go_back(); b.close()
+    # several teams
+    W="00000000-0000-4000-9000-0000000000a1"
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':900},reduced_motion='reduce')
+    west='{id:"west",team:{name:"West",owner:"u:q@x.com"},members:[{user_id:"u:q@x.com",name:"Quin",email:"q@x.com",joined_at:"2026-01-01",colour:"blue"},{user_id:"u:l@x.com",name:"Lou",email:"l@x.com",joined_at:"2026-01-02",colour:"green"}],boards:[{id:"'+W+'",name:"West board",ticket_counter:1,created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}],tickets:[{id:"w1",board_id:"'+W+'",num:1,title:"West job",description:"",status:"todo",priority:"Medium",assignee:"Lou",assignee_id:"u:l@x.com",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]}'
+    north='{id:"north",team:{name:"North",owner:"u:n@x.com"},members:[{user_id:"u:n@x.com",name:"Nia",email:"n@x.com",joined_at:"2026-01-01"}],invites:[{id:"inv1",email:"l@x.com",expires_at:"2099-01-01"}],boards:[],tickets:[]}'
+    here=lambda: pg.evaluate('__fake.id'); ready=lambda name: until(pg,f'window.__fake&&document.querySelector("#team-now").textContent=={name!r}&&!document.querySelector("#app").hidden')
+    pg=setup(ctx,seed+'__fake.persist=true;'); enter_board(); check('teams: with one team there is no switcher', not pg.is_visible('#team-pick'))
+    pg.evaluate('__fake.more.push('+west+','+north+')'); pg.goto(U+'#/'); pg.reload(); ready('Acme'); pg.wait_for_selector('#asks .ask'); pg.wait_for_selector('.bcard')
+    check('teams: the header says which team is open', pg.is_visible('#team-pick') and pg.inner_text('#team-now')=='Acme' and 'Labelled' in pg.inner_text('#boards') and 'West board' not in pg.inner_text('#boards')); check('teams: an invitation shows on the homepage', 'Nia invited you to join North.' in pg.inner_text('#asks')); pg.screenshot(path='shot-teams-home.png')
+    pg.click('#team-pick'); check('teams: the menu lists them, with the open one marked', pg.eval_on_selector_all('#team-menu button','x=>x.map(b=>b.textContent)')==['Acme','West'] and pg.inner_text('#team-menu [aria-current]')=='Acme'); pg.screenshot(path='shot-teams-menu.png')
+    pg.click('#team-menu button:has-text("West")'); ready('West'); pg.wait_for_selector('.bcard'); check('teams: switching shows only that team', 'West board' in pg.inner_text('#boards') and 'Labelled' not in pg.inner_text('#boards') and here()=='west')
+    pg.click('#mine-link'); pg.wait_for_selector('#mine-list tbody'); check('teams: My tickets says which team', pg.inner_text('#mine-team')=='In West' and 'West job' in pg.inner_text('#mine-list'))
+    pg.evaluate('location.hash="#/b/00000000-0000-4000-9000-000000000001/2"'); ready('Acme'); pg.wait_for_selector('#dlg[open]'); msg('#notice','This board is in Acme'); check('teams: a link to a ticket in another team opens that team', pg.input_value('#title')=='Ticket 2' and 'This board is in Acme' in pg.inner_text('#notice')); leave(pg)
+    pg.evaluate('location.hash="#/b/00000000-0000-4000-9000-00000000dead"'); until(pg,'document.querySelector("#notice").textContent.includes("has been deleted")'); check('teams: a board that is in none of them still says so', here()=='team')
+    pg.evaluate('localStorage.setItem("team","west")'); pg.reload(); ready('Acme'); check("teams: another tab's choice doesn't change this one", here()=='team')
+    # the Team tab
+    pg.click('#account-link'); pg.click('#tabs a[data-tab=team]'); pg.wait_for_selector('#team-asks .ask'); check('teams: listed on the Team tab', 'Acme' in pg.inner_text('#team-list') and "You're a member" in pg.inner_text('#team-list li:has-text("West")') and 'Open now' in pg.inner_text('#team-list li:has-text("Acme")')); pg.screenshot(path='shot-teams-account.png',full_page=True)
+    pg.click('#tabs a[data-tab=profile]'); pg.click('#profile'); check('teams: the profile says emails are for this team', 'this is for Acme' in pg.inner_text('#pteams')); pg.click('#pcancel'); pg.click('#tabs a[data-tab=team]')
+    pg.click('#new-team-go'); check('teams: a new one needs a name', 'Enter a team name' in pg.inner_text('#new-team-msg')); pg.fill('#new-team-name','acme'); pg.click('#new-team-go'); msg('#new-team-msg','already have a team'); check('teams: and not one you already use', True)
+    pg.fill('#new-team-name','Side project'); pg.keyboard.press('Enter'); ready('Side project'); pg.wait_for_selector('#home-empty:not([hidden])'); msg('#notice','Side project is ready'); check('teams: a new team opens, empty, with you as its owner', 'Side project is ready' in pg.inner_text('#notice') and pg.evaluate('__fake.team.owner')=='u:l@x.com' and pg.evaluate('__fake.members.map(m=>m.name).join()')=='Lou')
+    pg.click('#asks button:has-text("Join North")'); ready('North'); msg('#notice',"You've joined North"); check('teams: joining opens the team, under the same name', "You've joined North" in pg.inner_text('#notice') and pg.evaluate('__fake.members.map(m=>m.name).join()')=='Nia,Lou' and pg.locator('#asks .ask').count()==0)
+    pg.click('#account-link'); pg.click('#tabs a[data-tab=team]'); check('teams: only an owner can delete a team', not pg.is_visible('#team-delete')); pg.click('#leave'); pg.click('#leave'); until(pg,'document.querySelector("#notice").textContent.includes("left North")'); check('teams: leaving one opens another', here()!='north' and pg.evaluate('__fake.more.find(t=>t.id=="north").members.length')==1)
+    # deleting
+    if pg.inner_text('#team-now')!='Side project': pg.click('#team-pick'); pg.click('#team-menu button:has-text("Side project")'); ready('Side project')
+    pg.evaluate('location.hash="#/account/team"'); pg.wait_for_selector('#team-delete'); pg.evaluate('__fake.addMember("p@x.com","Priya")'); pg.click('#team-delete'); pg.wait_for_selector('#tgone[open]'); check('teams: one with other people in it can not be deleted', pg.is_disabled('#tgone-go') and 'Remove them first' in pg.inner_text('#tgone-text')); pg.click('#tgone-cancel')
+    pg.evaluate('__fake.members.pop()'); pg.click('#team-delete'); pg.wait_for_selector('#tgone[open]'); check('teams: deleting says exactly what goes', 'Side project' in pg.inner_text('#tgone-title') and 'Your login and any other teams stay' in pg.inner_text('#tgone-text')); pg.screenshot(path='shot-teams-delete.png')
+    pg.click('#tgone-go'); until(pg,'document.querySelector("#notice").textContent.includes("Side project has been deleted")'); check('teams: only that team is deleted', pg.evaluate('__fake.calls.filter(c=>c[0]=="fn"&&/delete/.test(c[1])).map(c=>c[1]).join()')=='delete-team' and here() in ('team','west') and pg.locator('#team-menu button').count()==2)
+    # removed while it's open
+    pg.click('#team-pick'); pg.click('#team-menu button:has-text("West")') if pg.inner_text('#team-now')!='West' else pg.keyboard.press('Escape'); ready('West'); pg.wait_for_selector('.bcard')
+    pg.evaluate('__fake.members=__fake.members.filter(m=>m.name!="Lou");__fake.ping()'); until(pg,'document.querySelector("#notice").textContent.includes("no longer in West")'); check('teams: being removed from one moves you to another, and says so', here()=='team' and 'West board' not in pg.inner_text('#boards') and not pg.is_visible('#team-pick'))
+    pg.click('#account-link'); pg.click('#delete-account'); pg.wait_for_selector('#gone[open]'); check('teams: deleting an account still names what goes', 'your team and all its boards' in pg.inner_text('#gone-text')); pg.click('#gone-cancel')
+    pg.click('#signout'); until(pg,'!document.querySelector("#welcome").hidden||!document.querySelector("#auth").hidden'); check('teams: logging out forgets the choice', pg.evaluate('[sessionStorage.team,localStorage.team].every(x=>!x)')); ctx.close()
+    for name,w,h,dark in [('phone',390,844,0),('small',320,700,1)]:
+        ctx=b.new_context(viewport={'width':w,'height':h},reduced_motion='reduce',color_scheme='dark' if dark else 'light'); pg=setup(ctx,seed+'__fake.team.name="Forest Design Partnership";__fake.more.push('+west+','+north+');'); enter_board(); pg.evaluate('location.hash="#/"'); pg.wait_for_selector('#asks .ask >> visible=true')
+        fits=lambda: pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth'); check(f'teams: fits on {name}', fits() and pg.is_visible('#team-pick')); pg.click('#team-pick'); pg.wait_for_timeout(150); pg.screenshot(path=f'shot-teams-{name}.png'); pg.keyboard.press('Escape'); pg.evaluate('location.hash="#/account/team"'); pg.wait_for_selector('#team-list li'); check(f'teams: the Team tab fits on {name}', fits()); pg.screenshot(path=f'shot-teams-account-{name}.png',full_page=True); ctx.close()
+    b.close()
     # several at once
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800},reduced_motion='reduce')
     many='__fake.tickets.push(...Array.from({length:6},(_,i)=>i+3).map(n=>({...__fake.tickets[0],id:"t"+n,num:n,title:"Later "+n,status:"backlog"})));__fake.boards[0].ticket_counter=8;'

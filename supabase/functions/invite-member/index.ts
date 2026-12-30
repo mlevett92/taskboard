@@ -7,10 +7,10 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const user = await getUser(req);
-    const caller = callerClient(req);
+    const body = await req.json().catch(() => ({}));
+    const caller = callerClient(req, body?.team);
     if (!user || !caller) return json({ error: "Please sign in again." }, 401);
 
-    const body = await req.json().catch(() => ({}));
     const email = String(body?.email ?? "").trim().toLowerCase();
     const { error } = await caller.rpc("add_invite", { invite_email: email });
     if (error) {
@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
       throw error;
     }
 
-    const team = await ownedTeam(user.id);
+    const team = await ownedTeam(user.id, body?.team);
     // The name goes in an email to someone who may not know the sender, so leave it
     // out if it looks like a web address.
     const name = /:\/\/|www\.|[a-z0-9]\.[a-z]{2,}/i.test(team?.name ?? "") ? "a team" : team?.name;

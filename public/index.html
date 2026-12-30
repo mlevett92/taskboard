@@ -123,8 +123,9 @@
 <div id="app" class="app" hidden>
   <header class="top">
     <a href="#/" class="brand">Kanbarn</a>
+    <button type="button" id="team-pick" class="team-pick" popovertarget="team-menu" title="Change team" hidden><span class="sr">Team: </span><span id="team-now"></span></button>
     <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
-    <a href="#/account" id="account-link" class="account-link"><span id="me"></span>Account</a>
+    <a href="#/account" id="account-link" class="account-link"><span id="me"></span><span class="acc">Account</span></a>
   </header>
 
   <section id="banner" class="banner" hidden>
@@ -147,6 +148,7 @@
         <button id="new-board" class="primary">New board</button>
       </div>
     </div>
+    <div id="asks" class="asks"></div>
     <div id="boards" class="boards"></div>
     <div id="home-empty" class="empty-home" hidden>
       <p><strong>No boards yet</strong></p>
@@ -162,6 +164,7 @@
       <div>
         <a href="#/" class="back">&larr; All boards</a>
         <h1>My tickets</h1>
+        <p id="mine-team" class="hint"></p>
         <p id="mine-summary" class="hint"></p>
       </div>
       <div id="group" class="groupby" role="radiogroup" aria-labelledby="group-name" hidden>
@@ -267,6 +270,24 @@
         <h2>Team</h2>
         <p id="member-text"></p>
         <button type="button" id="leave" class="danger">Leave team</button>
+      </section>
+      <section class="setting">
+        <h2>Your teams</h2>
+        <p>Each team has its own boards, people and files. Nobody in one can see another.</p>
+        <div id="team-asks" class="asks"></div>
+        <ul id="team-list" class="members"></ul>
+        <form id="new-team" class="invite" novalidate>
+          <label>Create another team<input id="new-team-name" maxlength="80" autocomplete="off" placeholder="For example: Acme Design"></label>
+          <button id="new-team-go">Create team</button>
+          <p id="new-team-msg" class="msg" role="status" hidden></p>
+        </form>
+        <p id="teams-full" class="hint" hidden>You own 3 teams, which is the most allowed. You can still join other people's.</p>
+      </section>
+      <!-- Only the owner sees this -->
+      <section class="setting" id="team-end" hidden>
+        <h2>Delete team</h2>
+        <p>You'll see what gets deleted before anything happens.</p>
+        <button type="button" id="team-delete" class="danger">Delete team</button>
       </section>
     </div>
     <div class="settings" data-panel="plan" hidden>
@@ -491,6 +512,7 @@
 </dialog>
 
 <!-- Your colour and picture -->
+<div id="team-menu" class="menu" popover></div>
 <div id="done-menu" class="menu" popover>
   <button type="button" id="archive-all">Archive all</button>
   <button type="button" id="see-archived">View archived</button>
@@ -527,6 +549,7 @@
     <fieldset><legend class="field">Colour</legend><div id="colours" class="colours"></div></fieldset>
     <p class="hint">Everyone in your team can see your name, colour and picture.</p>
     <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, or comments on one I'm involved in</span></label>
+    <p id="pteams" class="hint" hidden></p>
     <p id="pmsg" class="msg" role="status" hidden></p>
     <div class="row end">
       <button type="button" id="pcancel" class="plain">Cancel</button>
@@ -555,6 +578,17 @@
 </dialog>
 
 <!-- Delete account -->
+<dialog id="tgone" aria-labelledby="tgone-title">
+  <form method="dialog" class="stack">
+    <strong id="tgone-title"></strong>
+    <p id="tgone-text"></p>
+    <p id="tgone-msg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button value="cancel" id="tgone-cancel">Keep this team</button>
+      <button type="button" class="danger" id="tgone-go">Delete team</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="gone">
   <form method="dialog" class="stack">
     <strong>Delete your account?</strong>

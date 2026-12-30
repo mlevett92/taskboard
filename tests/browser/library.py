@@ -35,7 +35,7 @@ cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*',
 def api(route):
     path = route.request.url
     if route.request.method == 'OPTIONS': return route.fulfill(status=200, headers=cors)
-    if '/auth/v1/token' in path: body = login
+    if '/auth/v1/token' in path or '/auth/v1/verify' in path: body = login
     elif '/auth/v1/user' in path: body = user
     elif 'my_access' in path: body = dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=True, status=None)
     elif 'my_boards' in path: body = [dict(id=BOARD, name='Work', created_at='2026-01-01', last_activity='2026-01-01', total=1, backlog=0, todo=1, doing=0, review=0, done=0, can_edit=True, can_delete=True, colour='blue', archived=0)]
@@ -110,6 +110,20 @@ with sync_playwright() as p:
     for name in ('privacy', 'terms'):
         pg = checked(name + '.html'); pg.set_viewport_size(dict(width=390, height=844))
         check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and pg.locator('.site-foot a').count() == 4 and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
+    # Links in emails, with the real library. A login put in the address by someone else is never used.
+    forged = f"#access_token={login['access_token']}&refresh_token=r&expires_in=3600&expires_at={exp}&token_type=bearer"
+    for path in ('', 'admin.html'):
+        for kind in ('', '&type=recovery', '&type=invite'):
+            pg = checked(path + forged + kind); pg.wait_for_selector('#signin' if path else '#auth-form:not([hidden])'); pg.wait_for_timeout(200)
+            check(f'a login in the address is ignored ({path or "app"}{kind})', not pg.evaluate("Object.keys(localStorage).some(k => /auth-token/.test(k))") and (path or 'access_token' not in pg.url))
+    codes = []
+    pg = checked('#/link/reset/abcdef0123456789abcdef'); pg.on('request', lambda r: codes.append(json.loads(r.post_data)) if '/verify' in r.url and r.method == 'POST' else None); pg.wait_for_selector('#link-form:not([hidden])'); pg.wait_for_timeout(200)
+    before = not codes and 'abcdef' not in pg.url and not pg.evaluate("document.querySelector('script[src*=cloudflare]')"); pg.click('#link-go'); pg.wait_for_selector('#newpw-form:not([hidden])')
+    check('an emailed code is used once, only when the button is pressed', before and [(c['token_hash'], c['type']) for c in codes] == [('abcdef0123456789abcdef', 'recovery')])
+    pg = checked('#/link/login/abcdef0123456789abcdef'); pg.click('#link-go'); pg.wait_for_selector('.bcard'); pg.reload(); pg.wait_for_selector('.bcard'); check('and logs them in, which lasts', True)
+    for name, kind in (('confirm', 'confirm'), ('invite', 'invite'), ('login', 'login'), ('reset', 'reset')):
+        mail = open(ROOT + f'/../supabase/emails/{name}.html').read()
+        check(f'the {name} email uses a one-time code', f'/#/link/{kind}/{{{{ .TokenHash }}}}"' in mail and 'ConfirmationURL' not in mail and mail.count('href=') == 1)
     check('no errors with the check on', not problems)
     check('the site may only connect to its own Supabase project', re.findall(r'connect-src ([^;]*)', REAL_CSP) == [f"'self' https://{LIVE}.supabase.co wss://{LIVE}.supabase.co"])
     check('browsers are told to always use https', any(re.match(r'\s+Strict-Transport-Security: max-age=\d{8}', l) for l in open(ROOT + '/_headers')))

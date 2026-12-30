@@ -349,10 +349,29 @@ with sync_playwright() as p:
     sign_in('bob@x.com'); pg.wait_for_selector('#setup:not([hidden])'); check('removed person is not put in a new team', pg.evaluate('__fake.members.length')==1 and not pg.is_visible('#app'))
     b.close()
     # invitation link: choose a password first
-    b=p.chromium.launch(); pg=setup(b.new_context(),'__fake.addTeam("Acme","o@x.com","Olive");__fake.invites=[{id:"i1",email:"new@x.com",expires_at:"2099-01-01T00:00:00Z"}];__fake.session={user:{id:"u:new@x.com",email:"new@x.com",user_metadata:{invited_to:"Acme"}}};')
-    pg.goto(U+'#access_token=x&type=invite'); pg.wait_for_selector('#newpw-form:not([hidden])'); pg.fill('#newpw','password123'); pg.click('#newpw-form button'); pg.wait_for_selector('#setup:not([hidden])')
+    b=p.chromium.launch(); pg=setup(b.new_context(),'__fake.addTeam("Acme","o@x.com","Olive");__fake.invites=[{id:"i1",email:"new@x.com",expires_at:"2099-01-01T00:00:00Z"}];__fake.codes={"invite-code-0123456789":["invite","new@x.com"]};')
+    pg.goto(U+'#/link/invite/invite-code-0123456789'); pg.wait_for_selector('#link-form:not([hidden])')
+    check('emailed link: nothing happens until the button is pressed', "You've been invited" in pg.inner_text('#link-title') and not pg.is_visible('#auth-form') and not pg.is_visible('#link-who') and pg.evaluate('__fake.calls.length===0&&!__fake.session'))
+    check('emailed link: the code is taken out of the address', 'code' not in pg.url and pg.evaluate('history.length')<=2)
+    pg.evaluate('__fake.down=true'); pg.click('#link-go'); msg('#link-msg','Check your connection'); check('emailed link: a lost connection can be tried again', pg.is_enabled('#link-go')); pg.evaluate('__fake.down=false')
+    pg.click('#link-go'); pg.wait_for_selector('#newpw-form:not([hidden])'); check('emailed link: choosing a password says who it is for', pg.inner_text('#newpw-who')=='For new@x.com' and not pg.is_visible('#link-form')); pg.fill('#newpw','password123'); pg.click('#newpw-form button'); pg.wait_for_selector('#setup:not([hidden])')
     pg.click('text=Join Acme'); check('joining needs a name', 'Enter your name' in pg.inner_text('#setup-msg')); pg.fill('#setup-name','Nia'); pg.click('text=Join Acme'); pg.wait_for_selector('#home:not([hidden])')
     check('invitation link: password, then join', pg.evaluate('__fake.members[1].name')=='Nia'); b.close()
+    # links while logged in, used links, and logins put in the address by someone else
+    b=p.chromium.launch(); links='__fake.addTeam("Acme","o@x.com","Olive");__fake.addMember("bob@x.com","Bob");__fake.codes={"login-code-0123456789":["email","bob@x.com"],"reset-code-0123456789":["recovery","bob@x.com"]};'
+    inn=links+'__fake.session={user:{id:"u:o@x.com",email:"o@x.com",user_metadata:{}}};'
+    pg=setup(b.new_context(),inn); pg.goto(U+'#/link/login/login-code-0123456789'); pg.wait_for_selector('#link-form:not([hidden])'); pg.wait_for_timeout(200)
+    check('emailed link: says who is already logged in, and does not open the app', 'already logged in here as o@x.com' in pg.inner_text('#link-who') and not pg.is_visible('#app')); pg.screenshot(path='shot-link.png')
+    pg.click('#link-stop'); pg.wait_for_selector('#home:not([hidden])'); check('emailed link: cancelling keeps them logged in', pg.evaluate('__fake.session.user.email')=='o@x.com' and pg.evaluate('!__fake.calls.some(c=>c[0]==="verifyOtp")'))
+    pg.evaluate('location.hash="#/link/login/login-code-0123456789"'); pg.wait_for_selector('#link-form:not([hidden])'); check('emailed link: works in a tab that is already open', True)
+    pg.click('#link-go'); pg.wait_for_selector('#home:not([hidden])'); msg('#notice',"You're logged in as bob@x.com"); check('emailed link: then says who they are now', pg.evaluate('__fake.session.user.email')=='bob@x.com')
+    pg=setup(b.new_context(),links); pg.goto(U+'#/link/login/used-code-0123456789'); pg.click('#link-go'); msg('#auth-msg','expired or has already been used'); check('emailed link: a used one is explained', pg.is_visible('#auth-form') and not pg.is_visible('#link-form'))
+    pg=setup(b.new_context(),inn); pg.goto(U+'#/link/login/used-code-0123456789'); pg.click('#link-go'); pg.wait_for_selector('#home:not([hidden])'); msg('#notice','expired or has already been used'); check('emailed link: a used one leaves them logged in', True)
+    pg=setup(b.new_context(),links); pg.goto(U+'#/link/invite/login-code-0123456789'); pg.click('#link-go'); msg('#auth-msg','expired'); check('emailed link: a code only works for its own kind of link', pg.evaluate('!__fake.session'))
+    pg=setup(b.new_context(),links); pg.goto(U+'#/link/nope/x'); msg('#auth-msg','expired'); check('emailed link: a broken one is explained', pg.url.endswith('#/login'))
+    pg=setup(b.new_context(color_scheme='dark',viewport={'width':320,'height':700}),inn.replace('o@x.com','olivia.with.a.very.long.address@a-long-company-name.example')); pg.goto(U+'#/link/reset/reset-code-0123456789'); pg.wait_for_selector('#link-form:not([hidden])'); check('emailed link: fits a small phone', pg.evaluate('document.documentElement.scrollWidth<=innerWidth')); pg.screenshot(path='shot-link-dark.png')
+    pg.click('#link-go'); pg.wait_for_selector('#newpw-form:not([hidden])'); pg.fill('#newpw','password123'); pg.click('#newpw-form button'); pg.wait_for_selector('#home:not([hidden])'); check('emailed link: a new password, then in', pg.evaluate('__fake.session.user.email')=='bob@x.com')
+    b.close()
     # phone + dark with several boards and a deep link
     seed='''__fake.users["b@x.com"]="password123";__fake.addTeam("Acme","b@x.com","Bea");__fake.billing=true;__fake.sub={plan:"team2",status:"active",current_period_end:"2027-10-01T00:00:00Z"};
     const iso=d=>new Date(Date.now()-d*864e5).toISOString(); const B=n=>"00000000-0000-4000-9000-"+String(n).padStart(12,"0");

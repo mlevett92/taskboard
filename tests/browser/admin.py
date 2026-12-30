@@ -57,6 +57,7 @@ def api(route):
             f = dict(id='f1', friendly_name=sent['friendly_name'], factor_type='totp', status='unverified', created_at=now(), updated_at=now()); S['factors'].append(f)
             return done(dict(id='f1', type='totp', friendly_name=sent['friendly_name'], totp=dict(qr_code='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9" fill="#fff"/><path fill="#000" d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1zM6 6h1v1H6z"/></svg>', secret='JBSWY3DPEHPK3PXP', uri='otpauth://x')))
         if name == 'challenge': return done(dict(id='c1', type='totp', expires_at=int(time.time()) + 300))
+        if name == 'verify' and 'token_hash' in sent: return done(login('aal1'))
         if name == 'verify':
             if sent['code'] != '123456': return done(dict(code='mfa_verification_failed', error_code='mfa_verification_failed', msg='Invalid TOTP code entered'), 422)
             S['factors'][0]['status'] = 'verified'; S['lapsed'] = False; return done(login('aal2'))
@@ -192,8 +193,8 @@ with sync_playwright() as p:
     reset(free=True); page = main(); page.goto(URL + '#/account/plan'); said('#plan', 'Free for life'); check('a free-for-life team sees so, with nothing to pay', not page.is_visible('#subscribe'))
     reset(banned=True); page = opened('#/login'); page.wait_for_selector('#auth:not([hidden])'); page.fill('#email', 'mike@example.com'); page.fill('#password', 'password123'); page.click('#auth-submit'); said('#auth-msg', 'has been banned'); check('a banned person is signed out and told', not page.is_visible('.bcard') and 'help@example.com' in page.inner_text('#auth-msg'))
     reset(fail=dict(token=(dict(code='user_banned', error_code='user_banned', msg='User is banned'), 400))); page = opened('#/login'); page.wait_for_selector('#auth:not([hidden])'); page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit'); said('#auth-msg', 'has been banned'); check('and told why when they try to sign in', True)
-    reset(need_code=True, factors=[dict(id='f1', friendly_name='x', factor_type='totp', status='verified', created_at=now(), updated_at=now())]); t = login('aal1')
-    page = opened(f"#access_token={t['access_token']}&refresh_token=r&expires_in=3600&expires_at={t['expires_at']}&token_type=bearer&type=recovery"); page.wait_for_selector('#newpw-form:not([hidden])')
+    reset(need_code=True, factors=[dict(id='f1', friendly_name='x', factor_type='totp', status='verified', created_at=now(), updated_at=now())])
+    page = opened('#/link/reset/abcdef0123456789abcdef'); page.click('#link-go'); page.wait_for_selector('#newpw-form:not([hidden])')
     page.fill('#newpw', 'newpassword1'); page.click('#newpw-form button'); page.wait_for_selector('#newpw-code'); said('#newpw-msg', '6-digit code'); page.fill('#newpw-code', '123456'); page.click('#newpw-form button'); page.wait_for_selector('.bcard')
     check('an admin resetting their password is asked for their code', S['password'] == 'newpassword1')
     check('no errors on any page', not problems)

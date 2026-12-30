@@ -53,6 +53,17 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
 4. Open **Authentication > Sign In / Providers > Email** and set the minimum password length to **8**. Keep "Confirm email" switched on.
 5. Open **Authentication > URL Configuration**. Set **Site URL** to your website address (for example `https://tickets.example.com`) and add the same address under **Redirect URLs**. For local testing also add `http://localhost:8000`.
 6. Before real people sign up, set up email sending. Supabase's built-in sender allows only **2 emails an hour for the whole project**. Create a free Resend account, verify your domain, then go to **Authentication > SMTP Settings** in Supabase and enter Resend's SMTP details. Invitations use this too.
+
+   Then open **Authentication > Emails > Templates** and replace the message in four of them with the files in `supabase/emails/`, changing `https://kanbarn.com` to your own address. **Links in emails don't work until this is done:** the site ignores Supabase's usual ones, which carry the whole login in the address.
+
+   | Template in Supabase | File |
+   |---|---|
+   | Confirm sign up | `confirm.html` |
+   | Invite user | `invite.html` |
+   | Magic link or OTP | `login.html` (also sent when someone who has an account is invited) |
+   | Reset password | `reset.html` |
+
+   In Resend, keep click tracking off for your domain, as it changes the links.
 7. Set up invitations. Install the Supabase command line tool, then run these inside this folder. `SITE_URL` is your website address, the same as in step 5:
 
    ```
@@ -65,7 +76,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    supabase functions deploy admin-account
    ```
 
-   You can change the wording in **Authentication > Emails > Invite user**. `{{ .Data.invited_to }}` is the team's name. The link in the email stops working after the time set in Supabase (a day by default), but the invitation itself lasts 14 days. After the link ends, the person can use **Forgot password** with that address, or the owner can press **Send again**.
+   You can change the wording in **Authentication > Emails > Invite user**, but keep the link as it is. `{{ .Data.invited_to }}` is the team's name. The link in the email stops working after the time set in Supabase (a day by default), but the invitation itself lasts 14 days. After the link ends, the person can use **Forgot password** with that address, or the owner can press **Send again**.
 8. Set up notification emails (optional: without this, everything else works and no notification emails are sent). In Resend, create an **API key** that can only send email. Then run these, using an address on the domain you verified in step 6:
 
    ```

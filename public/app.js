@@ -52,6 +52,7 @@ function dueText(t) {
 }
 const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
 const LOGIN_ROUTE = /^#\/(login|signup)$/;
+const LINK_ROUTE = /^#\/link\/(confirm|login|invite|reset)\/([\w-]{16,200})$/;   // from an email: see showLink()
 const TEAM_ROUTE = /^#\/t\/([\w-]+)$/;           // a team's boards. "#/" is whichever team is open
 const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog))?$/i;   // a board, or one ticket on it
 
@@ -85,10 +86,13 @@ let members = [], invites = [];        // people in the team, and invitations no
 let expected = [], inviting = null;    // people from a Jira import to invite (owner only), and the one being invited
 let picked = null;                     // the picture in the profile dialog, or null for initials
 let plans = [];                        // loaded the first time they're needed
-// People arriving from an invitation email have no password yet. Read this now,
-// because the Supabase library clears the address when it starts.
-let needPassword = /[#&]type=invite(&|$)/.test(location.hash);
-let badLink = /[#&]error(_code)?=/.test(location.hash);   // an emailed link that has expired or been used
+let needPassword = false;              // people arriving from an invitation have no password yet
+// An emailed link holds a code that works once. It's taken out of the address straight
+// away, so it isn't left in the browser's history. A whole login in the address is never
+// used, as anyone could make a link like that: it's treated as a link that has expired.
+let link = location.hash.match(LINK_ROUTE);
+let badLink = !link && /^#\/link\/|[#&](error(_code)?|access_token)=/.test(location.hash);
+if (link || badLink) history.replaceState(null, "", "#/login");
 const TITLE = document.title;
 let editing = null, boardArmed = false, dragId = null, dragCol = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
@@ -183,7 +187,7 @@ async function start() {
     $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js.";
     return;
   }
-  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: withTeam } });
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: withTeam }, auth: { detectSessionInUrl: false } });
   teamId = (location.hash.match(TEAM_ROUTE) || [])[1] || recall(sessionStorage) || recall(localStorage);
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
     () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
@@ -199,10 +203,12 @@ async function start() {
   });
   const { data } = await sb.auth.getSession();
   session = data.session;
+  if (link) return showLink();
   if (!session || inAs !== session.user.id) await route("INITIAL_SESSION");
 }
 
 async function route(event) {
+  if (link) return;                      // waiting for them to press the button
   // Keep the "choose a new password" form on screen while the recovery session is active.
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
@@ -259,6 +265,8 @@ function showSignedOut(focus) {
 }
 
 window.addEventListener("hashchange", () => {
+  if (LINK_ROUTE.test(location.hash)) return location.reload();
+  if (link) return;
   if (!session && $("boot").hidden && $("newpw-form").hidden) return showSignedOut(true);
   if (!session || $("app").hidden) return;
   const keep = carryNote; carryNote = "";
@@ -606,7 +614,48 @@ $("forgot").onclick = async () => {
   }
 };
 
+// Someone has followed a link from an email. Nothing happens until they press the button:
+// email scanners open links by themselves, and a link from a stranger could be for the
+// stranger's account, so it also says who is logged in already and who they'll be.
+const LINKS = {
+  confirm: ["email", "Confirm your email", "Press the button to confirm your address and log in.", "Confirm and log in"],
+  login: ["email", "Log in to Kanbarn", "Press the button to log in.", "Log in"],
+  invite: ["invite", "You've been invited", "Press the button to accept your invitation to Kanbarn. Next, you'll choose a password.", "Continue"],
+  reset: ["recovery", "Choose a new password", "Press the button to carry on.", "Continue"]
+};
+function showLink() {
+  const [, title, words, go] = LINKS[link[1]];
+  show("auth"); $("auth-form").hidden = $("newpw-form").hidden = true; $("link-form").hidden = false;
+  document.title = title + " · Kanbarn";
+  $("link-title").textContent = title; $("link-words").textContent = words; $("link-go").textContent = go;
+  $("link-who").textContent = session ? `You're already logged in here as ${session.user.email}. If the link is for a different account, you'll be logged out of this one.` : "";
+  $("link-who").hidden = !session;
+  $("link-go").focus();
+}
+function endLink() { link = null; $("link-form").hidden = true; $("auth-form").hidden = false; }
+$("link-stop").onclick = () => { endLink(); route("INITIAL_SESSION"); };
+$("link-form").onsubmit = async e => {
+  e.preventDefault();
+  const [, kind, code] = link;
+  $("link-go").disabled = $("link-stop").disabled = true; say($("link-msg"), "Checking…");
+  const { data, error } = await sb.auth.verifyOtp({ token_hash: code, type: LINKS[kind][0] });
+  $("link-go").disabled = $("link-stop").disabled = false; say($("link-msg"), "");
+  if (error && (offline(error) || error.status === 0 || error.status >= 500)) return say($("link-msg"), "That didn't work. Check your connection and try again.", true);
+  if (error && /banned/i.test(error.message)) return say($("link-msg"), BANNED, true);
+  endLink();
+  if (error || !data.session) {
+    if (session) keep(sessionStorage, "note", "That link has expired or has already been used."); else badLink = true;
+    return route("INITIAL_SESSION");
+  }
+  session = data.session; teamId = ""; keep(sessionStorage, "team"); keep(localStorage, "team");
+  needPassword = kind === "invite" || kind === "reset";
+  if (!needPassword) keep(sessionStorage, "note", `You're logged in as ${session.user.email}.`);
+  await route("SIGNED_IN");
+};
+
 function showNewPassword() {
+  if (link) return;
+  $("newpw-who").textContent = session ? `For ${session.user.email}` : "";
   show("auth");
   $("auth-form").hidden = true;
   $("newpw-form").hidden = false;

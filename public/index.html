@@ -99,8 +99,18 @@
     <button class="primary" id="auth-submit">Log in</button>
     <button type="button" class="link" id="forgot">Forgot your password?</button>
   </form>
+  <form id="link-form" class="stack" hidden>
+    <h1 id="link-title">Log in</h1>
+    <p id="link-words"></p>
+    <p id="link-who" class="hint" hidden></p>
+    <p class="hint">Only carry on if you were expecting this email.</p>
+    <p id="link-msg" class="msg" role="status" hidden></p>
+    <button class="primary" id="link-go">Continue</button>
+    <button type="button" class="link" id="link-stop">Cancel</button>
+  </form>
   <form id="newpw-form" class="stack" hidden>
     <h1>Choose a new password</h1>
+    <p id="newpw-who" class="hint"></p>
     <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="8" required></label>
     <label id="newpw-code-box" hidden>6-digit code<input id="newpw-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
     <p id="newpw-msg" class="msg" role="status" hidden></p>

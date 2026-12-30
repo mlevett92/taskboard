@@ -35,6 +35,12 @@
     async signUp({ email, password, options }) { S.users[email] = password; S.meta[email] = options.data; S.calls.push(["signUp", email]); return { data: { session: null }, error: null }; },
     async signOut() { S.session = null; emit("SIGNED_OUT"); return { error: null }; },
     async resetPasswordForEmail(email) { S.calls.push(["reset", email]); return { error: null }; },
+    // Tests put the emailed codes that work in __fake.codes, as { code: [type, email] }.
+    async verifyOtp({ token_hash, type }) {
+      S.calls.push(["verifyOtp", type]); if (S.down) return { data: { session: null }, error: { name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 } };
+      const [kind, email] = (S.codes || {})[token_hash] || []; if (kind !== type) return { data: { session: null }, error: { ...err("Email link is invalid or has expired", "otp_expired"), status: 403 } };
+      delete S.codes[token_hash]; S.session = { user: { id: "u:" + email, email, user_metadata: { ...S.meta[email] } } }; emit(type === "recovery" ? "PASSWORD_RECOVERY" : "SIGNED_IN"); return { data: { session: S.session }, error: null };
+    },
     async updateUser(v) { S.calls.push(["updateUser"]); if (v.data) Object.assign(S.meta[S.session.user.email] ||= {}, v.data); return { error: null }; },
   };
   // The rules below copy schema.sql closely enough for the website; the real ones

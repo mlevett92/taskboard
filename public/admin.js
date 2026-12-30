@@ -32,7 +32,7 @@ function gate(which) {
 // ------------------------------------------------------------------ logging in
 async function start() {
   if (!window.supabase || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("YOUR-PROJECT")) { $("boot").textContent = "This site isn't set up yet. Add your Supabase details to config.js."; return; }
-  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch } });
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: Reports.fetch }, auth: { detectSessionInUrl: false } });   // never take a login from the address
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); }, () => "admin");
   sb.auth.onAuthStateChange(event => { if (event === "SIGNED_OUT") setTimeout(() => { clear(); gate("signin"); }, 0); });
   await enter();

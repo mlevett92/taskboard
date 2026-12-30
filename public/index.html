@@ -123,7 +123,7 @@
 <div id="app" class="app" hidden>
   <header class="top">
     <a href="#/" class="brand">Kanbarn</a>
-    <button type="button" id="team-pick" class="team-pick" popovertarget="team-menu" title="Change team" hidden><span class="sr">Team: </span><span id="team-now"></span></button>
+    <button type="button" id="team-pick" class="team-pick" popovertarget="team-menu" title="Teams"><span class="sr">Team: </span><span id="team-now"></span></button>
     <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
     <a href="#/account" id="account-link" class="account-link"><span id="me"></span><span class="acc">Account</span></a>
   </header>
@@ -256,38 +256,27 @@
       <section class="setting" id="team" hidden>
         <div class="team-head">
           <div class="id"><h2 id="team-name" tabindex="-1"></h2><span id="team-summary" class="hint"></span></div>
-          <button type="button" id="team-rename">Rename team</button>
+          <button type="button" id="team-rename">Rename</button>
         </div>
+        <ul id="members" class="members"></ul>
         <form id="invite-form" class="invite" novalidate>
           <label>Add someone by email<input id="invite-email" type="email" autocomplete="off" placeholder="name@example.com"></label>
           <button class="primary" id="invite-send">Send invitation</button>
           <p id="invite-msg" class="msg" role="status" hidden></p>
         </form>
-        <ul id="members" class="members"></ul>
+        <div class="team-foot">
+          <p id="team-end"></p>
+          <button type="button" id="team-delete" class="danger plain">Delete team</button>
+        </div>
       </section>
       <!-- Everyone else sees this -->
       <section class="setting" id="member-of" hidden>
-        <h2>Team</h2>
+        <h2 id="member-name"></h2>
         <p id="member-text"></p>
-        <button type="button" id="leave" class="danger">Leave team</button>
-      </section>
-      <section class="setting">
-        <h2>Your teams</h2>
-        <p>Each team has its own boards, people and files. Nobody in one can see another.</p>
-        <div id="team-asks" class="asks"></div>
-        <ul id="team-list" class="members"></ul>
-        <form id="new-team" class="invite" novalidate>
-          <label>Create another team<input id="new-team-name" maxlength="80" autocomplete="off" placeholder="For example: Acme Design"></label>
-          <button id="new-team-go">Create team</button>
-          <p id="new-team-msg" class="msg" role="status" hidden></p>
-        </form>
-        <p id="teams-full" class="hint" hidden>You own 3 teams, which is the most allowed. You can still join other people's.</p>
-      </section>
-      <!-- Only the owner sees this -->
-      <section class="setting" id="team-end" hidden>
-        <h2>Delete team</h2>
-        <p>You'll see what gets deleted before anything happens.</p>
-        <button type="button" id="team-delete" class="danger">Delete team</button>
+        <div class="team-foot">
+          <p>If you leave, you can't open its boards unless you're invited again.</p>
+          <button type="button" id="leave" class="danger plain">Leave team</button>
+        </div>
       </section>
     </div>
     <div class="settings" data-panel="plan" hidden>
@@ -507,6 +496,20 @@
     <div class="row end">
       <button type="button" id="tcancel" class="plain">Cancel</button>
       <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- A new team, from the menu beside the logo -->
+<dialog id="newdlg" aria-labelledby="newdlg-title">
+  <form id="new-team" class="stack" novalidate>
+    <strong id="newdlg-title">New team</strong>
+    <p id="new-team-text"></p>
+    <label id="new-team-field">Team name<input id="new-team-name" maxlength="80" autocomplete="off" placeholder="For example: Acme Design"></label>
+    <p id="new-team-msg" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="new-team-cancel" class="plain">Cancel</button>
+      <button class="primary" id="new-team-go">Create team</button>
     </div>
   </form>
 </dialog>

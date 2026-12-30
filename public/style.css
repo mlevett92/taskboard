@@ -111,6 +111,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
   .free h2{margin-bottom:6px}
 }
 
+@media (max-width:359px){.account-link .acc{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 @media (max-width:359px){#front-links .primary{display:none}}   /* the same button is just below */
 
 /* Log in and create account */
@@ -136,16 +137,21 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .top{display:flex;gap:20px;align-items:center;background:var(--card);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px);min-height:56px}
 .brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600;color:var(--fg);text-decoration:none;padding:10px 0}
 .brand::before{content:"";width:26px;height:26px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e6b34'/%3E%3Cpath d='M4 15l4-7 8-4 8 4 4 7v12H4z' fill='%23fff'/%3E%3Cpath d='M8 15h4v9H8zM14 15h4v5h-4zM20 15h4v7h-4z' fill='%231e6b34'/%3E%3C/svg%3E") center/contain no-repeat}
-/* The team that's open, for people in more than one */
+/* The menu beside the logo, showing the team that's open */
 .team-pick{display:flex;align-items:center;gap:8px;min-width:0;max-width:240px;font-weight:500}
 .team-pick::after{content:"";flex:none;width:7px;height:7px;margin-top:-4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #team-now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #team-menu{max-width:min(320px,calc(100vw - 16px));max-height:70vh;overflow:auto}
 #team-menu button{overflow-wrap:anywhere;padding-left:32px;position:relative}
+#team-menu .new,#team-menu .asked{border-top:1px solid var(--line);border-radius:0;margin-top:4px}
+#team-menu .new::before{content:"";position:absolute;left:12px;top:50%;width:12px;height:12px;margin-top:-6px;background:linear-gradient(currentColor,currentColor) center/12px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 12px no-repeat}
+#team-menu .asked{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:10px 10px 6px 32px}
+#team-menu .asked div{min-width:0;overflow-wrap:anywhere}
+#team-menu .asked strong{display:block;font-weight:400}
+#team-menu .asked .hint{padding:0}
+#team-menu .asked button{width:auto;flex:none;padding-left:13px;border-color:var(--line)}
 #team-menu [aria-current]{font-weight:600}
 #team-menu [aria-current]::before{content:"";position:absolute;left:13px;top:50%;width:5px;height:10px;margin-top:-7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
-#team-menu a{display:block;margin-top:4px;padding:10px 13px 10px 32px;border-top:1px solid var(--line);color:var(--fg);text-decoration:none}
-#team-menu a:hover{text-decoration:underline}
 .asks{display:grid;gap:10px;width:100%}
 .asks:empty{display:none}
 #asks{padding:0 var(--gutter) 16px}
@@ -330,6 +336,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .team-head{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between;width:100%}
 .invite{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;width:100%}
 .invite .msg{grid-column:1/-1}
+.team-foot{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;justify-content:space-between;width:100%;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
+.team-foot p{font-size:14px;min-width:0}
+.team-foot button{padding-inline:8px;margin-inline:-8px}
 .members{list-style:none;margin:0;padding:0;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}
 .member{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;padding:10px 16px;min-height:64px}
 .member+.member{border-top:1px solid var(--line)}
@@ -568,12 +577,11 @@ legend{padding:0;margin-bottom:5px}
 @media (max-width:600px){
   :root{--gutter:16px}
   .btn{min-height:44px}
-  /* With a team to show, the logo stands in for the name */
+  /* The logo stands in for the name */
   .top{gap:14px}
-  .top:has(.team-pick:not([hidden])) .brand{font-size:0;gap:0}
+  .top:has(.team-pick) .brand{font-size:0;gap:0}
   .team-pick{flex:0 1 auto;padding-inline:10px}
   .top-link,.account-link{flex:none}
-  .top:has(.team-pick:not([hidden])) .acc{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .auth{margin-top:4vh;padding:22px 18px}
   .board{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}
   .col{min-height:0}

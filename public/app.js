@@ -280,7 +280,7 @@ async function openHome() {
   showPage("home");
   document.title = "Kanbarn";
   renderHome();
-  await Promise.all([loadBoards(), loadDoing(), loadAccess(), loadBin()]);
+  await Promise.all([loadBoards(), loadDoing(), loadAccess(), loadBin(), loadAsks()]);
   if (seq !== navSeq) return;
   renderHome();
 }
@@ -436,7 +436,6 @@ async function openAccount(tab) {
   if (seq !== navSeq) return;
   if (!ok) note("Your team couldn't be loaded. Reload the page to try again.");
   renderTeam();
-  if (tab === "team") await loadAsks();
   if (tab === "plan") await Promise.all([loadInvoices(seq), showStorage()]);
 }
 // Invoices live in Stripe, so only ask once the team has been through payment.
@@ -651,21 +650,26 @@ async function loadAccess() {
   renderAccess();
   return !error && !!data;
 }
-async function loadAsks() {
-  const { data, error } = await sb.rpc("my_invites");
-  if (error || !session) return;
-  asks = data; $("asks").replaceChildren(...asks.map(askBox)); renderTeams();
+let asking = null;                       // so two at once share a request
+function loadAsks() {
+  return asking = asking || (async () => {
+    const { data, error } = await sb.rpc("my_invites");
+    asking = null;
+    if (error || !session) return;
+    asks = data; $("asks").replaceChildren(...asks.map(askBox)); renderTeams();
+  })();
+}
+async function joinAnother(i, button) {
+  button.disabled = true;
+  const { data, error } = await sb.rpc("accept_invite", { invite: i.id, person_name: (myself() || {}).name });
+  if (!error) return openTeam(data, `You've joined ${i.team_name}.`, "#/");
+  $("team-menu").hidePopover(); note(teamError(error)); await loadAsks();
 }
 // An invitation to another team. Their name comes with them.
 function askBox(i) {
   const box = el("div", "ask"), row = el("div", "row"), join = el("button", "primary", "Join " + i.team_name), no = el("button", null, "Decline");
   join.type = no.type = "button"; no.append(el("span", "sr", " the invitation to " + i.team_name));
-  join.onclick = async () => {
-    join.disabled = true;
-    const { data, error } = await sb.rpc("accept_invite", { invite: i.id, person_name: (myself() || {}).name });
-    if (!error) return openTeam(data, `You've joined ${i.team_name}.`, "#/");
-    note(teamError(error)); await loadAsks();
-  };
+  join.onclick = () => joinAnother(i, join);
   twoStep(no, "Confirm: decline", async () => {
     const { error } = await sb.rpc("decline_invite", { invite: i.id });
     note(error ? teamError(error) : `You've turned down the invitation to ${i.team_name}.`); await loadAsks();
@@ -1394,30 +1398,37 @@ async function teamAction(name, args, done) {
   if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
 }
-// The team menu in the header, for anyone in more than one, and the list on the Team tab.
+// The menu beside the logo: changing team, joining one and making one.
 function renderTeams() {
-  const list = myTeams(), many = list.length > 1;
-  $("team-pick").hidden = !many; $("team-now").textContent = access.team_name || "";
-  $("team-menu").replaceChildren(...list.map(t => {
+  const list = myTeams(), menu = $("team-menu"), many = list.length > 1;
+  $("team-now").textContent = access.team_name || "";
+  const add = el("button", "new", "New team"); add.type = "button";
+  add.onclick = () => { menu.hidePopover(); openNewTeam(); };
+  menu.replaceChildren(...list.map(t => {
     const b = el("button", null, t.name), on = t.id === access.team_id; b.type = "button";
     if (on) b.setAttribute("aria-current", "true");
-    b.onclick = () => { $("team-menu").hidePopover(); if (!on) openTeam(t.id, "", "#/"); };
+    b.onclick = () => { menu.hidePopover(); if (!on) openTeam(t.id, "", "#/"); };
     return b;
-  }), Object.assign(el("a", null, "Manage teams"), { href: "#/account/team" }));
-  $("team-list").replaceChildren(...list.map(t => {
-    const li = el("li", "member"), id = el("div", "id"), on = t.id === access.team_id;
-    id.append(el("strong", null, t.name), el("span", "hint", t.is_owner ? "You own this team" : "You're a member"));
-    li.append(id);
-    if (on) li.append(el("span", "hint", "Open now"));
-    else { const b = el("button", null, "Open"); b.type = "button"; b.append(el("span", "sr", " " + t.name)); b.onclick = () => openTeam(t.id, "", "#/account/team"); li.append(b); }
-    return li;
-  }));
-  $("team-asks").replaceChildren(...asks.map(askBox));
-  const full = list.filter(t => t.is_owner).length >= 3;
-  $("new-team").hidden = full; $("teams-full").hidden = !full;
-  $("mine-team").textContent = many && access.team_name ? "In " + access.team_name : "";
+  }), ...asks.map(i => {
+    const row = el("div", "asked"), who = el("div"), join = el("button", null, "Join"); join.type = "button";
+    join.append(el("span", "sr", " " + i.team_name)); join.onclick = () => joinAnother(i, join);
+    who.append(el("strong", null, i.team_name), el("span", "hint", "Invited by " + i.invited_by));
+    row.append(who, join);
+    return row;
+  }), add);
+  $("mine-team").textContent = many ? "In " + access.team_name : "";
   $("pteams").hidden = !many; $("pteams").textContent = `You look the same in all your teams. Emails are set for each one: this is for ${access.team_name}.`;
 }
+function openNewTeam() {
+  const full = myTeams().filter(t => t.is_owner).length >= 3;
+  $("new-team-text").textContent = full ? "You own 3 teams, which is the most allowed. You can delete one, or make someone else its owner. You can still join other people's teams."
+    : "It has its own boards, people and files. Nobody in your other teams can see it.";
+  $("new-team-field").hidden = $("new-team-go").hidden = full; $("new-team-go").disabled = false;
+  $("new-team-cancel").textContent = full ? "Close" : "Cancel";
+  $("new-team-name").value = ""; say($("new-team-msg"), "");
+  $("newdlg").showModal(); if (!full) $("new-team-name").focus();
+}
+$("new-team-cancel").onclick = () => $("newdlg").close();
 $("new-team").onsubmit = async e => {
   e.preventDefault();
   const name = typed("new-team-name");
@@ -1460,10 +1471,12 @@ function renderTeam() {
   $("team-summary").textContent = access.seats && members.length ? `${used} of ${plural(access.seats, "account")} used` : "";
   $("team").hidden = !owner;
   $("member-of").hidden = owner || !access.team_id;
-  $("member-text").textContent = `You're a member of ${access.team_name || "this team"}` + (members.length ? `, owned by ${(members.find(isOwner) || members[0]).name}.` : ".");
+  $("member-name").textContent = access.team_name || "Team";
+  $("member-text").textContent = "You're a member of this team" + (members.length ? `, owned by ${(members.find(isOwner) || members[0]).name}.` : ".");
   $("leave").textContent = "Leave team"; $("leave").disabled = false;
   twoStep($("leave"), "Confirm: leave team", leaveTeam);
-  $("team-end").hidden = !owner; $("team-delete").disabled = !!access.suspended;
+  $("team-end").textContent = members.length > 1 ? "Remove everyone else before deleting this team." : "Deleting this team removes its boards, tickets and files.";
+  $("team-delete").disabled = !!access.suspended;
   renderTeams();
 
   const me = session && session.user.id;

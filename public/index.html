@@ -27,37 +27,43 @@
     <h1>See what everyone's working on</h1>
     <p>A simple kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
     <div class="row"><a class="btn primary" id="front-up" href="#/signup">Create a free account</a><a class="btn" href="#/login">Log in</a></div>
-    <!-- An example board, only for show -->
+    <!-- An example of the app, only for show. It has its own class names, so nothing that looks for the real board finds it -->
     <div class="demo" aria-hidden="true">
-      <div class="col-todo"><b>To do</b>
-        <div><small>TKT-014</small><span>Order new signs</span><p><i class="p-purple">P</i><span class="flag Medium">Medium</span></p></div>
-        <div><small>TKT-015</small><span>Book the photographer</span><em><i class="p-pink"></i>Open day</em><p><i class="p-teal">T</i><span class="flag Low">Low</span></p></div>
-      </div>
-      <div class="col-doing"><b>In progress</b>
-        <div><small>TKT-011</small><span>Update the price list</span><em><i class="p-blue"></i>Website</em><p><i class="p-orange">S</i><span class="did">3/5</span><span class="flag High">High</span></p></div>
-        <div><small>TKT-012</small><span>Plan the open day</span><em><i class="p-pink"></i>Open day</em><p><i class="p-purple">P</i><span class="did">1/4</span><span class="flag Medium">Medium</span></p></div>
-      </div>
-      <div class="col-review"><b>Review</b>
-        <div><small>TKT-009</small><span>Check the new leaflet</span><em><i class="p-teal"></i>Print</em><p><i class="p-teal">T</i><span class="flag Urgent">Urgent</span></p></div>
-      </div>
-      <div class="col-done"><b>Done</b>
-        <div><small>TKT-007</small><span>Reply to Mrs Patel</span><p><i class="p-teal">T</i><span class="flag High">High</span></p></div>
-        <div><small>TKT-008</small><span>Choose the venue</span><p><i class="p-orange">S</i><span class="flag Medium">Medium</span></p></div>
+      <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">All boards</span><span class="dmine">My tickets</span><small>Boards</small><span class="on"><i class="p-purple"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
+      <div class="dwork">
+        <div class="dhead"><strong><i class="p-purple"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><b>+ New ticket</b></div>
+        <div class="dcols">
+          <div class="col-todo"><b>To do<small>2</small></b>
+            <div><p><small>TKT-014</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
+            <div><p><small>TKT-015</small><span class="flag Low">Low</span></p><strong>Book the photographer</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><footer><i class="p-teal">T</i>Tom</footer></div>
+          </div>
+          <div class="col-doing"><b>In progress<small>2</small></b>
+            <div><p><small>TKT-011</small><span class="flag High">High</span></p><strong>Update the price list</strong><span>Check every price with the shop</span><p class="labels"><em class="label"><i class="p-blue"></i>Website</em></p><p class="dfacts"><span class="ddue">Due 9 May</span><span class="did">3/5</span></p><footer><i class="p-orange">S</i>Sam</footer></div>
+            <div><p><small>TKT-012</small><span class="flag Medium">Medium</span></p><strong>Plan the open day</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><p class="dfacts"><span class="did">1/4</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
+          </div>
+          <div class="col-review"><b>Review<small>1</small></b>
+            <div><p><small>TKT-009</small><span class="flag Urgent">Urgent</span></p><strong>Check the new leaflet</strong><span>Spelling, dates and phone number</span><p class="labels"><em class="label"><i class="p-green"></i>Print</em></p><p class="dfacts"><span class="ddue">Due 8 May</span></p><footer><i class="p-teal">T</i>Tom</footer></div>
+          </div>
+          <div class="col-done"><b>Done<small>2</small></b>
+            <div><p><small>TKT-007</small><span class="flag High">High</span></p><strong>Reply to Mrs Patel</strong><footer><i class="p-teal">T</i>Tom</footer></div>
+            <div><p><small>TKT-008</small><span class="flag Medium">Medium</span></p><strong>Choose the venue</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><footer><i class="p-orange">S</i>Sam</footer></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
   <section>
     <h2>Everything a small team needs</h2>
     <div class="feats">
-      <div><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
-      <div><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Add up to 10 of your own and put them in any order.</p></div>
-      <div><h3>A backlog for later</h3><p>Keep future jobs off the board until you're ready, then move several over at once.</p></div>
-      <div><h3>Checklists and labels</h3><p>Split a job into small steps to tick off, and use labels to find related tickets.</p></div>
-      <div><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
-      <div><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out.</p></div>
-      <div><h3>More than one team</h3><p>Belong to several teams with one account. Each has its own boards, people and files.</p></div>
-      <div><h3>Easy to move from Jira</h3><p>Bring in your tickets from a Jira export, with their priorities, due dates and labels.</p></div>
-      <div><h3>Room to change your mind</h3><p>Deleted boards wait in a bin for 30 days, and you can download your tickets at any time.</p></div>
+      <div class="f-board"><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
+      <div class="f-columns"><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Add up to 10 of your own and put them in any order.</p></div>
+      <div class="f-list"><h3>A backlog for later</h3><p>Keep future jobs off the board until you're ready, then move several over at once.</p></div>
+      <div class="f-tick"><h3>Checklists and labels</h3><p>Split a job into small steps to tick off, and use labels to find related tickets.</p></div>
+      <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
+      <div class="f-mine"><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out, and we'll email you when something's nearly due.</p></div>
+      <div class="f-people"><h3>More than one team</h3><p>Belong to several teams with one account. Each has its own boards, people and files.</p></div>
+      <div class="f-upload"><h3>Easy to move from Jira</h3><p>Bring in your tickets from a Jira export, with their priorities, due dates and labels.</p></div>
+      <div class="f-undo"><h3>Room to change your mind</h3><p>Deleted boards wait in a bin for 30 days, and you can download your tickets at any time.</p></div>
     </div>
   </section>
   <section>

@@ -17,6 +17,19 @@ const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
 const flag = t => el("span", "flag " + priOf(t), priOf(t));
 const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
 const statusOf = t => COLS.some(c => c[0] === t.status) ? t.status : "backlog";
+// A board's columns in order: the usual five, with any of its own beside the one they
+// count as. Its own are board_columns rows. `id` is what a ticket's place is called.
+const BESIDE = { todo: "After To do", doing: "After In progress", review: "After Review", done: "Before Done" };
+function placesWith(extra) {
+  return COLS.flatMap(([k, name]) => {
+    const own = extra.filter(c => c.status === k).map(c => ({ id: c.id, name: c.name, status: k, own: true })), usual = { id: k, name, status: k };
+    return k === "done" ? [...own, usual] : [usual, ...own];
+  });
+}
+let columns = [];                      // the open board's own columns
+const places = () => placesWith(columns);
+const placeOf = t => t.column_id && columns.some(c => c.id === t.column_id) ? t.column_id : statusOf(t);
+const placeAt = id => places().find(p => p.id === id) || places()[1];
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const fmtDate = iso => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
 const money = pence => "£" + (pence / 100).toFixed(2);
@@ -63,6 +76,7 @@ let planning = false;                  // showing its backlog rather than its co
 let labels = [];                       // that board's labels
 let access = {};                       // the team, its plan and what this person may do (my_access)
 let members = [], invites = [];        // people in the team, and invitations not used yet
+let expected = [], inviting = null;    // people from a Jira import to invite (owner only), and the one being invited
 let picked = null;                     // the picture in the profile dialog, or null for initials
 let plans = [];                        // loaded the first time they're needed
 // People arriving from an invitation email have no password yet. Read this now,
@@ -133,7 +147,6 @@ const pickedColour = name => document.querySelector(`input[name=${name}]:checked
 async function start() {
   footerLinks();
   PRI.forEach(p => { $("filter").add(new Option(p, p)); $("priority").add(new Option(p, p)); });
-  COLS.forEach(([v, l]) => $("status").add(new Option(l, v)));
   colourChoices($("colours"), "colour", paintLook);
   colourChoices($("bcolours"), "bcolour", null);
 
@@ -166,7 +179,7 @@ async function route(event) {
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
     inAs = null;
-    access = {}; members = []; invites = [];
+    access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     $("rlist").replaceChildren(); bin = []; $("bin-open").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
@@ -255,10 +268,12 @@ async function openMine() {
   renderMine(list);
 }
 async function fetchMine() {
-  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,priority,due_date")
+  const own = sb.from("board_columns").select("id,name");
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,column_id,priority,due_date")
     .eq("assignee_id", session.user.id).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true }));
-  if (error) offline(error);            // logs the details
-  return error ? null : data;
+  if (error) { offline(error); return null; }   // logs the details
+  const names = new Map(((await own).data || []).map(c => [c.id, c.name]));
+  return data.map(t => ({ ...t, at: names.get(t.column_id) }));
 }
 let mineShown = "", mineList = [];
 // How My tickets is grouped, remembered on this device.
@@ -295,7 +310,7 @@ function renderMine(list, by = groupBy()) {
     title.colSpan = titles.length + 1; title.append(" ", el("span", "count", String(some.length)));
     row.append(title);
     body.append(row, ...some.map(t => ticketRow(t, [
-      ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", COLS.find(c => c[0] === statusOf(t))[1]]])));
+      ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", t.at || COLS.find(c => c[0] === statusOf(t))[1]]])));
     return body;
   }));
   // Roles are written out because phones lay the table out as blocks.
@@ -332,7 +347,7 @@ async function openBoard(id, part) {
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -593,14 +608,15 @@ async function loadAccess() {
 }
 async function loadPeople() {
   const at = access.people_at;
-  const [m, i] = await Promise.all([
+  const [m, i, x] = await Promise.all([
     sb.from("team_members").select("*").order("joined_at", { ascending: true }),
     sb.from("team_invites").select("id,email,expires_at").order("created_at", { ascending: true }),
+    sb.from("expected_people").select("id,name,email").order("name", { ascending: true }),
   ]);
   if (m.error || i.error) return false;
   peopleAt = at;
   const changed = JSON.stringify(members) !== JSON.stringify(m.data);
-  members = m.data; invites = i.data;
+  members = m.data; invites = i.data; expected = x.data || [];
   if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); paintTicket(); }
   renderAccess();
   const mine = myself();
@@ -659,8 +675,10 @@ async function loadDoing() {
   doing = error ? null : data;
 }
 const labelsOn = id => sb.from("labels").select("id,name,colour").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
+const columnsOn = id => sb.from("board_columns").select("id,name,status").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
 async function loadTickets(boardId) {
-  const [{ data, error }, tags] = await Promise.all([boardTickets(boardId), labelsOn(boardId)]);
+  const [{ data, error }, tags, own] = await Promise.all([boardTickets(boardId), labelsOn(boardId), columnsOn(boardId)]);
+  if (!own.error && board && board.id === boardId) columns = own.data;
   if (!tags.error && board && board.id === boardId) setLabels(tags.data);
   if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE); return; }
   tickets = data; loaded = true; seenAt = newest(data);
@@ -687,6 +705,7 @@ function whyNot(err) {
     return "That change wasn't saved because your team's plan doesn't allow it.";
   if (err && /board limit/i.test(err.message || ""))
     return access.max_boards ? `That board wasn't added. Your team's plan allows ${plural(access.max_boards, "board")}.` : "That board wasn't added. Your team has reached its limit.";
+  if (err && /column isn't on this board/.test(err.message || "")) return "That column has been deleted. Choose another one.";
   return offline(err) ? "That change wasn't saved. Check your connection and try again." : "That change wasn't saved" + OUR_SIDE;
 }
 function failed(err) {
@@ -705,13 +724,14 @@ function attempt(id, fn) {
   queue[id] = run.finally(() => { writing--; if (stale) refreshSoon(); });
   return queue[id];
 }
-function move(id, status) {
-  const t = tickets.find(x => x.id === id);
-  if (!t || !canWrite() || statusOf(t) === status) return;
-  t.status = status; render();
-  $("moved").textContent = `${key(t)} moved to ${COLS.find(c => c[0] === status)[1]}`;
+function move(id, place) {
+  const t = tickets.find(x => x.id === id), to = placeAt(place);
+  if (!t || !canWrite() || placeOf(t) === to.id) return;
+  const at = { status: to.status, ...((to.own || t.column_id) && { column_id: to.own ? to.id : null }) };
+  Object.assign(t, at); render();
+  $("moved").textContent = `${key(t)} moved to ${to.name}`;
   serial(id, async () => {
-    const { error } = await sb.from("tickets").update({ status }).eq("id", id);
+    const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
   });
 }
@@ -862,10 +882,10 @@ const newest = (rows, from = "") => rows.reduce((at, t) => t.updated_at > at ? t
 // Returns { sums, list, seen }, or null if it couldn't be fetched.
 async function catchUp(id) {
   const part = loaded && seenAt, since = part && new Date(Date.parse(seenAt) - 20000).toISOString();
-  const [sums, rows, tags] = await Promise.all([sb.rpc("my_boards"),
-    part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id), labelsOn(id)]);
-  if (sums.error || rows.error || tags.error) return null;
-  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : ""), labels: tags.data };
+  const [sums, rows, tags, own] = await Promise.all([sb.rpc("my_boards"),
+    part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id), labelsOn(id), columnsOn(id)]);
+  if (sums.error || rows.error || tags.error || own.error) return null;
+  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : ""), labels: tags.data, columns: own.data };
   if (!part || !found) return done;
   const all = new Map(tickets.map(t => [t.id, t]));
   rows.data.forEach(t => { if (t.archived) all.delete(t.id); else all.set(t.id, t); });
@@ -876,7 +896,7 @@ async function catchUp(id) {
   if (ids.error) return null;
   if (ids.data.every(t => all.has(t.id))) { done.list = ids.data.map(t => all.get(t.id)); return done; }
   const full = await boardTickets(id);
-  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data };
+  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data, columns: own.data };
 }
 const fileCount = t => t.ticket_attachments && t.ticket_attachments[0] ? t.ticket_attachments[0].count : 0;
 // Who a ticket is for, as a value in the person filter. Someone who has left is known
@@ -915,7 +935,7 @@ function render() {
   const spot = focusSpot(), was = cardSpots();
   // The backlog has its own list. Its tab counts what matches, so a search on the board
   // also shows when there's something in the backlog.
-  const order = phone.matches ? PHONE_ORDER : COLS.map(c => c[0]).filter(k => k !== "backlog");
+  const all = places(), order = phone.matches ? PHONE_ORDER.flatMap(k => all.filter(p => p.status === k)) : all.filter(p => p.id !== "backlog");
   const waiting = shown.filter(t => statusOf(t) === "backlog");
   $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog";
   $("on-count").textContent = loaded ? shown.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : "";
@@ -924,15 +944,15 @@ function render() {
   $("board").className = planning ? "mine" : "board";
   const none = !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
   if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
-  else $("board").replaceChildren(...order.map(k => {
-    const i = COLS.findIndex(c => c[0] === k), label = COLS[i][1];
-    const c = el("section", "col col-" + k), h = el("h2", null, label);
-    const list = shown.filter(t => statusOf(t) === k).sort(byPriority);
+  else $("board").replaceChildren(...order.map(at => {
+    const i = all.indexOf(at), k = at.status;
+    const c = el("section", "col col-" + k), h = el("h2", null, at.name);
+    const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
     h.append(el("span", "count", String(list.length))); c.append(h);
-    if (k === "done") { const top = el("div", "ctop"); h.replaceWith(top); top.append(h, doneDots()); }
+    if (at.id === "done") { const top = el("div", "ctop"); h.replaceWith(top); top.append(h, doneDots()); }
     c.ondragover = e => { if (dragId) { e.preventDefault(); c.classList.add("over"); } };
     c.ondragleave = e => { if (!c.contains(e.relatedTarget)) c.classList.remove("over"); };
-    c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, k); };
+    c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, at.id); };
     list.forEach(t => {
       const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
       card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
@@ -942,17 +962,17 @@ function render() {
       const person = personOf(t); if (person) foot.append(avatar(person));
       foot.append(who);
       if (phone.matches) {
-        const prev = COLS[i - 1], next = COLS[i + 1];
+        const prev = all[i - 1], next = all[i + 1];
         const step = (text, to, cls) => {
           const b = el("button", "step" + cls, text);
-          b.disabled = !writable; b.append(el("span", "sr", ": " + t.title)); b.onclick = () => move(t.id, to[0]); b.dataset.act = cls ? "next" : "back"; foot.append(b);
+          b.disabled = !writable; b.append(el("span", "sr", ": " + t.title)); b.onclick = () => move(t.id, to.id); b.dataset.act = cls ? "next" : "back"; foot.append(b);
         };
-        if (prev) step(next ? "Put back" : "Reopen", prev, "");
-        if (next) step(NEXT_STEP[k], next, " next");
+        if (prev) step(k === "done" && prev.status !== "done" ? "Reopen" : "Put back", prev, "");
+        if (next) step(at.own || next.own ? "Move to " + next.name : NEXT_STEP[k], next, " next");
       } else [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
-        const b = el("button", "move", s), to = COLS[i + d]; b.dataset.act = d > 0 ? "next" : "back";
+        const b = el("button", "move", s), to = all[i + d]; b.dataset.act = d > 0 ? "next" : "back";
         b.disabled = !to || !writable;
-        if (to) { b.title = "Move to " + to[1]; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to[0]); }
+        if (to) { b.title = "Move to " + to.name; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to.id); }
         foot.append(b);
       });
       const meta = el("div", "meta"); meta.append(el("span", "key", key(t)));
@@ -1108,7 +1128,8 @@ function dotMenu(menuId, dotsId, prepare) {
 dotMenu("done-menu", "done-dots", () => {
   // It always means every finished ticket, even when a search hides some.
   const n = tickets.filter(t => statusOf(t) === "done").length, all = $("archive-all");
-  all.textContent = "Archive all"; all.disabled = !n || !canWrite();
+  // Columns that count as done are included, so the wording says so.
+  all.textContent = columns.some(c => c.status === "done") ? "Archive all finished tickets" : "Archive all"; all.disabled = !n || !canWrite();
   twoStep(all, `Confirm: archive ${plural(n, "ticket")}`, async () => { $("done-menu").hidePopover(); await archiveDone(); });
   $("see-archived").textContent = "View archived" + (board.archived ? ` (${board.archived})` : "");
 });
@@ -1264,7 +1285,8 @@ function renderTeam() {
   });
   const waiting = invites.map(i => {
     const li = el("li", "member waiting"), id = el("div", "id"), ended = new Date(i.expires_at) < Date.now();
-    id.append(el("strong", null, i.email), el("span", "hint", ended ? "Invitation ended" : "Invited. Can join until " + fmtDate(i.expires_at)));
+    const names = expected.filter(p => p.email === i.email).map(p => p.name).join(", ");
+    id.append(el("strong", null, names || i.email), el("span", "hint", (names ? i.email + ". " : "") + (ended ? "Invitation ended" : "Invited. Can join until " + fmtDate(i.expires_at))));
     const again = el("button", null, "Send again"), stop = el("button", "danger", "Cancel invitation");
     again.type = stop.type = "button";
     again.append(el("span", "sr", " to " + i.email)); stop.append(el("span", "sr", " for " + i.email));
@@ -1273,8 +1295,44 @@ function renderTeam() {
     li.append(id, again, stop);
     return li;
   });
-  $("members").replaceChildren(...rows, ...waiting);
+  const typing = document.activeElement && document.activeElement.id === "expect-email";
+  $("members").replaceChildren(...rows, ...waiting, ...expected.filter(p => !invites.some(i => i.email === p.email)).map(expectedRow));
+  if (typing && $("expect-email")) $("expect-email").focus();
 }
+// Someone named on imported tickets. Jira gives only their name, so inviting asks for an
+// address. Once they join, accept_invite() makes those tickets theirs.
+function expectedRow(p) {
+  const li = el("li", "member waiting"), id = el("div", "id");
+  id.append(el("strong", null, p.name), el("span", "hint", "From Jira. Not invited yet"));
+  li.append(id);
+  if (inviting && inviting.id === p.id) {
+    const form = el("form", "invite"), label = el("label", null, `Email address for ${p.name}`), box = el("input"), go = el("button", "primary", "Send invitation"), back = el("button", null, "Cancel"), msg = el("p", "msg"), ends = el("div", "row");
+    form.noValidate = true; back.type = "button"; box.type = "email"; box.id = "expect-email"; box.autocomplete = "off"; box.placeholder = "name@example.com"; box.value = inviting.email;
+    msg.setAttribute("role", "status"); say(msg, inviting.problem, true);
+    box.oninput = () => { inviting.email = box.value; };
+    back.onclick = () => { inviting = null; renderTeam(); focusInvite(p.id); };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const email = box.value.trim().toLowerCase();
+      if (!email || !box.checkValidity()) return say(msg, "Enter a valid email address.", true);
+      go.disabled = back.disabled = true; say(msg, "Sending…");
+      const { error } = await sb.rpc("expect_at", { person: p.id, addr: email });
+      if (error) { go.disabled = back.disabled = false; return say(msg, teamError(error), true); }
+      const problem = await sendInvite(email, p.id);
+      if (!problem) $("team-name").focus();
+    };
+    label.append(box); ends.append(go, back); form.append(label, ends, msg); li.append(form);
+    return li;
+  }
+  const go = el("button", null, "Invite"), stop = el("button", "danger", "Remove");
+  go.type = stop.type = "button"; go.dataset.invite = p.id;
+  go.append(el("span", "sr", " " + p.name)); stop.append(el("span", "sr", " " + p.name));
+  go.onclick = () => { inviting = { id: p.id, email: p.email || "" }; renderTeam(); $("expect-email").focus(); };
+  twoStep(stop, "Confirm: remove " + p.name, () => teamAction("forget_person", { person: p.id }, `${p.name} has been taken off this list. Their name stays on their tickets.`));
+  li.append(go, stop);
+  return li;
+}
+const focusInvite = id => { const b = document.querySelector(`[data-invite="${id}"]`); if (b) b.focus(); };
 // ------------------------------------------------------------------ profile
 function paintLook() {
   $("look").replaceChildren(avatar({ name: typed("pname") || myself().name, colour: pickedColour("colour"), picture: picked }, "big"));
@@ -1328,7 +1386,8 @@ $("pform").onsubmit = async e => {
   await loadPeople(); renderTeam();
 };
 
-async function sendInvite(email) {
+// `person` is the expected person being invited, if it's one of them. Returns any problem.
+async function sendInvite(email, person) {
   let text, bad = false;
   try {
     const r = await callFunction("invite-member", { email });
@@ -1337,7 +1396,9 @@ async function sendInvite(email) {
     $("invite-email").value = "";
   } catch (err) { text = err.message; bad = true; }
   await Promise.all([loadAccess(), loadPeople()]);
-  renderTeam(); say($("invite-msg"), text, bad);
+  if (person) inviting = bad ? { id: person, email, problem: text } : null;
+  renderTeam(); if (!person || !bad) say($("invite-msg"), text, bad);
+  return bad ? text : "";
 }
 $("invite-form").onsubmit = async e => {
   e.preventDefault();
@@ -1366,7 +1427,7 @@ function openBoardDialog(m) {
   pickColour("bcolour", m === "new" ? "grey" : board.colour);
   $("bdel").hidden = m === "new" || board.can_delete === false; $("bdel").textContent = "Delete board";
   $("bsave").disabled = m === "new" ? !canAddBoard() : !canWrite();
-  $("blabels").hidden = m !== "edit" || !canWrite();
+  $("bcolumns").hidden = $("blabels").hidden = m !== "edit" || !canWrite();
   $("bdlg").showModal();
 }
 $("new-board").onclick = $("first-board").onclick = () => openBoardDialog("new");
@@ -1459,12 +1520,12 @@ function showImport() {
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.name, b.id)));
   $("jname").value = (projects[0] || "From Jira").slice(0, 80);
-  $("jstatus").replaceChildren(...tally("status").map(([s, n]) => matchRow(s, n, [...COLS, ["", "Leave out"]], found.find(t => t.status === s).column)));
+  jira.columns = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length;
   $("jpeople").replaceChildren(...people.map(([who, n]) => {
-    const same = members.find(m => m.name.trim().toLowerCase() === who.toLowerCase());
-    return matchRow(who, n, [[KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : KEEP);
+    const same = sameMember(who, people.map(([p]) => p));
+    return matchRow(who, n, [[EXPECT, "New person to invite"], [KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : EXPECT);
   }));
   $("jsprint").checked = true;
   const notes = ["Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
@@ -1474,6 +1535,42 @@ function showImport() {
   $("jstart").hidden = true; $("jcheck").hidden = $("jgo").hidden = false;
   paintImport(); $("jboard").focus(); $("jdlg").scrollTop = 0;
 }
+// The team-mate a Jira name belongs to. Someone here as just "Sam" is taken to be "Sam Lee",
+// unless there's another Sam it could be.
+const EXPECT = "expect";
+function sameMember(who, everyone) {
+  const low = s => s.trim().toLowerCase(), first = s => low(s).split(" ")[0];
+  return members.find(m => low(m.name) === low(who))
+    || (everyone.filter(p => first(p) === first(who)).length === 1 && members.filter(m => first(m.name) === first(who)).length === 1
+      && members.find(m => low(m.name) === first(who)));
+}
+// Each Jira status, with the columns it could go to: the chosen board's, or a new one.
+// "new:doing" means a new column that counts as In progress.
+const columnName = s => s.replace(/\s+/g, " ").trim().slice(0, 30).trim();
+function listStatuses() {
+  const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(jira.columns);
+  $("jstatus").replaceChildren(...tally("status").map(([s, n]) => {
+    const same = all.find(p => p.name.toLowerCase() === columnName(s).toLowerCase()), guess = jira.tickets.find(t => t.status === s).column;
+    const fits = same || was[s] == null || !(was[s] === "" || /^new:/.test(was[s]) || all.some(p => p.id === was[s]));
+    const row = matchRow(s, n, all.map(p => [p.id, p.name]), ""), sel = row.querySelector("select");
+    if (!same) {
+      const group = el("optgroup"); group.label = `A new column called ${columnName(s)}`;
+      Object.entries(BESIDE).forEach(([k, words]) => group.append(new Option("New column, " + words[0].toLowerCase() + words.slice(1), "new:" + k)));
+      sel.append(group);
+    }
+    sel.append(new Option("Leave out", ""));
+    sel.value = fits ? (same ? same.id : guess) : was[s];
+    return row;
+  }));
+}
+$("jkeep").onclick = () => {
+  $("jstatus").querySelectorAll("select").forEach(s => {
+    const guess = jira.tickets.find(t => t.status === s.dataset.value).column;
+    if (s.querySelector("optgroup") && !/^new:/.test(s.value)) s.value = "new:" + (guess === "backlog" ? "todo" : guess);
+  });
+  paintImport();
+};
+const newColumns = () => new Map(importList().filter(t => /^new:/.test(t.column)).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), status: t.column.slice(4) }]));
 const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
 // The tickets being brought in, with the column each goes to.
 function importList() {
@@ -1487,9 +1584,17 @@ function paintImport() {
   $("jsprint-row").hidden = !waiting || !jira.tickets.some(t => t.sprint);
   if ($("jsprint-row").hidden) $("jsprint").checked = false;
   $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
-  $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || importing;
+  $("jkeep").hidden = ![...$("jstatus").querySelectorAll("select")].some(s => s.querySelector("optgroup") && !/^new:/.test(s.value));
+  const over = newColumns().size + jira.columns.length - 10;
+  say($("jmsg"), over > 0 ? `A board can have up to 10 columns of its own. Choose a column that's already there for ${over} more of these.` : "", true);
+  $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
 }
-$("jboard").onchange = paintImport;
+$("jboard").onchange = async () => {
+  const id = $("jboard").value, job = jira; paintImport();
+  const { data, error } = id ? await columnsOn(id) : { data: [] };
+  if (jira !== job || $("jboard").value !== id || error) return;
+  job.columns = data; listStatuses(); paintImport();
+};
 // The Jira key goes at the end of the description, which is how a second import knows
 // what's already here.
 const FROM_JIRA = /^From Jira: (\S+)$/m;
@@ -1500,8 +1605,8 @@ function importRow(t, who, tags) {
   return {
     title: t.title.length > 140 ? t.title.slice(0, 139) + "…" : t.title,
     description: [body.length > room ? body.slice(0, room - 1) + "…" : body, end].filter(Boolean).join("\n\n"),
-    status: t.column, priority: t.priority, due_date: t.due,
-    assignee: pick === KEEP ? t.person : "", assignee_id: pick && pick !== KEEP ? pick : null,
+    ...t.place, priority: t.priority, due_date: t.due,
+    assignee: pick === KEEP || pick === EXPECT ? t.person : "", assignee_id: pick && pick !== KEEP && pick !== EXPECT ? pick : null,
     label_ids: t.labels.map(l => tags.get(l.toLowerCase())).filter(Boolean).slice(0, 5),
   };
 }
@@ -1520,6 +1625,21 @@ async function importLabels(id, list) {
   }
   return { tags, left: Math.max(0, fresh.length - room) };
 }
+// Makes the new columns, and gives each ticket its place. One with the same name is used again.
+async function importColumns(id, list) {
+  const { data, error } = await columnsOn(id);
+  if (error) throw error;
+  for (const [name, col] of newColumns()) {
+    if (data.some(c => c.name.toLowerCase() === name)) continue;
+    const { data: made, error: bad } = await sb.from("board_columns").insert({ board_id: id, ...col }).select().single();
+    if (bad) throw bad;
+    data.push(made);
+  }
+  list.forEach(t => {
+    const own = data.find(c => /^new:/.test(t.column) ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column);
+    t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
+  });
+}
 $("jform").onsubmit = async e => {
   e.preventDefault();
   if (!jira || importing) return;
@@ -1529,7 +1649,7 @@ $("jform").onsubmit = async e => {
   importing = true;
   const fields = [...$("jform").elements], were = fields.map(f => f.disabled);
   fields.forEach(f => { f.disabled = true; });
-  let id = $("jboard").value, added = 0, had = 0, left = 0;
+  let id = $("jboard").value, added = 0, had = 0, left = 0, invitees = 0;
   say($("jmsg"), "Getting ready…");
   const err = await attempt("import", async () => {
     if (!id) {
@@ -1541,7 +1661,14 @@ $("jform").onsubmit = async e => {
     if (old.error) throw old.error;
     const here = new Set(old.data.map(t => (FROM_JIRA.exec(t.description) || [])[1]).filter(Boolean));
     const todo = list.filter(t => !t.key || !here.has(t.key)); had = list.length - todo.length;
+    await importColumns(id, todo);
     const { tags, left: over } = await importLabels(id, todo); left = over;
+    const names = [...new Set(list.map(t => t.person))].filter(p => who[p] === EXPECT);
+    if (names.length) {
+      const { error } = await sb.rpc("expect_people", { names });
+      if (error) throw error;
+      invitees = names.length;
+    }
     for (let i = 0; i < todo.length; i += 100) {
       say($("jmsg"), `Adding tickets: ${i} of ${todo.length}…`);
       const { error } = await sb.rpc("import_tickets", { to_board: id, items: todo.slice(i, i + 100).map(t => importRow(t, who, tags)) });
@@ -1559,7 +1686,8 @@ $("jform").onsubmit = async e => {
   }
   carryNote = `${added ? plural(added, "ticket") + " imported from Jira." : "Nothing new to import."}`
     + (had ? ` ${plural(had, "ticket")} ${had === 1 ? "was" : "were"} already on this board.` : "")
-    + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "");
+    + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "")
+    + (invitees ? (access.is_owner ? " Invite the people from Jira in Account, under Team." : " The team's owner can invite the people from Jira.") : "");
   $("jdlg").close(); jira = null;
   location.hash = "#/b/" + id;
 };
@@ -1578,7 +1706,8 @@ function openEditor(t) {
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
   $("dhead").textContent = t ? key(t) : "New ticket";
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
-  const at = t ? statusOf(t) : planning ? "backlog" : "todo";
+  const at = t ? placeOf(t) : planning ? "backlog" : "todo";
+  $("status").replaceChildren(...places().map(p => new Option(p.name, p.id)));
   $("status").value = at;
   ["title", "desc"].forEach(id => { $(id).readOnly = !canWrite(); });
   ["status", "assignee", "priority", "due"].forEach(id => { $(id).disabled = !canWrite(); });
@@ -1608,7 +1737,7 @@ function openEditor(t) {
 // something in the form has changed.
 function paintTicket() {
   const who = members.find(p => p.user_id === $("assignee").value);
-  $("sdot").className = "s-" + $("status").value;
+  $("sdot").className = "s-" + placeAt($("status").value).status;
   $("aface").replaceChildren(...(who ? [avatar(who)] : []));
   $("tfoot").hidden = !!editing && formNow() === opened && $("tmsg").hidden;
 }
@@ -1634,7 +1763,7 @@ $("dlg").addEventListener("keydown", e => {
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
 $("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
-  const done = $("status").value === "done";
+  const done = placeAt($("status").value).status === "done";
   $("archive-one").disabled = !done || !canWrite();
   $("archive-why").hidden = done;
   $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
@@ -1677,7 +1806,8 @@ async function saveTicket(title, archive) {
   if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
   // So is a checklist step.
   if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
-  const data = { title, description: $("desc").value.trim(), status: $("status").value, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
+  const at = placeAt($("status").value);
+  const data = { title, description: $("desc").value.trim(), status: at.status, column_id: at.own ? at.id : null, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
   const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
@@ -2060,7 +2190,7 @@ async function refresh() {
   // Wait while someone is dragging, saving or filling in a form.
   if (writing || dragId || document.querySelector("dialog[open]")) { stale = true; return; }
   stale = false;
-  const seq = navSeq, at = writes, was = JSON.stringify([access, members, invites]);
+  const seq = navSeq, at = writes, was = JSON.stringify([access, members, invites, expected]);
   if (!await loadAccess()) return;
   if ((access.team_id || null) !== liveTeam) return enter();   // left, removed or joined another team
   const onAccount = !$("account").hidden;
@@ -2076,15 +2206,15 @@ async function refresh() {
   if (seq !== navSeq || !session) return;
   // Something was saved meanwhile, so this copy may already be old.
   if (at !== writes || writing) { stale = true; if (!writing) refreshSoon(); return; }
-  if (onAccount && was !== JSON.stringify([access, members, invites])) renderTeam();
+  if (onAccount && was !== JSON.stringify([access, members, invites, expected])) renderTeam();
   if (!news) return;
-  const before = JSON.stringify([boards, tickets, labels]);
+  const before = JSON.stringify([boards, tickets, labels, columns]);
   boards = news.sums; boardsLoaded = true;
   if (b) {
     const found = boards.find(x => x.id === b.id);
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
-    board = found; tickets = news.list; seenAt = news.seen; loaded = true; setLabels(news.labels);
-    if (before !== JSON.stringify([boards, tickets, labels])) { paintBoardName(); render(); }
+    board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; setLabels(news.labels);
+    if (before !== JSON.stringify([boards, tickets, labels, columns])) { paintBoardName(); render(); }
   } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
   else renderHome();
 }
@@ -2198,7 +2328,72 @@ $("lclose").onclick = () => $("ldlg").close();
 // Back in the ticket form, keep what was ticked, minus any label just deleted.
 $("ldlg").addEventListener("close", () => { if ($("dlg").open) showTicketLabels(pickedLabels().filter(id => labels.some(l => l.id === id))); });
 $("labels-edit").onclick = openLabels;
+$("bcolumns").onclick = () => { $("bdlg").close(); openColumns(); };
 $("blabels").onclick = () => { $("bdlg").close(); openLabels(); };
+
+// ------------------------------------------------------------------ columns
+// A board's own columns. Each counts as To do, In progress, Review or Done (status).
+Object.entries(BESIDE).forEach(([k, words]) => $("colwhere").add(new Option(words, k)));
+async function reloadColumns() {
+  if (!board) return;
+  const id = board.id, news = await catchUp(id);
+  if (!news || !board || board.id !== id) return;
+  columns = news.columns; tickets = news.list; seenAt = news.seen; render();
+}
+const changeColumn = (id, fn) => attempt("column:" + id, async () => { const { error } = await fn(sb.from("board_columns")); if (error) throw error; });
+function openColumns() {
+  if (!board || !canWrite()) return;
+  say($("colmsg"), ""); $("colname").value = ""; $("colwhere").value = "doing";
+  listColumns(); $("cdlg").showModal(); $("colname").focus();
+}
+function listColumns() {
+  $("collist").replaceChildren(...places().filter(p => p.own).map(c => {
+    const li = el("li"), name = el("input"), where = el("select"), del = el("button", "danger", "Delete"), dot = el("i", "s-" + c.status);
+    name.value = c.name; name.maxLength = 30; name.setAttribute("aria-label", "Column name");
+    Object.entries(BESIDE).forEach(([k, words]) => where.add(new Option(words, k)));
+    where.value = c.status; where.setAttribute("aria-label", `Where ${c.name} goes`);
+    name.onchange = where.onchange = async () => {
+      const typedName = name.value.replace(/\s+/g, " ").trim(), changes = {};
+      if (!typedName) { name.value = c.name; return; }
+      if (typedName !== c.name) changes.name = typedName;
+      if (where.value !== c.status) changes.status = where.value;
+      if (!Object.keys(changes).length) return;
+      const err = await changeColumn(c.id, t => t.update(changes).eq("id", c.id));
+      if (err) { say($("colmsg"), labelError(err), true); name.value = c.name; where.value = c.status; return; }
+      Object.assign(c, changes); dot.className = "s-" + c.status; say($("colmsg"), `Saved ${c.name}.`);
+      await reloadColumns(); arm();
+    };
+    name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); name.blur(); } };
+    const arm = () => {                  // again after each change, as the question names the column
+      const n = tickets.filter(t => t.column_id === c.id).length;
+      del.textContent = "Delete"; del.append(el("span", "sr", " " + c.name));
+      twoStep(del, n ? `Confirm: move ${plural(n, "ticket")} to ${COLS.find(x => x[0] === c.status)[1]}` : "Confirm: delete", async () => {
+        const err = await changeColumn(c.id, t => t.delete().eq("id", c.id));
+        if (err) return say($("colmsg"), labelError(err), true);
+        say($("colmsg"), `Deleted ${c.name}.`);
+        await reloadColumns(); listColumns();
+      });
+    };
+    del.type = "button"; arm();
+    li.append(dot, name, where, del);
+    return li;
+  }));
+  $("collist").hidden = !columns.length;
+  $("coladd").disabled = columns.length >= 10;
+}
+$("colform").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("colname").value.replace(/\s+/g, " ").trim(), id = board && board.id;
+  if (!name) return say($("colmsg"), "Type a name for the column.", true);
+  if (!id) return;
+  $("coladd").disabled = true;
+  const err = await changeColumn("new", t => t.insert({ board_id: id, name, status: $("colwhere").value }));
+  $("coladd").disabled = false;
+  if (err) return say($("colmsg"), labelError(err), true);
+  say($("colmsg"), `Added ${name}.`); $("colname").value = "";
+  await reloadColumns(); listColumns(); $("colname").focus();
+};
+$("colclose").onclick = () => $("cdlg").close();
 
 // ------------------------------------------------------------------ account
 async function every(table, order) {
@@ -2208,13 +2403,14 @@ async function every(table, order) {
 }
 
 $("export").onclick = async () => {
-  let b, t, c, f, l, s;
-  try { [b, t, c, f, l, s] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at")]); }
+  let b, t, c, f, l, s, o;
+  try { [b, t, c, f, l, s, o] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at"), every("board_columns", "created_at")]); }
   catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
+    columns: placesWith(o.filter(m => m.board_id === x.id)).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
-      number: key(k), title: k.title, description: k.description, status: k.status,
+      number: key(k), title: k.title, description: k.description, status: k.status, column: (o.find(m => m.id === k.column_id) || { name: COLS.find(x => x[0] === statusOf(k))[1] }).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),

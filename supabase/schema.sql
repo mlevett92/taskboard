@@ -188,6 +188,35 @@ create unique index labels_name_idx on public.labels (board_id, lower(name));
 create index labels_team_idx on public.labels (team_id);
 alter table public.labels enable row level security;
 
+-- Extra columns on a board, up to 10, beside To do, In progress, Review and Done. Each
+-- counts as one of those four (status), so everything else can go on using tickets.status.
+create table public.board_columns (
+  id         uuid primary key default gen_random_uuid(),
+  board_id   uuid not null references public.boards on delete cascade,
+  team_id    uuid not null references public.teams on delete cascade,  -- copied from the board
+  name       text not null check (char_length(name) between 1 and 30),
+  status     text not null check (status in ('todo', 'doing', 'review', 'done')),
+  created_at timestamptz not null default now()
+);
+create unique index board_columns_name_idx on public.board_columns (board_id, lower(name));
+create index board_columns_team_idx on public.board_columns (team_id);
+alter table public.board_columns enable row level security;
+-- The extra column a ticket is in, if any. tickets_before_write keeps it and status in step.
+alter table public.tickets add column column_id uuid references public.board_columns on delete set null;
+create index tickets_column_idx on public.tickets (column_id);
+
+-- People named on tickets imported from Jira who aren't in the team yet, for the owner to
+-- invite. email is filled in when they're invited, so accept_invite() knows who has joined.
+create table public.expected_people (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null references public.teams on delete cascade,
+  name       text not null check (char_length(name) between 1 and 60),
+  email      text check (email = lower(email) and char_length(email) <= 254),
+  created_at timestamptz not null default now()
+);
+create unique index expected_people_name_idx on public.expected_people (team_id, lower(name));
+alter table public.expected_people enable row level security;
+
 -- Emails waiting to go out. The database adds a row when something happens and
 -- the notify function sends it, so nobody can send an email for something that
 -- didn't happen. No policies: the website can't see or change this table.
@@ -331,6 +360,8 @@ create policy "read own team members" on public.team_members
   for select to authenticated using (team_id = (select public.my_team()));
 create policy "owner reads invites" on public.team_invites
   for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
+create policy "owner reads expected people" on public.expected_people
+  for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
 create policy "owner reads subscription" on public.subscriptions
   for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
 
@@ -400,6 +431,15 @@ create policy "edit team labels" on public.labels
 create policy "delete team labels" on public.labels
   for delete to authenticated using (public.can_edit_board(board_id));
 
+create policy "read team columns" on public.board_columns
+  for select to authenticated
+  using (team_id = (select public.my_team()) and board_id <> all ((select public.binned_boards())::uuid[]));
+create policy "add team columns" on public.board_columns
+  for insert to authenticated with check (public.can_edit_board(board_id));
+create policy "edit team columns" on public.board_columns
+  for update to authenticated using (public.can_edit_board(board_id)) with check (public.can_edit_board(board_id));
+create policy "delete team columns" on public.board_columns
+  for delete to authenticated using (public.can_edit_board(board_id));
 create policy "read team attachments" on public.ticket_attachments
   for select to authenticated
   using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
@@ -469,6 +509,7 @@ create trigger boards_before_write before insert or update on public.boards
 -- can only be added to a board that belongs to the team of the person adding it.
 create function public.tickets_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare counts_as text;
 begin
   if tg_op = 'INSERT' then
     update boards set ticket_counter = ticket_counter + 1
@@ -492,6 +533,13 @@ begin
   if tg_op = 'INSERT' or new.label_ids is distinct from old.label_ids then
     new.label_ids := array(select l.id from labels l where l.board_id = new.board_id and l.id = any(new.label_ids) order by l.created_at, l.id);
     if cardinality(new.label_ids) > 5 then raise exception 'A ticket can have up to 5 labels.'; end if;
+  end if;
+  -- A column decides the status. Changing only the status takes the ticket out of it.
+  if new.column_id is not null then
+    select status into counts_as from board_columns where id = new.column_id and board_id = new.board_id;
+    if not found then raise exception 'That column isn''t on this board.'; end if;
+    if tg_op = 'INSERT' or new.column_id is distinct from old.column_id then new.status := counts_as;
+    elsif new.status <> counts_as then new.column_id := null; end if;
   end if;
   -- Only finished tickets stay archived, so reopening one brings it back.
   new.archived := new.archived and new.status = 'done';
@@ -610,9 +658,9 @@ begin
     raise exception 'Up to 100 tickets can be added at a time.';
   end if;
   perform set_config('kanbarn.importing', 'yes', true);
-  insert into tickets (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids)
+  insert into tickets (board_id, title, description, status, priority, assignee, assignee_id, due_date, column_id, label_ids)
     select to_board, i->>'title', coalesce(i->>'description', ''), i->>'status', i->>'priority', coalesce(i->>'assignee', ''),
-           (i->>'assignee_id')::uuid, (i->>'due_date')::date,
+           (i->>'assignee_id')::uuid, (i->>'due_date')::date, (i->>'column_id')::uuid,
            array(select x::uuid from jsonb_array_elements_text(coalesce(i->'label_ids', '[]')) x)
       from jsonb_array_elements(items) with ordinality as list(i, at) order by at;
   get diagnostics added = row_count;
@@ -731,6 +779,41 @@ end $$;
 create trigger labels_after_delete after delete on public.labels
   for each row execute function public.labels_after_delete();
 
+-- The same tidying as labels_before_write, for columns.
+create function public.columns_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.name := trim(regexp_replace(new.name, '\s+', ' ', 'g'));
+  if tg_op = 'INSERT' then
+    select team_id into new.team_id from boards where id = new.board_id and team_id = my_team() for update;
+    if not found then raise exception 'Board not found'; end if;
+    if (select count(*) from board_columns where board_id = new.board_id) >= 10 then
+      raise exception 'A board can have up to 10 extra columns.';
+    end if;
+    new.created_at := clock_timestamp();
+  else
+    new.board_id := old.board_id; new.team_id := old.team_id; new.created_at := old.created_at;
+    perform 1 from boards where id = new.board_id for update;
+  end if;
+  if lower(new.name) in ('backlog', 'to do', 'in progress', 'review', 'done')
+     or exists (select 1 from board_columns where board_id = new.board_id and lower(name) = lower(new.name) and id <> new.id) then
+    raise exception 'This board already has a column with that name.';
+  end if;
+  return new;
+end $$;
+create trigger columns_before_write before insert or update on public.board_columns
+  for each row execute function public.columns_before_write();
+
+-- When a column counts as something else, so do its tickets.
+create function public.columns_after_update() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status <> old.status then update tickets set status = new.status where column_id = new.id; end if;
+  return null;
+end $$;
+create trigger columns_after_update after update on public.board_columns
+  for each row execute function public.columns_after_update();
+
 -- Called once the file has been sent. Records its real size and shows it to the team.
 create function public.finish_attachment(attachment uuid) returns void
 language plpgsql security definer set search_path = public as $$
@@ -807,6 +890,10 @@ create trigger mark_changed after insert or update or delete on public.ticket_st
 create trigger mark_changed after insert or update or delete on public.ticket_attachments
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.labels
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.board_columns
+  for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.expected_people
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.team_members
   for each row execute function public.mark_changed();
@@ -928,7 +1015,43 @@ begin
   insert into team_members (user_id, team_id, name, email)
     values (auth.uid(), team, left(trim(person_name), 60), my_email);
   delete from team_invites where id = invite;
+  -- Someone named on imported tickets now gets those tickets.
+  update tickets t set assignee_id = auth.uid() from expected_people e
+   where e.team_id = team and e.email = my_email and t.team_id = team and t.assignee_id is null and lower(t.assignee) = lower(e.name);
+  delete from expected_people where team_id = team and email = my_email;
   return team;
+end $$;
+
+-- Lists people from an import for the owner to invite. Anyone already listed, or in the
+-- team under that name, is skipped. Nobody is emailed.
+create function public.expect_people(names text[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare team uuid := my_team();
+begin
+  if team is null then raise exception 'You''re not in a team.'; end if;
+  perform 1 from teams where id = team for update;
+  insert into expected_people (team_id, name)
+    select team, n from (select distinct on (lower(x)) x as n from (select left(trim(regexp_replace(y, '\s+', ' ', 'g')), 60) as x from unnest(names) y) tidy
+                          where x <> '' order by lower(x)) list
+     where not exists (select 1 from team_members m where m.team_id = team and lower(m.name) = lower(n))
+    on conflict do nothing;
+  if (select count(*) from expected_people where team_id = team) > 100 then
+    raise exception 'Up to 100 people can be waiting for an invitation.';
+  end if;
+end $$;
+-- Notes the address someone is being invited at. add_invite() does the inviting.
+create function public.expect_at(person uuid, addr text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  update expected_people set email = lower(trim(addr)) where id = person and team_id = my_team();
+  if not found then raise exception 'That person isn''t on the list any more.'; end if;
+end $$;
+create function public.forget_person(person uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
+  delete from expected_people where id = person and team_id = my_team();
 end $$;
 
 create function public.remove_member(member uuid) returns void
@@ -1042,6 +1165,10 @@ create trigger a_stop_if_suspended before insert or update or delete on public.t
 create trigger a_stop_if_suspended before insert or update or delete on public.ticket_attachments
   for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.labels
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.board_columns
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.expected_people
   for each row execute function public.stop_if_suspended();
 
 -- A banned person belongs to no team (see my_team), so stop them starting or joining one.
@@ -1250,7 +1377,7 @@ end $$;
 -- People may only set the columns listed here. Numbers, owners, teams and
 -- timestamps are always set by the database.
 revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
-  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.labels, public.notifications, public.email_log,
+  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.labels, public.board_columns, public.expected_people, public.notifications, public.email_log,
   public.site_admins, public.banned_people, public.admin_log, public.error_reports, public.error_people from anon, authenticated;
 grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
 grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
@@ -1258,8 +1385,8 @@ grant select on public.boards to authenticated;
 grant select, delete on public.tickets to authenticated;
 grant insert (name, colour) on public.boards to authenticated;
 grant update (name, colour) on public.boards to authenticated;
-grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids) on public.tickets to authenticated;
-grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids) on public.tickets to authenticated;
+grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids, column_id) on public.tickets to authenticated;
+grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids, column_id) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;
 grant insert (ticket_id, body) on public.ticket_comments to authenticated;
 grant select, delete on public.ticket_steps to authenticated;
@@ -1271,6 +1398,12 @@ grant select, delete on public.labels to authenticated;
 grant insert (board_id, name, colour) on public.labels to authenticated;
 grant update (name, colour) on public.labels to authenticated;
 grant select, insert, update, delete on public.labels to service_role;
+grant select, delete on public.board_columns to authenticated;
+grant insert (board_id, name, status) on public.board_columns to authenticated;
+grant update (name, status) on public.board_columns to authenticated;
+grant select, insert, update, delete on public.board_columns to service_role;
+grant select on public.expected_people to authenticated;
+grant select, insert, update, delete on public.expected_people to service_role;
 -- Supabase lets signed-in people run new functions by default, so take that away
 -- first. team_plan() stays private: it would answer for any team.
 revoke execute on all functions in schema public from public, anon, authenticated;
@@ -1281,6 +1414,7 @@ grant execute on function public.my_team(), public.is_owner(), public.can_edit_b
   public.save_profile(text, text, text, boolean), public.make_owner(uuid),
   public.my_storage(), public.finish_attachment(uuid), public.stray_files(), public.can_store_file(text) to authenticated;
 grant execute on function public.import_tickets(uuid, jsonb) to authenticated;
+grant execute on function public.expect_people(text[]), public.expect_at(uuid, text), public.forget_person(uuid) to authenticated;
 grant execute on function public.binned_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid) to authenticated;
 -- Each admin_ function checks for itself that the caller is an admin.
 grant execute on function public.my_admin(), public.admin_teams(text, int), public.admin_team(uuid), public.admin_suspend(uuid, boolean, text),

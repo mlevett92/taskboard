@@ -611,4 +611,66 @@ select pg_temp.t('import: not by a suspended team', pg_temp.fails($q$select impo
 set role anon; set request.jwt.claim.sub = '';
 select pg_temp.t('import: not by visitors', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[]')$q$));
 reset role; update teams set suspended_at=null where name='Importers';
+-- Columns and people from an import. Ida's team (Importers) and Olu's (Others) are from above
+set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999993';
+insert into board_columns(board_id,name,status) values (current_setting('i.theirs')::uuid,'Theirs','doing'); select set_config('i.tc',(select id::text from board_columns),false) \g /dev/null
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999991';
+insert into boards(name) values ('C1'); select set_config('i.c',(select id::text from boards where name='C1'),false) \g /dev/null
+insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'  Next   Up ','todo'),(current_setting('i.c')::uuid,'Deployed','done');
+select set_config('i.next',(select id::text from board_columns where name='Next Up'),false), set_config('i.dep',(select id::text from board_columns where name='Deployed'),false) \g /dev/null
+insert into tickets(board_id,title,status,column_id) values (current_setting('i.c')::uuid,'c1','review',current_setting('i.next')::uuid);
+select pg_temp.t('columns: a ticket in one takes its status', (select status='todo' and column_id::text=current_setting('i.next') from tickets where title='c1'));
+update tickets set column_id=current_setting('i.dep')::uuid, archived=true where title='c1';
+select pg_temp.t('columns: moving to one that counts as done allows archiving', (select status='done' and archived from tickets where title='c1'));
+update tickets set status='doing' where title='c1';
+select pg_temp.t('columns: changing only the status leaves the column', (select status='doing' and column_id is null and not archived from tickets where title='c1'));
+update tickets set column_id=current_setting('i.next')::uuid where title='c1'; update board_columns set status='review' where name='Next Up';
+select pg_temp.t('columns: its tickets follow when it counts as something else', (select status='review' and column_id is not null from tickets where title='c1'));
+select pg_temp.t('columns: names are tidied, and can''t repeat or copy the usual ones', exists(select 1 from board_columns where name='Next Up') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'next up','todo')$q$,'already has') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'In Progress','doing')$q$,'already has'));
+select pg_temp.t('columns: the backlog can''t have any', pg_temp.fails($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'Later','backlog')$q$));
+select pg_temp.t('columns: a ticket can''t use another board''s', pg_temp.fails($q$insert into tickets(board_id,title,column_id) values (current_setting('i.b')::uuid,'x',current_setting('i.next')::uuid)$q$) and pg_temp.fails($q$update tickets set column_id=current_setting('i.tc')::uuid where title='c1'$q$));
+update board_columns set name='Hacked' where id=current_setting('i.tc')::uuid; delete from board_columns where id=current_setting('i.tc')::uuid;
+select pg_temp.t('columns: another team''s are hidden, and can''t be added to', not exists(select 1 from board_columns where id=current_setting('i.tc')::uuid) and pg_temp.fails($q$insert into board_columns(board_id,name,status) values (current_setting('i.theirs')::uuid,'Sneaky','todo')$q$));
+reset role; select pg_temp.t('columns: nor changed', exists(select 1 from board_columns where name='Theirs')); set role authenticated;
+select import_tickets(current_setting('i.c')::uuid, jsonb_build_array(jsonb_build_object('title','c2','status','todo','priority','Low','assignee','Sam Lee','column_id',current_setting('i.dep')), jsonb_build_object('title','c3','status','todo','priority','Low','assignee','SAM LEE'), jsonb_build_object('title','c4','status','todo','priority','Low','assignee','Someone Else'))) \g /dev/null
+select pg_temp.t('columns: the import can use them', (select status='done' and column_id::text=current_setting('i.dep') from tickets where title='c2'));
+delete from board_columns where name='Deployed';
+select pg_temp.t('columns: deleting one keeps its tickets', (select status='done' and column_id is null from tickets where title='c2'));
+insert into board_columns(board_id,name,status) select current_setting('i.c')::uuid,'N'||i,'todo' from generate_series(1,9) i;
+select pg_temp.t('columns: 10 extra at most', pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'N10','todo')$q$,'up to 10'));
+select pg_temp.t('columns: the board and team can''t be changed', pg_temp.fails('update board_columns set team_id=gen_random_uuid()') and pg_temp.fails('update board_columns set board_id=gen_random_uuid()'));
+select delete_board(current_setting('i.c')::uuid) \g /dev/null
+select pg_temp.t('columns: hidden while their board is in the bin', not exists(select 1 from board_columns));
+select restore_board(current_setting('i.c')::uuid) \g /dev/null
+
+select expect_people(array['Sam Lee',' sam  lee ','','Ida','Kay']) \g /dev/null
+select expect_people(array['Kay']) \g /dev/null
+select pg_temp.t('expected people: listed once each, without the team or blanks', (select string_agg(lower(name),',' order by lower(name)) from expected_people)='kay,sam lee');
+select pg_temp.t('expected people: only through the functions', pg_temp.fails($q$insert into expected_people(team_id,name) select id,'x' from teams$q$) and pg_temp.fails($q$update expected_people set email='x@x.com'$q$) and pg_temp.fails('delete from expected_people'));
+select pg_temp.t('expected people: 100 at most', pg_temp.says($q$select expect_people((select array_agg('P'||i) from generate_series(1,99) i))$q$,'Up to 100'));
+select set_config('i.sam',(select id::text from expected_people where lower(name)='sam lee'),false), set_config('i.kay',(select id::text from expected_people where name='Kay'),false) \g /dev/null
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999992';
+select pg_temp.t('expected people: only the owner sees or changes them', not exists(select 1 from expected_people) and pg_temp.fails($q$select expect_at(current_setting('i.sam')::uuid,'x@x.com')$q$) and pg_temp.fails($q$select forget_person(current_setting('i.sam')::uuid)$q$));
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999993';
+select forget_person(current_setting('i.sam')::uuid) \g /dev/null
+select pg_temp.t('expected people: another team''s owner can''t either', not exists(select 1 from expected_people) and pg_temp.fails($q$select expect_at(current_setting('i.sam')::uuid,'x@x.com')$q$));
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999991';
+select forget_person(current_setting('i.kay')::uuid) \g /dev/null
+select expect_at(current_setting('i.sam')::uuid,' Sam@X.com ') \g /dev/null
+select add_invite('sam@x.com') \g /dev/null
+select pg_temp.t('expected people: can be taken off the list, or given an address', (select string_agg(email,',') from expected_people)='sam@x.com');
+reset role; insert into auth.users(id,email,email_confirmed_at) values ('99999999-9999-9999-9999-999999999994','sam@x.com',now()); set role authenticated;
+set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999994';
+select accept_invite((select id from my_invites() limit 1),'Samuel') \g /dev/null
+select pg_temp.t('expected people: once they join, their imported tickets are theirs', (select string_agg(title,',' order by title) from tickets where assignee_id='99999999-9999-9999-9999-999999999994' and assignee='Samuel')='c2,c3' and (select assignee='Someone Else' and assignee_id is null from tickets where title='c4'));
+reset role; select pg_temp.t('expected people: and they come off the list', not exists(select 1 from expected_people));
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.t('columns and expected people: closed to visitors', pg_temp.fails('select 1 from board_columns') and pg_temp.fails('select 1 from expected_people') and pg_temp.fails($q$select expect_people(array['x'])$q$));
+reset role; update teams set suspended_at=now() where name='Importers'; set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999991';
+select pg_temp.t('columns and expected people: closed to a suspended team', pg_temp.fails($q$insert into board_columns(board_id,name,status) values (current_setting('i.b')::uuid,'New','todo')$q$) and pg_temp.fails($q$select expect_people(array['x'])$q$));
+reset role; update teams set suspended_at=null where name='Importers';
+select pg_temp.t('columns and expected people: the server functions can use them', has_table_privilege('service_role','public.board_columns','delete') and has_table_privilege('service_role','public.expected_people','delete'));
+update tickets set column_id=(select id from board_columns where name='N1') where board_id=current_setting('i.c')::uuid;
+delete from boards where name='C1';
+select pg_temp.t('columns: deleting a board for good takes them, with tickets in them', not exists(select 1 from board_columns where name='N1') and not exists(select 1 from tickets where board_id=current_setting('i.c')::uuid));
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

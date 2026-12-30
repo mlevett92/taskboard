@@ -58,7 +58,8 @@ function column(status, category) {
   const s = status.toLowerCase(), c = category.toLowerCase();
   if (/backlog|icebox|someday/.test(s)) return "backlog";
   if (/^(to ?do|open|new|reopened|selected|ready for dev)/.test(s)) return "todo";
-  if (/^(done|closed|resolved|complete|finished|released|cancel|won.?t|rejected|declined|duplicate)/.test(s) || c === "done") return "done";
+  if (c !== "done" && /ready (to|for) (deploy|release|live)/.test(s)) return "review";
+  if (/^(done|closed|resolved|complete|finished|released|deployed|shipped|live\b|cancel|won.?t|rejected|declined|duplicate)/.test(s) || c === "done") return "done";
   if (/review|test|qa\b|approv|verif|staging/.test(s)) return "review";
   if (/progress|doing|develop|started|building|blocked|hold/.test(s) || c === "in progress") return "doing";
   return "todo";

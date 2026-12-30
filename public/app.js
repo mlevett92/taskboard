@@ -30,7 +30,15 @@ function placesWith(extra, order) {
   return [backlog, ...list];
 }
 let columns = [], columnOrder = [];    // the open board's own columns, and the order of all of them
-const places = () => placesWith(columns, columnOrder);
+// Column names typed (or imported) in capitals are shown in sentence case. What's stored
+// doesn't change, and nor do names with any small letters, which may have a person's in.
+const INITIALS = /^(QA|UAT|UI|UX|API|SEO|HR|PR|PO|WIP|SIT|CAB|MVP|FAQ|VIP|R&D|UK|\p{L}|\P{L}+)$/u;
+function shownName(name) {
+  if (name !== name.toUpperCase() || INITIALS.test(name)) return name;
+  const small = name.replace(/[\p{L}\p{N}&'’]+/gu, w => INITIALS.test(w) && w !== "A" ? w : w.toLowerCase());
+  return small.replace(/\p{L}/u, c => c.toUpperCase());
+}
+const places = () => placesWith(columns, columnOrder).map(p => ({ ...p, name: shownName(p.name) }));
 const placeOf = t => t.column_id && columns.some(c => c.id === t.column_id) ? t.column_id : statusOf(t);
 const placeAt = id => places().find(p => p.id === id) || places()[1];
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -371,7 +379,7 @@ async function fetchMine() {
   const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,column_id,priority,due_date")
     .eq("assignee_id", session.user.id).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true }));
   if (error) { offline(error); return null; }   // logs the details
-  const names = new Map(((await own).data || []).map(c => [c.id, c.name]));
+  const names = new Map(((await own).data || []).map(c => [c.id, shownName(c.name)]));
   return data.map(t => ({ ...t, at: names.get(t.column_id) }));
 }
 let mineShown = "", mineList = [];
@@ -1173,7 +1181,7 @@ function render() {
   if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
   else $("board").replaceChildren(...order.map(at => {
     const i = all.indexOf(at), k = at.status;
-    const c = el("section", "col col-" + k), h = el("h2", null, at.name);
+    const c = el("section", "col col-" + k), h = el("h2"); h.append(el("span", "name", at.name));
     const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
     const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); top.append(h); c.append(top);
     n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
@@ -2347,7 +2355,7 @@ $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
 // Who moved the ticket, gave it to someone or changed its due date. Fetched when opened.
 const longDay = d => fmtDate(d + "T12:00");
 function whatHappened(h) {
-  if (h.kind === "moved") return `moved it from ${h.was} to ${h.became}`;
+  if (h.kind === "moved") return `moved it from ${shownName(h.was)} to ${shownName(h.became)}`;
   if (h.kind === "assigned") return !h.became ? `took ${h.was || "someone"} off it` : h.became === h.actor_name ? "took it" : `gave it to ${h.became}`;
   return !h.became ? `removed the due date, ${longDay(h.was)}` : h.was ? `changed the due date from ${longDay(h.was)} to ${longDay(h.became)}` : `set the due date to ${longDay(h.became)}`;
 }
@@ -3187,7 +3195,7 @@ function openColumns() {
   listColumns(); $("cdlg").showModal(); $("colname").focus();
 }
 function listColumns() {
-  $("collist").replaceChildren(...places().slice(1).map((c, at, all) => {
+  $("collist").replaceChildren(...placesWith(columns, columnOrder).slice(1).map((c, at, all) => {
     // Up is towards the left of the board. Moving the first or last one that way does nothing.
     const ends = el("span", "ends");
     [["↑", at - 1, "up"], ["↓", at + 1, "down"]].forEach(([arrow, to, way]) => {

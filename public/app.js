@@ -7,7 +7,7 @@ const PRI = ["Urgent","High","Medium","Low"];
 // On phones the columns stack, so what's in progress comes first, and worded
 // buttons replace the arrows.
 const PHONE_ORDER = ["doing","review","todo","done"];
-const NEXT_STEP = { todo: "Start", doing: "Send to review", review: "Finish" };
+const NEXT_STEP = { "todo doing": "Start", "doing review": "Send to review", "review done": "Finish" };
 const phone = window.matchMedia("(max-width:600px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
@@ -17,17 +17,20 @@ const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
 const flag = t => el("span", "flag " + priOf(t), priOf(t));
 const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
 const statusOf = t => COLS.some(c => c[0] === t.status) ? t.status : "backlog";
-// A board's columns in order: the usual five, with any of its own beside the one they
-// count as. Its own are board_columns rows. `id` is what a ticket's place is called.
-const BESIDE = { todo: "After To do", doing: "After In progress", review: "After Review", done: "Before Done" };
-function placesWith(extra) {
-  return COLS.flatMap(([k, name]) => {
-    const own = extra.filter(c => c.status === k).map(c => ({ id: c.id, name: c.name, status: k, own: true })), usual = { id: k, name, status: k };
-    return k === "done" ? [...own, usual] : [usual, ...own];
+// A board's columns: the usual five and any of its own (board_columns rows), which each
+// count as one of those. `id` is what a ticket's place is called. `order` is how people
+// have arranged them. Any that haven't been moved go beside the one they count as.
+function placesWith(extra, order) {
+  const usual = COLS.flatMap(([k, name]) => {
+    const own = extra.filter(c => c.status === k).map(c => ({ id: c.id, name: c.name, status: k, own: true })), main = { id: k, name, status: k };
+    return k === "done" ? [...own, main] : [main, ...own];
   });
+  const [backlog, ...rest] = usual, list = [...new Set(order)].map(id => rest.find(p => p.id === id)).filter(Boolean);
+  rest.forEach((p, i) => { if (!list.includes(p)) list.splice(i ? list.indexOf(rest[i - 1]) + 1 : 0, 0, p); });
+  return [backlog, ...list];
 }
-let columns = [];                      // the open board's own columns
-const places = () => placesWith(columns);
+let columns = [], columnOrder = [];    // the open board's own columns, and the order of all of them
+const places = () => placesWith(columns, columnOrder);
 const placeOf = t => t.column_id && columns.some(c => c.id === t.column_id) ? t.column_id : statusOf(t);
 const placeAt = id => places().find(p => p.id === id) || places()[1];
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -84,7 +87,7 @@ let plans = [];                        // loaded the first time they're needed
 let needPassword = /[#&]type=invite(&|$)/.test(location.hash);
 let badLink = /[#&]error(_code)?=/.test(location.hash);   // an emailed link that has expired or been used
 const TITLE = document.title;
-let editing = null, boardArmed = false, dragId = null, loaded = false;
+let editing = null, boardArmed = false, dragId = null, dragCol = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
 let mode = "in";                       // "in" or "up" on the sign-in form
 let navSeq = 0;
@@ -347,7 +350,7 @@ async function openBoard(id, part) {
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -675,10 +678,15 @@ async function loadDoing() {
   doing = error ? null : data;
 }
 const labelsOn = id => sb.from("labels").select("id,name,colour").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
-const columnsOn = id => sb.from("board_columns").select("id,name,status").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
+async function columnsOn(id) {
+  const { data, error } = await sb.from("boards").select("column_order,board_columns(id,name,status,created_at)").eq("id", id);
+  if (error) return { error };
+  const { column_order: order = [], board_columns: own = [] } = data[0] || {};
+  return { order, data: [...own].sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1) };
+}
 async function loadTickets(boardId) {
   const [{ data, error }, tags, own] = await Promise.all([boardTickets(boardId), labelsOn(boardId), columnsOn(boardId)]);
-  if (!own.error && board && board.id === boardId) columns = own.data;
+  if (!own.error && board && board.id === boardId) { columns = own.data; columnOrder = own.order; }
   if (!tags.error && board && board.id === boardId) setLabels(tags.data);
   if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE); return; }
   tickets = data; loaded = true; seenAt = newest(data);
@@ -734,6 +742,18 @@ function move(id, place) {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
   });
+}
+// Puts a column at a place along the board, counting from 0 without it.
+function moveColumn(id, to) {
+  const was = columnOrder, now = places().slice(1).map(p => p.id), next = now.filter(x => x !== id), boardId = board.id;
+  next.splice(to, 0, id);
+  if (!canWrite() || next.join() === now.join()) return;
+  columnOrder = next; render();
+  $("moved").textContent = `${placeAt(id).name} is now column ${to + 1} of ${next.length}`;
+  return attempt("order:" + boardId, async () => {
+    const { error } = await sb.from("boards").update({ column_order: next }).eq("id", boardId);
+    if (error) throw error;
+  }).then(err => { if (err) { if (columnOrder === next) columnOrder = was; return failed(err); } });
 }
 // Moves the ticked tickets on screen to the board. One that a team-mate has already moved
 // is left where they put it. The IDs go in the address, so only 100 fit in each request.
@@ -885,7 +905,7 @@ async function catchUp(id) {
   const [sums, rows, tags, own] = await Promise.all([sb.rpc("my_boards"),
     part ? allRows(() => ticketsOn(id).gte("updated_at", since)) : boardTickets(id), labelsOn(id), columnsOn(id)]);
   if (sums.error || rows.error || tags.error || own.error) return null;
-  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : ""), labels: tags.data, columns: own.data };
+  const found = sums.data.find(b => b.id === id), done = { sums: sums.data, list: rows.data, seen: newest(rows.data, part ? seenAt : ""), labels: tags.data, columns: own.data, order: own.order };
   if (!part || !found) return done;
   const all = new Map(tickets.map(t => [t.id, t]));
   rows.data.forEach(t => { if (t.archived) all.delete(t.id); else all.set(t.id, t); });
@@ -896,7 +916,7 @@ async function catchUp(id) {
   if (ids.error) return null;
   if (ids.data.every(t => all.has(t.id))) { done.list = ids.data.map(t => all.get(t.id)); return done; }
   const full = await boardTickets(id);
-  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data, columns: own.data };
+  return full.error ? null : { sums: sums.data, list: full.data, seen: newest(full.data, done.seen), labels: tags.data, columns: own.data, order: own.order };
 }
 const fileCount = t => t.ticket_attachments && t.ticket_attachments[0] ? t.ticket_attachments[0].count : 0;
 // Who a ticket is for, as a value in the person filter. Someone who has left is known
@@ -950,9 +970,25 @@ function render() {
     const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
     h.append(el("span", "count", String(list.length))); c.append(h);
     if (at.id === "done") { const top = el("div", "ctop"); h.replaceWith(top); top.append(h, doneDots()); }
-    c.ondragover = e => { if (dragId) { e.preventDefault(); c.classList.add("over"); } };
-    c.ondragleave = e => { if (!c.contains(e.relatedTarget)) c.classList.remove("over"); };
-    c.ondrop = e => { e.preventDefault(); c.classList.remove("over"); const id = dragId; dragId = null; move(id, at.id); };
+    // Tickets are dropped in a column, and columns to its left or right. A column is
+    // dragged by its heading. On phones they're stacked, so Board settings moves them.
+    const past = e => { const r = c.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }, clear = () => c.classList.remove("over", "left", "right");
+    c.ondragover = e => {
+      if (!dragId && !dragCol) return;
+      e.preventDefault(); clear();
+      if (dragId) c.classList.add("over"); else if (dragCol !== at.id) c.classList.add(past(e) ? "right" : "left");
+    };
+    c.ondragleave = e => { if (!c.contains(e.relatedTarget)) clear(); };
+    c.ondrop = e => {
+      e.preventDefault(); clear();
+      const id = dragId, col = dragCol; dragId = dragCol = null;
+      if (id) return move(id, at.id);
+      if (col && col !== at.id) { const rest = order.map(p => p.id).filter(x => x !== col); moveColumn(col, rest.indexOf(at.id) + (past(e) ? 1 : 0)); }
+    };
+    h.draggable = writable && !phone.matches;
+    if (h.draggable) h.title = "Drag to move this column";
+    h.ondragstart = e => { dragCol = at.id; e.dataTransfer.setData("text/plain", at.name); e.dataTransfer.setDragImage(c, 20, 20); };
+    h.ondragend = () => { dragCol = null; if (stale) refreshSoon(); };
     list.forEach(t => {
       const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
       card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
@@ -968,7 +1004,7 @@ function render() {
           b.disabled = !writable; b.append(el("span", "sr", ": " + t.title)); b.onclick = () => move(t.id, to.id); b.dataset.act = cls ? "next" : "back"; foot.append(b);
         };
         if (prev) step(k === "done" && prev.status !== "done" ? "Reopen" : "Put back", prev, "");
-        if (next) step(at.own || next.own ? "Move to " + next.name : NEXT_STEP[k], next, " next");
+        if (next) step(NEXT_STEP[at.id + " " + next.id] || "Move to " + next.name, next, " next");
       } else [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
         const b = el("button", "move", s), to = all[i + d]; b.dataset.act = d > 0 ? "next" : "back";
         b.disabled = !to || !writable;
@@ -1520,7 +1556,7 @@ function showImport() {
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.name, b.id)));
   $("jname").value = (projects[0] || "From Jira").slice(0, 80);
-  jira.columns = []; listStatuses();
+  jira.columns = []; jira.order = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length;
   $("jpeople").replaceChildren(...people.map(([who, n]) => {
@@ -1528,7 +1564,7 @@ function showImport() {
     return matchRow(who, n, [[EXPECT, "New person to invite"], [KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : EXPECT);
   }));
   $("jsprint").checked = true;
-  const notes = ["Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  const notes = ["You can drag columns into any order afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
@@ -1544,33 +1580,24 @@ function sameMember(who, everyone) {
     || (everyone.filter(p => first(p) === first(who)).length === 1 && members.filter(m => first(m.name) === first(who)).length === 1
       && members.find(m => low(m.name) === first(who)));
 }
-// Each Jira status, with the columns it could go to: the chosen board's, or a new one.
-// "new:doing" means a new column that counts as In progress.
+// Each Jira status, with the columns it could go to: a new one, or the chosen board's. New
+// is picked for any that don't match a column, most used first, while there's room.
+const NEW = "new", guessFor = s => jira.tickets.find(t => t.status === s).column;
 const columnName = s => s.replace(/\s+/g, " ").trim().slice(0, 30).trim();
 function listStatuses() {
-  const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(jira.columns);
+  const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(jira.columns, jira.order);
+  let room = 10 - jira.columns.length;
   $("jstatus").replaceChildren(...tally("status").map(([s, n]) => {
-    const same = all.find(p => p.name.toLowerCase() === columnName(s).toLowerCase()), guess = jira.tickets.find(t => t.status === s).column;
-    const fits = same || was[s] == null || !(was[s] === "" || /^new:/.test(was[s]) || all.some(p => p.id === was[s]));
-    const row = matchRow(s, n, all.map(p => [p.id, p.name]), ""), sel = row.querySelector("select");
-    if (!same) {
-      const group = el("optgroup"); group.label = `A new column called ${columnName(s)}`;
-      Object.entries(BESIDE).forEach(([k, words]) => group.append(new Option("New column, " + words[0].toLowerCase() + words.slice(1), "new:" + k)));
-      sel.append(group);
-    }
-    sel.append(new Option("Leave out", ""));
-    sel.value = fits ? (same ? same.id : guess) : was[s];
-    return row;
+    const same = all.find(p => p.name.toLowerCase() === columnName(s).toLowerCase());
+    const options = [...(same ? [] : [[NEW, "New column"]]), ...all.map(p => [p.id, p.name]), ["", "Leave out"]];
+    const kept = was[s] != null && options.some(([v]) => v === was[s]) ? was[s] : null;
+    const pick = same ? same.id : kept != null ? kept : room > 0 ? NEW : guessFor(s);
+    if (pick === NEW) room--;
+    return matchRow(s, n, options, pick);
   }));
 }
-$("jkeep").onclick = () => {
-  $("jstatus").querySelectorAll("select").forEach(s => {
-    const guess = jira.tickets.find(t => t.status === s.dataset.value).column;
-    if (s.querySelector("optgroup") && !/^new:/.test(s.value)) s.value = "new:" + (guess === "backlog" ? "todo" : guess);
-  });
-  paintImport();
-};
-const newColumns = () => new Map(importList().filter(t => /^new:/.test(t.column)).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), status: t.column.slice(4) }]));
+// What a new column counts as comes from the status's name and what Jira says about it.
+const newColumns = () => new Map(importList().filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), status: guessFor(t.status).replace("backlog", "todo") }]));
 const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
 // The tickets being brought in, with the column each goes to.
 function importList() {
@@ -1584,16 +1611,15 @@ function paintImport() {
   $("jsprint-row").hidden = !waiting || !jira.tickets.some(t => t.sprint);
   if ($("jsprint-row").hidden) $("jsprint").checked = false;
   $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
-  $("jkeep").hidden = ![...$("jstatus").querySelectorAll("select")].some(s => s.querySelector("optgroup") && !/^new:/.test(s.value));
   const over = newColumns().size + jira.columns.length - 10;
   say($("jmsg"), over > 0 ? `A board can have up to 10 columns of its own. Choose a column that's already there for ${over} more of these.` : "", true);
   $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
 }
 $("jboard").onchange = async () => {
   const id = $("jboard").value, job = jira; paintImport();
-  const { data, error } = id ? await columnsOn(id) : { data: [] };
+  const { data, order, error } = id ? await columnsOn(id) : { data: [], order: [] };
   if (jira !== job || $("jboard").value !== id || error) return;
-  job.columns = data; listStatuses(); paintImport();
+  job.columns = data; job.order = order; listStatuses(); paintImport();
 };
 // The Jira key goes at the end of the description, which is how a second import knows
 // what's already here.
@@ -1636,7 +1662,7 @@ async function importColumns(id, list) {
     data.push(made);
   }
   list.forEach(t => {
-    const own = data.find(c => /^new:/.test(t.column) ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column);
+    const own = data.find(c => t.column === NEW ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column);
     t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
   });
 }
@@ -2188,7 +2214,7 @@ async function refresh() {
   if (document.hidden) { stale = true; return; }
   if ($("dlg").open && editing) { loadSteps(true); loadComments(); loadFiles(); }
   // Wait while someone is dragging, saving or filling in a form.
-  if (writing || dragId || document.querySelector("dialog[open]")) { stale = true; return; }
+  if (writing || dragId || dragCol || document.querySelector("dialog[open]")) { stale = true; return; }
   stale = false;
   const seq = navSeq, at = writes, was = JSON.stringify([access, members, invites, expected]);
   if (!await loadAccess()) return;
@@ -2208,13 +2234,13 @@ async function refresh() {
   if (at !== writes || writing) { stale = true; if (!writing) refreshSoon(); return; }
   if (onAccount && was !== JSON.stringify([access, members, invites, expected])) renderTeam();
   if (!news) return;
-  const before = JSON.stringify([boards, tickets, labels, columns]);
+  const before = JSON.stringify([boards, tickets, labels, columns, columnOrder]);
   boards = news.sums; boardsLoaded = true;
   if (b) {
     const found = boards.find(x => x.id === b.id);
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
-    board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; setLabels(news.labels);
-    if (before !== JSON.stringify([boards, tickets, labels, columns])) { paintBoardName(); render(); }
+    board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; columnOrder = news.order; setLabels(news.labels);
+    if (before !== JSON.stringify([boards, tickets, labels, columns, columnOrder])) { paintBoardName(); render(); }
   } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
   else renderHome();
 }
@@ -2333,12 +2359,13 @@ $("blabels").onclick = () => { $("bdlg").close(); openLabels(); };
 
 // ------------------------------------------------------------------ columns
 // A board's own columns. Each counts as To do, In progress, Review or Done (status).
-Object.entries(BESIDE).forEach(([k, words]) => $("colwhere").add(new Option(words, k)));
+const KINDS = COLS.slice(1).map(([k, name]) => ["Counts as " + name, k]);
+KINDS.forEach(k => $("colwhere").add(new Option(...k)));
 async function reloadColumns() {
   if (!board) return;
   const id = board.id, news = await catchUp(id);
   if (!news || !board || board.id !== id) return;
-  columns = news.columns; tickets = news.list; seenAt = news.seen; render();
+  columns = news.columns; columnOrder = news.order; tickets = news.list; seenAt = news.seen; render();
 }
 const changeColumn = (id, fn) => attempt("column:" + id, async () => { const { error } = await fn(sb.from("board_columns")); if (error) throw error; });
 function openColumns() {
@@ -2347,11 +2374,24 @@ function openColumns() {
   listColumns(); $("cdlg").showModal(); $("colname").focus();
 }
 function listColumns() {
-  $("collist").replaceChildren(...places().filter(p => p.own).map(c => {
+  $("collist").replaceChildren(...places().slice(1).map((c, at, all) => {
+    // Up is towards the left of the board. Moving the first or last one that way does nothing.
+    const ends = el("span", "ends");
+    [["↑", at - 1, "up"], ["↓", at + 1, "down"]].forEach(([arrow, to, way]) => {
+      const b = el("button", "move", arrow); b.type = "button"; b.title = "Move " + way; b.dataset.move = c.id + way;
+      b.setAttribute("aria-label", `Move ${c.name} ${way}`); b.disabled = to < 0 || to >= all.length;
+      b.onclick = async () => {
+        moveColumn(c.id, to); listColumns();
+        const again = [way, way === "up" ? "down" : "up"].map(w => $("collist").querySelector(`[data-move="${c.id + w}"]`)).find(x => x && !x.disabled);
+        if (again) again.focus();
+      };
+      ends.append(b);
+    });
+    if (!c.own) { const li = el("li", "usual"); li.append(el("i", "s-" + c.status), el("strong", null, c.name), el("span", "hint", "Always here"), ends); return li; }
     const li = el("li"), name = el("input"), where = el("select"), del = el("button", "danger", "Delete"), dot = el("i", "s-" + c.status);
     name.value = c.name; name.maxLength = 30; name.setAttribute("aria-label", "Column name");
-    Object.entries(BESIDE).forEach(([k, words]) => where.add(new Option(words, k)));
-    where.value = c.status; where.setAttribute("aria-label", `Where ${c.name} goes`);
+    KINDS.forEach(k => where.add(new Option(...k)));
+    where.value = c.status; where.dataset.kind = c.id; where.setAttribute("aria-label", `What ${c.name} counts as`);
     name.onchange = where.onchange = async () => {
       const typedName = name.value.replace(/\s+/g, " ").trim(), changes = {};
       if (!typedName) { name.value = c.name; return; }
@@ -2362,6 +2402,7 @@ function listColumns() {
       if (err) { say($("colmsg"), labelError(err), true); name.value = c.name; where.value = c.status; return; }
       Object.assign(c, changes); dot.className = "s-" + c.status; say($("colmsg"), `Saved ${c.name}.`);
       await reloadColumns(); arm();
+      if (changes.status) { listColumns(); const again = $("collist").querySelector(`[data-kind="${c.id}"]`); if (again) again.focus(); }   // it may have moved
     };
     name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); name.blur(); } };
     const arm = () => {                  // again after each change, as the question names the column
@@ -2375,10 +2416,9 @@ function listColumns() {
       });
     };
     del.type = "button"; arm();
-    li.append(dot, name, where, del);
+    li.append(dot, name, where, del, ends);
     return li;
   }));
-  $("collist").hidden = !columns.length;
   $("coladd").disabled = columns.length >= 10;
 }
 $("colform").onsubmit = async e => {
@@ -2408,7 +2448,7 @@ $("export").onclick = async () => {
   catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
-    columns: placesWith(o.filter(m => m.board_id === x.id)).map(p => p.name),
+    columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
       number: key(k), title: k.title, description: k.description, status: k.status, column: (o.find(m => m.id === k.column_id) || { name: COLS.find(x => x[0] === statusOf(k))[1] }).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),

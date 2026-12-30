@@ -156,6 +156,10 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(224px,1fr);gap:12px;overflow-x:auto;padding:0 var(--gutter) 20px}
 .col{background:var(--lane);border:2px solid transparent;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:min(600px,64vh);min-width:0}
 .col.over{border-color:var(--green)}
+.col h2[draggable=true]{cursor:grab}
+.col.left,.col.right{position:relative}
+.col.left::before,.col.right::before{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--green)}
+.col.left::before{left:-6px}.col.right::before{right:-6px}
 .col h2{font-size:15px;display:flex;align-items:center;gap:8px;padding:2px 4px 4px}
 .col h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dot)}
 .col h2 .count{margin-left:auto;font-weight:400;color:var(--muted)}
@@ -425,11 +429,19 @@ dialog p{margin:0}
 /* Import from Jira */
 #jdlg{width:min(560px,calc(100% - 32px))}
 #jdlg p{margin:0}
-#cdlg{width:min(560px,calc(100% - 32px))}
-#cdlg .llist li,#cdlg .ladd{grid-template-columns:auto minmax(0,1fr) 170px auto}
-#cdlg .ladd{grid-template-columns:minmax(0,1fr) 170px auto}
-@media (max-width:600px){#cdlg .llist li{grid-template-columns:auto minmax(0,1fr) auto}#cdlg .ladd{grid-template-columns:minmax(0,1fr)}}
-#jkeep{margin-bottom:10px}
+#cdlg{width:min(660px,calc(100% - 32px))}
+#cdlg .llist li{grid-template-columns:auto minmax(0,1fr) 200px auto auto;min-height:38px}
+#cdlg .usual .hint{grid-column:span 2}
+#cdlg .usual strong{font-size:15px;font-weight:500;padding-left:13px}
+#cdlg .ladd{grid-template-columns:minmax(0,1fr) 200px auto}
+.ends{display:flex;gap:2px}
+@media (max-width:600px){
+  #cdlg .llist li{grid-template-columns:auto minmax(0,1fr) auto}
+  #cdlg .llist li input{grid-column:2}
+  #cdlg .llist .ends{grid-column:3;grid-row:1}
+  #cdlg .usual .hint{display:none}
+  #cdlg .ladd{grid-template-columns:minmax(0,1fr)}
+}
 .member .invite{flex:1 1 100%;padding-bottom:8px}
 .member .invite .primary{background:var(--primary);border-color:var(--primary);padding-inline:14px}
 #jdlg .how{line-height:1.45}

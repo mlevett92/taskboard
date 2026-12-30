@@ -204,6 +204,10 @@ alter table public.board_columns enable row level security;
 -- The extra column a ticket is in, if any. tickets_before_write keeps it and status in step.
 alter table public.tickets add column column_id uuid references public.board_columns on delete set null;
 create index tickets_column_idx on public.tickets (column_id);
+-- The order of a board's columns, once someone has moved one: 'todo', 'doing', 'review' and
+-- 'done', and the IDs of its own. The website ignores any it doesn't know and slots in any missing.
+alter table public.boards add column column_order text[] not null default '{}'
+  check (cardinality(column_order) <= 20 and char_length(array_to_string(column_order, ',')) <= 800);
 
 -- People named on tickets imported from Jira who aren't in the team yet, for the owner to
 -- invite. email is filled in when they're invited, so accept_invite() knows who has joined.
@@ -1384,7 +1388,7 @@ grant select on public.teams, public.team_members, public.team_invites, public.s
 grant select on public.boards to authenticated;
 grant select, delete on public.tickets to authenticated;
 grant insert (name, colour) on public.boards to authenticated;
-grant update (name, colour) on public.boards to authenticated;
+grant update (name, colour, column_order) on public.boards to authenticated;
 grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids, column_id) on public.tickets to authenticated;
 grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids, column_id) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;

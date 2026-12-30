@@ -638,6 +638,11 @@ delete from board_columns where name='Deployed';
 select pg_temp.t('columns: deleting one keeps its tickets', (select status='done' and column_id is null from tickets where title='c2'));
 insert into board_columns(board_id,name,status) select current_setting('i.c')::uuid,'N'||i,'todo' from generate_series(1,9) i;
 select pg_temp.t('columns: 10 extra at most', pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'N10','todo')$q$,'up to 10'));
+update boards set column_order=array['done',current_setting('i.next'),'todo'] where name='C1';
+select pg_temp.t('columns: a board keeps their order', (select column_order[1]='done' and cardinality(column_order)=3 from boards where name='C1'));
+select pg_temp.t('columns: the order can''t be used to store other things', pg_temp.fails($q$update boards set column_order=array[repeat('x',900)] where name='C1'$q$) and pg_temp.fails($q$update boards set column_order=(select array_agg('x') from generate_series(1,21)) where name='C1'$q$));
+update boards set column_order=array['done'] where id=current_setting('i.theirs')::uuid;
+reset role; select pg_temp.t('columns: another team''s order can''t be changed', (select column_order='{}' from boards where id=current_setting('i.theirs')::uuid)); set role authenticated;
 select pg_temp.t('columns: the board and team can''t be changed', pg_temp.fails('update board_columns set team_id=gen_random_uuid()') and pg_temp.fails('update board_columns set board_id=gen_random_uuid()'));
 select delete_board(current_setting('i.c')::uuid) \g /dev/null
 select pg_temp.t('columns: hidden while their board is in the bin', not exists(select 1 from board_columns));

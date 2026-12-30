@@ -415,11 +415,11 @@
 <dialog id="cdlg" aria-labelledby="coltitle">
   <div class="stack">
     <strong id="coltitle">Columns on this board</strong>
-    <p class="hint">Every board has To do, In progress, Review and Done. You can add up to 10 more beside them. One before Done counts as finished. Deleting a column keeps its tickets, in the column it was beside.</p>
+    <p class="hint">Every board has To do, In progress, Review and Done. You can add up to 10 more, and drag them into any order on the board. Tickets in a column that counts as Done are finished. Deleting a column keeps its tickets.</p>
     <ul id="collist" class="llist"></ul>
     <form id="colform" class="ladd" novalidate>
       <label>New column<input id="colname" maxlength="30" autocomplete="off" placeholder="For example: Testing"></label>
-      <label>Where it goes<select id="colwhere"></select></label>
+      <label>What it counts as<select id="colwhere"></select></label>
       <button class="primary" id="coladd">Add column</button>
     </form>
     <p id="colmsg" class="msg" role="status" hidden></p>
@@ -459,7 +459,7 @@
       <p id="jfound"></p>
       <label>Add them to<select id="jboard"></select></label>
       <label id="jname-row">Board name<input id="jname" maxlength="80"></label>
-      <fieldset><legend class="field">Where each Jira status goes</legend><button type="button" class="link" id="jkeep">Make a column for each one</button><div id="jstatus" class="match"></div></fieldset>
+      <fieldset><legend class="field">Where each Jira status goes</legend><div id="jstatus" class="match"></div></fieldset>
       <label id="jsprint-row" class="check"><input type="checkbox" id="jsprint" checked><span id="jsprint-text"></span></label>
       <fieldset id="jpeople-row"><legend class="field">Who each person is</legend><div id="jpeople" class="match"></div></fieldset>
       <ul id="jnotes" class="hint how"></ul>

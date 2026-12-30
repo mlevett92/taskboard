@@ -149,7 +149,7 @@
       }
       if (table === "tickets" && payload && payload.column_id && !S.columns.some(c => c.id === payload.column_id)) return no("That column isn't on this board.");
       if (table === "tickets" && payload && payload.label_ids && payload.label_ids.length > 5) return no("A ticket can have up to 5 labels.");
-      if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
+      if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(table === "boards" && { column_order: r.column_order || [], board_columns: S.columns.filter(c => c.board_id === r.id).map(c => ({ ...c })) }), ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
       if (table === "ticket_steps" && op === "insert" && S.steps.filter(s => s.ticket_id === payload.ticket_id).length >= 50) return no("A checklist can have up to 50 steps.");
       S.ping();
       if (op === "insert") {

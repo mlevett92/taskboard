@@ -1,9 +1,10 @@
-import http.server, threading, functools, json
+import http.server, threading, functools, json, re
 from playwright.sync_api import sync_playwright
 ROOT=''+__import__('os').path.abspath(__import__('os').path.join(__import__('os').path.dirname(__file__),'..','..','public'))+''
 H=functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT); H.log_message=lambda *a,**k:None
 srv=http.server.ThreadingHTTPServer(('127.0.0.1',8766),H); threading.Thread(target=srv.serve_forever,daemon=True).start()
 CSP=[l.split(':',1)[1].strip() for l in open(ROOT+'/_headers') if 'Content-Security-Policy' in l][0]
+CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', CSP)   # these tests use a made-up project
 FAKE=open(__import__('os').path.join(__import__('os').path.dirname(__file__),'fake-supabase.js')).read()
 CFG='window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k",PRIVACY_URL:"/privacy.html",TERMS_URL:"/terms.html",SUPPORT_EMAIL:"hi@example.com"};'
 U='http://127.0.0.1:8766/'

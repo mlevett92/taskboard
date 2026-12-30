@@ -30,13 +30,15 @@ function reset() {
 const reply = (body: unknown, status = 200, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const bad = (code: string, status = 400) => reply({ error: { type: "invalid_request_error", code, message: code } }, status);
 
+// The admin function only takes real IDs, so it's sent these. The stand-in knows them by the short names.
+const IDS: Row = Object.fromEntries(["U", "M", "BOSS", "gone"].map((x, i) => [x, `0000000${i}-0000-4000-8000-000000000000`]));
 const keysUsed = new Set<string>();       // each kind of key and sign-in the database was sent
 function database(url: URL, method: string, body: any, headers: Headers) {
   keysUsed.add(`${headers.get("apikey")} ${headers.get("authorization") ? "with a sign-in" : "alone"}`);
   if (/^Bearer sb_/.test(headers.get("authorization") ?? "")) keysUsed.add("a key sent as a sign-in");
   if (url.pathname === "/auth/v1/user") return reply({ id: "U", email: "ann@x.com" });
   if (url.pathname.startsWith("/auth/v1/admin/users/")) {
-    const id = url.pathname.split("/").pop(); if (method === "GET") return id === "gone" ? reply({ msg: "not found" }, 404) : reply({ id, email: `${id}@x.com`.toLowerCase() });
+    const last = url.pathname.split("/").pop()!, id = Object.keys(IDS).find((k) => IDS[k] === last) ?? last; if (method === "GET") return id === "gone" ? reply({ msg: "not found" }, 404) : reply({ id, email: `${id}@x.com`.toLowerCase() });
     if (db.teams.some((t) => t.owner_id === id)) { const gone = db.teams.filter((t) => t.owner_id === id).map((t) => t.id); db.teams = db.teams.filter((t) => t.owner_id !== id); db.subscriptions = db.subscriptions.filter((s) => !gone.includes(s.team_id)); }
     deleted.push(id!); return reply({});
   }
@@ -231,7 +233,7 @@ await test("and ends a plan we hadn't heard about yet", async () => {
   pay((await open()).url); const r = await call("delete-account");
   return r.ok && live().length === 0;
 });
-const manage = (body: Row) => call("admin-account", { why: "Because", ...body });
+const manage = (body: Row) => call("admin-account", { why: "Because", ...body, ...(body.person ? { person: IDS[body.person] ?? body.person } : {}) });
 const paying = async () => { const a = pay((await open("team8")).url)!; await told(a); return a; };
 await test("admin: refused without the second step, or without a reason", async () => {
   await paying(); isAdmin = false; const a = await manage({ action: "delete", person: "U", email: "u@x.com" }); isAdmin = true;
@@ -254,6 +256,10 @@ await test("admin: the wrong email, an admin, or someone already gone isn't dele
   db.site_admins = [{ user_id: "BOSS" }];
   const a = await manage({ action: "delete", person: "U", email: "other@x.com" }), b = await manage({ action: "delete", person: "BOSS", email: "boss@x.com" }), c = await manage({ action: "delete", person: "gone", email: "x" });
   return a.status === 400 && b.status === 409 && c.status === 404 && !deleted.length;
+});
+await test("admin: only a real ID is looked up", async () => {
+  const all = await Promise.all(["U", "../../../rest/v1/teams", `${IDS.U}/../x`, "", { id: IDS.U }].map((person) => call("admin-account", { why: "Because", action: "delete", person, email: "u@x.com" })));
+  return all.every((r) => r.status === 404) && !deleted.length && !unknown.length;
 });
 await test("admin: if Stripe can't end the plan, nothing is deleted", async () => {
   await paying(); fail = "DELETE /v1/subscriptions"; const r = await manage({ action: "delete", person: "U", email: "u@x.com" });

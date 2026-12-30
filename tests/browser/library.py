@@ -2,13 +2,15 @@
 rules on and every other website blocked. Supabase's replies are made up here.
     python3 tests/browser/library.py
 """
-import base64, functools, hashlib, http.server, json, os, sys, threading, time
+import base64, functools, hashlib, http.server, json, os, re, sys, threading, time
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public')
 # Version 2.45.4, the same file as on npm. Change this when you update the library.
 SHA256 = '8596965fe918e656600a1b568d3a168f5c0d3d22a600886bb6f44a6555db01e7'
 CSP = [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0]
+LIVE = re.search(r'https://([a-z0-9]+)\.supabase\.co', open(ROOT + '/config.js').read())[1]
+REAL_CSP, CSP = CSP, CSP.replace(LIVE + '.supabase.co', 'abc.supabase.co')   # these tests use a made-up project
 BOARD = '00000000-0000-4000-9000-000000000001'
 failed = []
 
@@ -109,6 +111,8 @@ with sync_playwright() as p:
         pg = checked(name + '.html'); pg.set_viewport_size(dict(width=390, height=844))
         check(f'the {name} page opens and fits a phone', 'support@kanbarn.com' in pg.inner_text('main') and pg.locator('.site-foot a').count() == 4 and not pg.evaluate('document.documentElement.scrollWidth>innerWidth'))
     check('no errors with the check on', not problems)
+    check('the site may only connect to its own Supabase project', re.findall(r'connect-src ([^;]*)', REAL_CSP) == [f"'self' https://{LIVE}.supabase.co wss://{LIVE}.supabase.co"])
+    check('browsers are told to always use https', any(re.match(r'\s+Strict-Transport-Security: max-age=\d{8}', l) for l in open(ROOT + '/_headers')))
     if problems: print(problems)
     browser.close()
 sys.exit(1 if failed else 0)

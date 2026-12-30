@@ -8,7 +8,8 @@
 -- One row. Payments stay OFF until you set billing_enabled = true (see README).
 create table public.app_settings (
   id              boolean primary key default true check (id),
-  billing_enabled boolean not null default false
+  billing_enabled boolean not null default false,
+  emails_a_day    int not null default 80 check (emails_a_day > 0)  -- invitations and ticket emails, from everyone together
 );
 insert into public.app_settings default values;
 alter table public.app_settings enable row level security;  -- no policies: only server code reads it
@@ -144,6 +145,7 @@ create table public.ticket_comments (
   created_at  timestamptz not null default now()
 );
 create index ticket_comments_ticket_idx on public.ticket_comments (ticket_id, created_at);
+create index ticket_comments_team_idx on public.ticket_comments (team_id);
 alter table public.ticket_comments enable row level security;
 
 -- A ticket's checklist, in the order the steps were added.
@@ -512,6 +514,16 @@ begin
   if not found then raise exception 'That board isn''t in the bin any more.'; end if;
 end $$;
 
+-- Most of each thing a team can have, so nobody can fill the database, which every team
+-- shares. Far more than a real team needs. Boards in the bin count, and so do their tickets.
+create function public.keep_room(have bigint, most int, things text) returns void
+language plpgsql immutable set search_path = public as $$
+begin
+  if have >= most then
+    raise exception 'Your team has % %, which is the most allowed. Delete some you don''t need first.', to_char(most, 'FM999,999'), things;
+  end if;
+end $$;
+
 create function public.boards_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -520,6 +532,7 @@ begin
     if new.team_id is null then raise exception 'Join or create a team first.'; end if;
     perform 1 from teams where id = new.team_id for update;  -- one at a time, so the limit holds
     if not can_add_board() then raise exception 'Board limit reached'; end if;
+    perform keep_room((select count(*) from boards where team_id = new.team_id), 100, 'boards, counting the bin');
   end if;
   new.updated_at := now();
   return new;
@@ -541,6 +554,7 @@ begin
     if not found then
       raise exception 'Board not found';
     end if;
+    perform keep_room((select count(*) from tickets where team_id = new.team_id), 5000, 'tickets');
     new.created_by := auth.uid();
   else
     new.num := old.num;
@@ -578,6 +592,8 @@ language plpgsql security definer set search_path = public as $$
 begin
   select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
   if not found then raise exception 'Ticket not found'; end if;
+  perform 1 from teams where id = new.team_id for no key update;  -- one at a time, so the limit holds
+  perform keep_room((select count(*) from ticket_comments where team_id = new.team_id), 10000, 'comments');
   select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid() and team_id = new.team_id;
   new.created_at := now();
   return new;
@@ -597,6 +613,8 @@ begin
     if (select count(*) from ticket_steps where ticket_id = new.ticket_id) >= 50 then
       raise exception 'A checklist can have up to 50 steps.';
     end if;
+    perform 1 from teams where id = new.team_id for no key update;
+    perform keep_room((select count(*) from ticket_steps where team_id = new.team_id), 20000, 'checklist steps');
     new.created_at := clock_timestamp();
   else
     new.id := old.id; new.ticket_id := old.ticket_id; new.team_id := old.team_id; new.created_at := old.created_at;
@@ -632,6 +650,13 @@ begin
   insert into email_log (team_id, sender, email, kind, ticket_id) values (team, auth.uid(), addr, what, about);
 end $$;
 
+-- Whether everyone together has sent all the emails allowed in 24 hours. It's kept below what
+-- the email company allows, so there are always some left for logging in and new passwords.
+create function public.emails_used_up() returns boolean
+language sql stable security definer set search_path = public as $$
+  select (select count(*) from email_log where created_at > now() - interval '24 hours') >= (select emails_a_day from app_settings);
+$$;
+
 -- Adds an email for each person, unless they caused it or have emails off.
 create function public.queue_email(people uuid[], about uuid, what text, words text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -646,6 +671,7 @@ begin
     where x.user_id = any (people) and x.team_id = actor.team_id and x.user_id <> actor.user_id and x.email_me
   loop
     -- Over a limit, only the email is skipped. The ticket or comment is still saved.
+    continue when emails_used_up();
     if what = 'owner' then
       continue when exists (select 1 from email_log where email = m.email and kind = what and created_at > now() - interval '1 hour');
     else
@@ -654,6 +680,8 @@ begin
         where email = m.email and kind = what and ticket_id = about and created_at > now() - interval '10 minutes');
       continue when (select count(*) from email_log where email = m.email and kind <> 'invite' and created_at > day) >= 40;
       continue when (select count(*) from email_log where team_id = actor.team_id and kind <> 'invite' and created_at > day) >= 200;
+      -- No one person can use up more than half of what everyone shares.
+      continue when (select count(*) from email_log where sender = actor.user_id and created_at > day) >= (select emails_a_day / 2 from app_settings);
     end if;
     insert into notifications (team_id, user_id, ticket_id, kind, actor_name, body)
       values (m.team_id, m.user_id, about, what, actor.name, words);
@@ -737,6 +765,7 @@ begin
   if (select count(*) from ticket_attachments where ticket_id = new.ticket_id) >= 20 then
     raise exception 'A ticket can have up to 20 files.';
   end if;
+  perform keep_room((select count(*) from ticket_attachments where team_id = new.team_id), 2000, 'files');
   if (select count(*) from ticket_attachments where team_id = new.team_id and uploaded_by = auth.uid() and not ready) >= 10 then
     raise exception 'Too many files are being added at once. Please try again later.';
   end if;
@@ -1026,6 +1055,7 @@ begin
   if (select count(*) from email_log where (sender = auth.uid() or team_id = team) and kind = 'invite' and created_at > day) >= 30 then
     raise exception 'You''ve sent 30 invitations in the last day, which is the most allowed. Try again tomorrow.';
   end if;
+  if emails_used_up() then raise exception 'Kanbarn has sent all the emails it can for today. Try again tomorrow.'; end if;
   perform log_email(team, addr, 'invite', null);
   insert into team_invites (team_id, email) values (team, addr)
     on conflict (team_id, email) do update set created_at = now(), expires_at = now() + interval '14 days'

@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public')
 CSP = [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0]
+CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', CSP)   # these tests use a made-up project
 SHOTS = os.environ.get('SHOTS')
 failed = []
 def check(name, ok):

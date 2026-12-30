@@ -3,6 +3,7 @@
 insert into auth.users (id,email,email_confirmed_at) values
  ('11111111-1111-1111-1111-111111111111','A@x.com',now()),('22222222-2222-2222-2222-222222222222','b@x.com',now()),
  ('33333333-3333-3333-3333-333333333333','c@x.com',now()),('44444444-4444-4444-4444-444444444444','d@x.com',null);
+update app_settings set emails_a_day = 1000;  -- the limits for each person and team are tested first, then this one
 create temp table r(n serial, name text, ok boolean, detail text);
 grant all on r, r_n_seq to authenticated, anon;
 create function pg_temp.t(name text, ok boolean, detail text default '') returns void language sql as $$ insert into r(name,ok,detail) values (name, coalesce(ok,false), detail) $$;
@@ -789,5 +790,47 @@ select pg_temp.t('teams: one can be deleted, leaving the others', not exists(sel
 update boards set created_by=null where name='East board'; update tickets set assignee_id='88888888-8888-8888-8888-888888888883' where title='still fine';
 delete from auth.users where email='rae@x.com';
 select pg_temp.t('teams: deleting an account takes the teams they own and leaves the rest', not exists(select 1 from teams where name='Rae team') and (select count(*) from teams where name in ('East','Second','Third'))=3 and (select assignee_id is null and assignee='Rae' from tickets where title='still fine'));
+-- limits on what a team can store. The rows are added with triggers off, to be quick.
+create function pg_temp.full_at(what text, most int, adds text) returns boolean language plpgsql as $$
+begin
+  begin execute adds; exception when others then return false; end;   -- one below the limit, there's room
+  begin execute adds; return false; exception when others then return sqlerrm like '%'||to_char(most,'FM999,999')||' '||what||'%most allowed%'; end;
+end $$;
+grant execute on function pg_temp.full_at(text,int,text) to authenticated;
+select set_config('q.t',(select id::text from teams where name='East'),false), set_config('q.b',(select id::text from boards where name='East board'),false), set_config('q.k',(select k.id::text from tickets k join boards b on b.id=k.board_id where b.name='East board' limit 1),false) \g /dev/null
+set session_replication_role = replica;
+insert into tickets(board_id,team_id,num,title) select current_setting('q.b')::uuid,current_setting('q.t')::uuid,100000+i,'fill' from generate_series(1,4999-(select count(*) from tickets where team_id=current_setting('q.t')::uuid)) i;
+insert into ticket_comments(ticket_id,team_id,body) select current_setting('q.k')::uuid,current_setting('q.t')::uuid,'fill' from generate_series(1,9999-(select count(*) from ticket_comments where team_id=current_setting('q.t')::uuid)) i;
+insert into ticket_steps(ticket_id,team_id,body) select gen_random_uuid(),current_setting('q.t')::uuid,'fill' from generate_series(1,19999-(select count(*) from ticket_steps where team_id=current_setting('q.t')::uuid)) i;
+insert into ticket_attachments(ticket_id,team_id,name,size,ready) select gen_random_uuid(),current_setting('q.t')::uuid,'fill',1,true from generate_series(1,1999-(select count(*) from ticket_attachments where team_id=current_setting('q.t')::uuid)) i;
+insert into boards(team_id,name,deleted_at) select current_setting('q.t')::uuid,'fill',now() from generate_series(1,99-(select count(*) from boards where team_id=current_setting('q.t')::uuid)) i;
+set session_replication_role = origin; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+select pg_temp.t('limits: comments', pg_temp.full_at('comments',10000,$q$insert into ticket_comments(ticket_id,body) values (current_setting('q.k')::uuid,'n')$q$));
+select pg_temp.t('limits: checklist steps', pg_temp.full_at('checklist steps',20000,$q$insert into ticket_steps(ticket_id,body) values (current_setting('q.k')::uuid,'n')$q$));
+select pg_temp.t('limits: files', pg_temp.full_at('files',2000,$q$insert into ticket_attachments(ticket_id,name,size) values (current_setting('q.k')::uuid,'n',1)$q$));
+select pg_temp.t('limits: boards, counting the bin', pg_temp.full_at('boards, counting the bin',100,$q$insert into boards(name) values ('n')$q$));
+select pg_temp.t('limits: an import that would go over adds nothing', pg_temp.says($q$select import_tickets(current_setting('q.b')::uuid,'[{"title":"i1","status":"todo","priority":"Low"},{"title":"i2","status":"todo","priority":"Low"}]')$q$,'5,000 tickets') and not exists(select 1 from tickets where title in ('i1','i2')));
+select pg_temp.t('limits: tickets', pg_temp.full_at('tickets',5000,$q$insert into tickets(board_id,title) values (current_setting('q.b')::uuid,'n')$q$));
+update tickets set title='still editable' where title='n'; delete from tickets where id=(select id from tickets where title='fill' limit 1);
+select pg_temp.t('limits: a full team can still change and delete, which makes room', exists(select 1 from tickets where title='still editable') and not pg_temp.fails($q$insert into tickets(board_id,title) values (current_setting('q.b')::uuid,'room')$q$));
+select pg_temp.t('limits: the checks can''t be called by the website', pg_temp.fails('select emails_used_up()') and pg_temp.fails($q$select keep_room(1,2,'x')$q$) and pg_temp.fails('update app_settings set emails_a_day=9999') and pg_temp.fails('select * from app_settings'));
+-- the limit on everyone's emails together
+reset role; delete from tickets where title in ('fill','n','room','still editable'); delete from ticket_comments where body in ('fill','n'); delete from boards where name in ('fill','n');
+delete from notifications; delete from email_log; delete from team_invites; update team_members set email_me=true; update app_settings set emails_a_day=10;
+insert into auth.users(id,email) values ('88888888-8888-8888-8888-888888888889','uma@x.com'); insert into team_members(user_id,team_id,name,email) values ('88888888-8888-8888-8888-888888888889',current_setting('q.t')::uuid,'Uma','uma@x.com');
+insert into email_log(team_id,sender,email,kind) select gen_random_uuid(),'88888888-8888-8888-8888-888888888881','y'||i||'@x.com','comment' from generate_series(1,4) i;
+set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+insert into tickets(board_id,title,assignee_id) select current_setting('q.b')::uuid,'mail'||i,'88888888-8888-8888-8888-888888888889' from generate_series(1,3) i;
+reset role; select pg_temp.t('emails: one person can use half of the day''s, and the tickets are still saved', (select count(*) from notifications)=1 and (select count(*) from tickets where title like 'mail%')=3);
+insert into email_log(team_id,sender,email,kind) select gen_random_uuid(),gen_random_uuid(),'w'||i||'@x.com','comment' from generate_series(1,4) i;
+set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+select pg_temp.t('emails: an invitation can use the last one', not pg_temp.fails($q$select add_invite('last@x.com')$q$));
+select pg_temp.t('emails: then nobody can invite until tomorrow', pg_temp.says($q$select add_invite('late@x.com')$q$,'all the emails it can') and not exists(select 1 from team_invites where email='late@x.com'));
+reset role; update email_log set sender=gen_random_uuid(); delete from notifications; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+insert into tickets(board_id,title,assignee_id) values (current_setting('q.b')::uuid,'quiet','88888888-8888-8888-8888-888888888889');
+reset role; select pg_temp.t('emails: nor are ticket emails sent, but the ticket is saved', not exists(select 1 from notifications) and exists(select 1 from tickets where title='quiet'));
+update email_log set created_at=now()-interval '25 hours'; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
+select pg_temp.t('emails: it starts again a day later', not pg_temp.fails($q$select add_invite('late@x.com')$q$));
+reset role;
 set request.headers = ''; set request.jwt.claim.sub = '';
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

@@ -3,6 +3,9 @@
 import { deletePerson, endPayments } from "../_shared/accounts.ts";
 import { admin, callerClient, corsHeaders, getUser, json, liveSubscriptions, ownedTeams, stripe } from "../_shared/shared.ts";
 
+// The library puts an account's ID straight into an address, so check it's only an ID first.
+const isId = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
+
 // "a***@acme.example", so the record of a deletion doesn't keep the address.
 const mask = (email: string) => email.replace(/^([^@]?)[^@]*/, "$1***");
 
@@ -26,8 +29,7 @@ Deno.serve(async (req) => {
     };
 
     if (body.action === "delete") {
-      const { data: found } = await admin.auth.admin.getUserById(String(body.person ?? ""));
-      const person = found?.user;
+      const person = isId(body.person) ? (await admin.auth.admin.getUserById(body.person)).data?.user : null;
       if (!person) return json({ error: "That account has already been deleted." }, 404);
       const { data: boss, error: bossError } = await admin.from("site_admins").select("user_id").eq("user_id", person.id).maybeSingle();
       if (bossError) throw bossError;

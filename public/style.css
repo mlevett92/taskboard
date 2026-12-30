@@ -86,7 +86,13 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .demo>div>div{background:var(--card);border:1px solid transparent;border-radius:6px;padding:10px 12px;display:grid;gap:4px;font-size:15px;font-weight:500}
 .demo small{font-size:13px;font-weight:400;color:var(--muted)}
 .demo p{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
-.demo i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 11px var(--body);color:#fff}
+/* A label and a checklist count, like the real ones on a card (.label and .clip) */
+.demo em{display:inline-flex;align-items:center;gap:6px;justify-self:start;margin:2px 0;padding:0 8px;border-radius:9px;background:var(--lane);font:400 12px/18px var(--body)}
+.demo em i{width:8px;height:8px;border-radius:50%}
+.demo .did{display:flex;align-items:center;gap:3px;margin:0 auto 0 8px;font-size:13px;font-weight:400;color:var(--muted)}
+.demo .did::before{content:"";width:14px;height:14px;background:currentColor;mask:url("tick.svg") center/contain no-repeat;-webkit-mask:url("tick.svg") center/contain no-repeat}
+@media (max-width:459px){.demo .did{display:none}}
+.demo p>i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 11px var(--body);color:#fff}
 .feats,.begin{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px 40px}
 .begin{list-style:none;margin:0;padding:0;counter-reset:step}
 .begin li{counter-increment:step;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px}

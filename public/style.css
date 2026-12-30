@@ -141,8 +141,10 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 /* Top bar, messages and page heading */
 .top,.page-head,.banner,.notice{padding-left:max(var(--gutter),env(safe-area-inset-left,0px));padding-right:max(var(--gutter),env(safe-area-inset-right,0px))}
 .top{display:flex;gap:20px;align-items:center;background:var(--card);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px);min-height:56px}
-.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600;color:var(--fg);text-decoration:none;padding:10px 0}
-.brand::before{content:"";flex:none;width:28px;height:28px;background:var(--logo);mask:url("logo.svg") center/contain no-repeat;-webkit-mask:url("logo.svg") center/contain no-repeat}
+/* The K on the barn is the first letter of the name, so the text is only "anbarn" (the link
+   has the whole name for screen readers). The K and the letters stand on the same line. */
+.brand{display:flex;align-items:baseline;gap:1px;font-size:21px;line-height:28px;letter-spacing:-.01em;font-weight:600;color:var(--fg);text-decoration:none;padding:7px 0 13px;white-space:nowrap}
+.brand::before{content:"";flex:none;position:relative;top:3.5px;width:27px;height:28px;background:var(--logo);mask:url("logo.svg") center/contain no-repeat;-webkit-mask:url("logo.svg") center/contain no-repeat}
 .brand{--logo:#1e6b34}
 @media (prefers-color-scheme:dark){.brand{--logo:#a9dcb6}}
 /* The menu beside the logo, showing the team that's open */
@@ -595,7 +597,8 @@ legend{padding:0;margin-bottom:5px}
   .btn{min-height:44px}
   /* The logo stands in for the name */
   .top{gap:14px}
-  .top:has(.team-pick) .brand{font-size:0;gap:0}
+  .top:has(.team-pick) .brand{font-size:0;gap:0;align-items:center;padding:10px 0}
+  .top:has(.team-pick) .brand::before{top:0}
   .team-pick{flex:0 1 auto;padding-inline:10px}
   .top-link,.account-link{flex:none}
   .auth{margin-top:4vh;padding:22px 18px}

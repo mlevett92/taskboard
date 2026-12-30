@@ -58,7 +58,6 @@ button:disabled{opacity:.45;cursor:default}
 .doc a{color:inherit}
 label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted);min-width:0}
 label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
-.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 
 /* The homepage for people who aren't logged in. Greener than the app: a pale green
    welcome, green buttons and a dark green band at the end. */
@@ -184,7 +183,6 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .tag:has(:checked){background:var(--lane);border-color:var(--primary)}
 .tag:has(:disabled:not(:checked)){opacity:.55;cursor:default}
 .tag:has(:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
-#tlabels{display:grid;gap:8px}
 #tlabels .link{min-height:0;font-size:14px}
 .llist{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .llist li{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:8px;align-items:center}
@@ -381,9 +379,81 @@ dialog::backdrop{background:rgba(15,22,30,.5)}
 dialog strong{font-size:18px;font-weight:600}
 dialog ul{margin:0;padding-left:18px;display:grid;gap:4px}
 dialog p{margin:0}
-#dlg{width:min(640px,calc(100% - 32px))}
+/* A ticket: the work on the left, its details on the right. Fields look like plain text
+   until they're pointed at or being changed. A new one (.fresh) is an ordinary form. */
+#dlg{width:min(880px,calc(100% - 32px));padding:0}
+#dlg.fresh{width:min(560px,calc(100% - 32px))}
+.thead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:4px;padding:16px 16px 12px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.thead strong{flex:1;font-size:15px;color:var(--muted)}
+.thead .dots{margin:-4px 0}
+.fresh .thead strong{font-size:18px;color:var(--fg)}
+.tgrid{display:grid;grid-template-columns:minmax(0,1fr) 256px}
+.tmain{display:grid;gap:28px;align-content:start;padding:20px 24px 24px}
+.tside{display:grid;gap:24px;align-content:start;padding:20px;background:var(--bg);border-left:1px solid var(--line)}
+.tinfo{display:grid;gap:12px}
+.tinfo .cap{font-size:13px}
+.tgrid h2{font-size:15px}
+.tgrid .stack{gap:12px}
+.pick{display:flex;align-items:center;gap:8px}
+.pick :is(select,input){flex:1;min-width:0;max-width:none;font-size:15px;font-weight:400}
+.pick :disabled{opacity:1;color:var(--fg)}
+#sdot{flex:none;width:9px;height:9px;border-radius:50%}
+#aface:empty{display:none}
+#aface{display:flex}
+#title{font-size:20px;font-weight:600;line-height:1.3}
+#title,#desc,#ctext{resize:none;overflow:hidden}
+#desc{color:var(--fg)}
+#dlg:not(.fresh) #form{gap:4px}
+#dlg:not(.fresh) #form .cap{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#dlg:not(.fresh) #form textarea{width:calc(100% + 20px);max-width:none;margin:0 -10px;padding:6px 9px}
+#dlg:not(.fresh) .tinfo .pick :is(select,input){min-height:34px;padding:4px 6px;margin-left:-7px}
+#dlg:not(.fresh) .tinfo .pick>:is(#sdot,#aface:not(:empty))+select{margin-left:-4px}
+#dlg:not(.fresh) :is(#form textarea,.pick select,.pick input,#stext):not(:focus){border-color:transparent;background-color:transparent}
+#dlg:not(.fresh) .tinfo>label{gap:0}
+@media (hover:hover){#dlg:not(.fresh) :is(#form textarea,.pick select,.pick input,#stext):enabled:not(:focus,:read-only:not(select)):hover{border-color:var(--field);background-color:var(--card)}}
+#tlabels summary{list-style:none;cursor:pointer;display:grid;gap:6px;color:var(--fg)}
+#tlabels summary::-webkit-details-marker{display:none}
+#tlabels .cap{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--muted)}
+#tlabels .cap::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+#tlabels[open] .cap::after{transform:translateY(2px) rotate(225deg)}
+#tlabels[open] #tlabel-now{display:none}
+#tlabels[open]>:not(summary){margin-top:10px}
+#fadd{min-height:32px;padding:2px 8px;margin:-6px -8px;font-size:14px}
+.tfoot{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 24px;background:var(--card);border-top:1px solid var(--line)}
+.tfoot .msg{flex:1}
+#stext{margin-left:-10px;padding:6px 9px;width:calc(100% + 10px);max-width:none}
+#sform:has(#stext:placeholder-shown){grid-template-columns:minmax(0,1fr)}
+#sform:has(#stext:placeholder-shown) button{display:none}
+#cform .row{margin-top:8px}
+#cform:not(:focus-within):has(#ctext:placeholder-shown) .row{display:none}
+.fresh .tgrid{grid-template-columns:minmax(0,1fr)}
+.fresh .tmain{padding-bottom:16px}
+.fresh .tside{padding:0 24px 24px;background:none;border:0}
+.fresh .tinfo{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 14px}
+.fresh .tinfo .cap{font-size:14px}
+.fresh #tlabels{grid-column:1/-1}
+.fresh #desc{min-height:92px}
+.fresh #title{font-size:17px}
+.fresh :is(#sdot,#aface){display:none}
+.tinfo>label{grid-template-columns:minmax(0,1fr)}
+@media (max-width:360px){.fresh .tinfo{grid-template-columns:minmax(0,1fr)}}
+/* Edit and Delete wait until their row is pointed at. Touch screens always show them */
+@media (hover:hover){
+  #dlg :is(.slist li>button,.clist li>button,.flist .danger){opacity:0}
+  #dlg ul:is(.slist,.clist) li:is(:hover,:focus-within) button{opacity:1}
+}
+@media (pointer:coarse),(max-width:600px){#dlg:not(.fresh) .tinfo .pick :is(select,input){min-height:44px;font-size:16px}}
+/* Not wide enough for two columns */
+@media (max-width:720px){
+  .tgrid{grid-template-columns:minmax(0,1fr);gap:24px;padding:16px 24px 24px}
+  .tmain,.tside{display:contents}
+  #form{order:1}.tinfo{order:2}#checklist{order:3}#files{order:4}#comments{order:5}
+  #dlg:not(.fresh) .tinfo{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;gap:2px}
+  #dlg:not(.fresh) .tinfo>label{grid-template-columns:92px minmax(0,1fr);align-items:center}
+  #dlg:not(.fresh) #tlabels summary{grid-template-columns:92px minmax(0,1fr);gap:0;align-items:center;min-height:44px}
+  #dlg:not(.fresh) #tlabels[open]{padding-bottom:10px}
+}
 #dhead:focus{outline:0}
-#title{resize:none;overflow:hidden;font-size:17px;font-weight:600}
 fieldset{border:0;margin:0;padding:0;min-width:0}
 legend{padding:0;margin-bottom:5px}
 .steps{display:flex;flex-wrap:wrap;gap:6px}
@@ -391,11 +461,8 @@ legend{padding:0;margin-bottom:5px}
 .plans label:has(:checked),.steps label:has(:checked){background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
 .plans label:has(:focus-visible),.steps label:has(:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
 
-.trio{grid-template-columns:repeat(3,minmax(0,1fr))}
 .check{display:flex;gap:10px;align-items:center;color:var(--fg);font-weight:400;font-size:15px}
 .check input{flex:none;width:20px;height:20px;min-height:0;margin:0;accent-color:var(--primary)}
-.comments{border-top:1px solid var(--line);margin-top:20px;padding-top:20px}
-.comments h2{font-size:15px}
 .clist{list-style:none;margin:0!important;padding:0!important;display:grid;gap:16px!important}
 .clist:empty{display:none}
 .clist li{display:flex;gap:10px}
@@ -419,7 +486,10 @@ legend{padding:0;margin-bottom:5px}
 .sedit .danger{margin-left:auto}
 .sadd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .flist{gap:10px!important}
-.flist li{align-items:center}
+.flist li{align-items:center;flex-wrap:wrap}
+.flist .said{flex-basis:calc(100% - 60px)}
+.flist .hint{font-size:13px}
+.flist .acts{margin:-8px 0 0 46px}
 .flist .by{overflow-wrap:anywhere}
 .flist button{align-self:center}
 .acts{display:flex;flex:none}
@@ -443,9 +513,6 @@ legend{padding:0;margin-bottom:5px}
 @media (max-width:600px){
   :root{--gutter:16px}
   .btn{min-height:44px}
-  .flist li{flex-wrap:wrap}
-  .flist .said{flex-basis:calc(100% - 60px)}
-  .flist .acts{margin:-6px 0 0 46px}
   .auth{margin-top:4vh;padding:22px 18px}
   .board{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}
   .col{min-height:0}
@@ -465,17 +532,18 @@ legend{padding:0;margin-bottom:5px}
   .page:has(#board-view:not([hidden])) .site-foot{padding-bottom:calc(80px + env(safe-area-inset-bottom,0px))}
   .invite{grid-template-columns:minmax(0,1fr)}
   dialog:not(#dlg){padding:20px}
-  #dlg{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0;padding:max(18px,env(safe-area-inset-top,0px)) 16px max(20px,env(safe-area-inset-bottom,0px))}
-  .trio{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dlg{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
+  #dlg.fresh{width:100%}
+  .thead{padding:max(12px,env(safe-area-inset-top,0px)) 10px 8px 16px}
+  .thead .dots{margin:-6px 0}
+  .tgrid{padding:16px}
+  .tfoot{padding:10px 16px max(10px,env(safe-area-inset-bottom,0px))}
+  .pick :is(select,input),#ctext,#stext,#desc{font-size:16px}
   .llist li{grid-template-columns:auto minmax(0,1fr) auto}
   .llist li input{grid-column:2/-1}
   .llist li select{grid-column:2}
   .ladd{grid-template-columns:minmax(0,1fr) 120px}
   .ladd .primary{grid-column:1/-1}
-  .trio label:last-child{grid-column:1/-1}
-  .steps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
-  .steps label{grid-column:span 2;padding:0 4px}
-  .steps label:nth-child(n+4){grid-column:span 3}
 }
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 

@@ -301,56 +301,64 @@
     <p id="archive-why" class="hint">Set the status to Done to archive it.</p>
     <button type="button" id="del" class="danger">Delete ticket</button>
   </div>
-  <form id="form" class="stack">
-    <div class="ctop">
-      <strong id="dhead" tabindex="-1" autofocus></strong>
-      <button type="button" id="ticket-dots" class="dots" popovertarget="ticket-menu" title="Ticket options"><span aria-hidden="true">⋯</span><span class="sr">Ticket options</span></button>
+  <div class="thead">
+    <strong id="dhead" tabindex="-1" autofocus></strong>
+    <button type="button" id="ticket-dots" class="dots" popovertarget="ticket-menu" title="Ticket options"><span aria-hidden="true">⋯</span><span class="sr">Ticket options</span></button>
+    <button type="button" id="tclose" class="dots" title="Close"><span aria-hidden="true">×</span><span class="sr">Close ticket</span></button>
+  </div>
+  <!-- Two columns. Forms can't sit inside each other, so the fields outside #form name it. -->
+  <div class="tgrid">
+    <div class="tmain">
+      <form id="form" class="stack">
+        <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
+        <label><span class="cap">Description</span><textarea id="desc" rows="1" maxlength="4000" placeholder="Add a description"></textarea></label>
+      </form>
+      <section id="checklist" class="stack" hidden>
+        <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
+        <p id="smsg" class="msg" role="status" hidden></p>
+        <ul id="slist" class="slist"></ul>
+        <form id="sform" class="sadd">
+          <label><span class="sr">Add a step</span><input id="stext" maxlength="200" autocomplete="off" placeholder="Add a step"></label>
+          <button id="sadd">Add step</button>
+        </form>
+      </section>
+      <section id="comments" class="stack" hidden>
+        <h2>Comments</h2>
+        <p id="cmsg" class="msg" role="status" hidden></p>
+        <ul id="clist" class="clist"></ul>
+        <form id="cform">
+          <label><span class="sr">Add a comment</span><textarea id="ctext" rows="1" maxlength="2000" placeholder="Write a comment"></textarea></label>
+          <div class="row end"><button id="cadd">Add comment</button></div>
+        </form>
+      </section>
     </div>
-    <label>Title<textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
-    <label>Description<textarea id="desc" rows="4" maxlength="4000"></textarea></label>
-    <fieldset><legend class="field">Status</legend><div id="status" class="steps"></div></fieldset>
-    <div class="pair trio">
-      <label>Priority<select id="priority"></select></label>
-      <label>Assignee<select id="assignee"></select></label>
-      <label>Due date<input id="due" type="date"></label>
+    <div class="tside">
+      <div class="tinfo">
+        <label><span class="cap">Status</span><span class="pick"><i id="sdot"></i><select id="status" form="form"></select></span></label>
+        <label><span class="cap">Assignee</span><span class="pick"><span id="aface"></span><select id="assignee" form="form"></select></span></label>
+        <label><span class="cap">Priority</span><span class="pick"><select id="priority" form="form"></select></span></label>
+        <label><span class="cap">Due date</span><span class="pick"><input id="due" type="date" form="form"></span></label>
+        <details id="tlabels">
+          <summary><span class="cap">Labels</span><span id="tlabel-now"></span></summary>
+          <div id="tlabel-list" class="tags"></div>
+          <p id="tlabel-hint" class="hint"></p>
+          <button type="button" class="link" id="labels-edit">Edit labels</button>
+        </details>
+      </div>
+      <section id="files" class="stack" hidden>
+        <div class="ctop"><h2>Files</h2><button type="button" id="fadd" class="plain" title="Up to 10 MB each. You can also drop files here." aria-describedby="fhint">Add files</button></div>
+        <span id="fhint" hidden>Up to 10 MB each</span>
+        <input type="file" id="fpick" multiple hidden>
+        <p id="fmsg" class="msg" role="status" hidden></p>
+        <ul id="flist" class="clist flist"></ul>
+      </section>
     </div>
-    <fieldset id="tlabels">
-      <legend class="field">Labels</legend>
-      <div id="tlabel-list" class="tags"></div>
-      <p id="tlabel-hint" class="hint"></p>
-      <button type="button" class="link" id="labels-edit">Edit labels</button>
-    </fieldset>
+  </div>
+  <div id="tfoot" class="tfoot">
     <p id="tmsg" class="msg" role="status" hidden></p>
-    <div class="row end">
-      <button type="button" id="cancel" class="plain">Cancel</button>
-      <button class="primary" id="save">Save ticket</button>
-    </div>
-  </form>
-  <section id="checklist" class="comments stack" hidden>
-    <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
-    <p id="smsg" class="msg" role="status" hidden></p>
-    <ul id="slist" class="slist"></ul>
-    <form id="sform" class="sadd">
-      <label>Add a step<input id="stext" maxlength="200" autocomplete="off"></label>
-      <button id="sadd">Add step</button>
-    </form>
-  </section>
-  <section id="files" class="comments stack" hidden>
-    <div class="ctop"><h2>Attachments</h2><button type="button" id="fadd">Add files</button></div>
-    <input type="file" id="fpick" multiple hidden>
-    <p id="fmsg" class="msg" role="status" hidden></p>
-    <ul id="flist" class="clist flist"></ul>
-    <p id="fhint" class="hint">Up to 10 MB each. On a computer you can also drop files here.</p>
-  </section>
-  <section id="comments" class="comments stack" hidden>
-    <h2>Comments</h2>
-    <p id="cmsg" class="msg" role="status" hidden></p>
-    <ul id="clist" class="clist"></ul>
-    <form id="cform" class="stack">
-      <label>Add a comment<textarea id="ctext" rows="2" maxlength="2000"></textarea></label>
-      <div class="row end"><button id="cadd">Add comment</button></div>
-    </form>
-  </section>
+    <button type="button" id="cancel" class="plain">Cancel</button>
+    <button class="primary" id="save" form="form">Save ticket</button>
+  </div>
 </dialog>
 
 <!-- Closing a ticket with unsaved changes -->

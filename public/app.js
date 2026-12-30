@@ -133,11 +133,7 @@ const pickedColour = name => document.querySelector(`input[name=${name}]:checked
 async function start() {
   footerLinks();
   PRI.forEach(p => { $("filter").add(new Option(p, p)); $("priority").add(new Option(p, p)); });
-  COLS.forEach(([v, l]) => {
-    const pick = el("input"), label = el("label", null, l);
-    pick.type = "radio"; pick.name = "status"; pick.value = v;
-    label.prepend(pick); $("status").append(label);
-  });
+  COLS.forEach(([v, l]) => $("status").add(new Option(l, v)));
   colourChoices($("colours"), "colour", paintLook);
   colourChoices($("bcolours"), "bcolour", null);
 
@@ -605,7 +601,7 @@ async function loadPeople() {
   peopleAt = at;
   const changed = JSON.stringify(members) !== JSON.stringify(m.data);
   members = m.data; invites = i.data;
-  if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); }
+  if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); paintTicket(); }
   renderAccess();
   const mine = myself();
   $("me").replaceChildren(...(mine ? [avatar(mine)] : []));
@@ -1418,31 +1414,34 @@ $("bform").onsubmit = e => {
 };
 
 // ------------------------------------------------------------ ticket dialog
-function fitTitle() {                  // grow the title box so long titles show in full
-  const n = $("title");
-  n.style.height = "auto"; n.style.height = n.scrollHeight + 2 + "px";
-}
-$("title").oninput = fitTitle;
+// Boxes grow with what's in them, so nothing scrolls inside the ticket.
+const fit = n => { const at = $("dlg").scrollTop; n.style.height = "auto"; n.style.height = n.scrollHeight + 2 + "px"; $("dlg").scrollTop = at; };
+const fitAll = () => { if ($("dlg").open) ["title", "desc", "ctext"].forEach(id => fit($(id))); };
+["title", "desc", "ctext"].forEach(id => { $(id).oninput = () => fit($(id)); });
+window.addEventListener("resize", fitAll);
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
 function openEditor(t) {
   editing = t ? t.id : null;
+  $("dlg").classList.toggle("fresh", !t);   // a new ticket is a plain form in one column
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
   $("dhead").textContent = t ? key(t) : "New ticket";
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
   const at = t ? statusOf(t) : planning ? "backlog" : "todo";
-  document.getElementsByName("status").forEach(r => { r.checked = r.value === at; });
+  $("status").value = at;
+  ["title", "desc"].forEach(id => { $(id).readOnly = !canWrite(); });
+  ["status", "assignee", "priority", "due"].forEach(id => { $(id).disabled = !canWrite(); });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
   $("due").value = t && t.due_date || "";
-  showTicketLabels(t ? t.label_ids || [] : []);
+  $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
   if (t) loadComments();
   $("checklist").hidden = !t; $("sform").hidden = !canWrite();
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
   if (t) loadSteps();
-  $("files").hidden = !t; $("fadd").hidden = $("fhint").hidden = !canWrite();
+  $("files").hidden = !t; $("fadd").hidden = !canWrite();
   $("flist").replaceChildren(); $("flist").dataset.shown = ""; say($("fmsg"), "");
   if (t) loadFiles();
   $("ticket-dots").hidden = !t;
@@ -1450,20 +1449,29 @@ function openEditor(t) {
   // The heading takes focus (autofocus in the HTML), so opening a ticket doesn't start
   // editing its title. A new ticket goes straight to the title.
   say($("tmsg"), "");
-  $("dlg").showModal(); fitTitle();
+  $("dlg").showModal(); $("dlg").scrollTop = 0; fitAll();
   if (!t) $("title").focus();
-  opened = formNow();
+  opened = formNow(); paintTicket();
 }
+// The dot and face beside the status and person, and Save, which stays away until
+// something in the form has changed.
+function paintTicket() {
+  const who = members.find(p => p.user_id === $("assignee").value);
+  $("sdot").className = "s-" + $("status").value;
+  $("aface").replaceChildren(...(who ? [avatar(who)] : []));
+  $("tfoot").hidden = !!editing && formNow() === opened && $("tmsg").hidden;
+}
+["input", "change"].forEach(what => $("dlg").addEventListener(what, paintTicket));
 $("new").onclick = () => openEditor(null);
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
-const formNow = () => JSON.stringify([$("title").value, $("desc").value, document.querySelector("input[name=status]:checked").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
+const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
 const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext") || !!typed("stext") || !!stepWords());
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
   if (unsaved()) { if (!$("sure").open) $("sure").showModal(); } else $("dlg").close();
 }
-$("cancel").onclick = leaveTicket;
+$("cancel").onclick = $("tclose").onclick = leaveTicket;
 $("sure-stay").onclick = () => $("sure").close();
 $("sure-go").onclick = () => { $("sure").close(); $("dlg").close(); };
 // Browsers let a second Escape close a dialog whatever the page says, so catch the
@@ -1475,7 +1483,7 @@ $("dlg").addEventListener("keydown", e => {
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
 $("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
-  const done = document.querySelector("input[name=status]:checked").value === "done";
+  const done = $("status").value === "done";
   $("archive-one").disabled = !done || !canWrite();
   $("archive-why").hidden = done;
   $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
@@ -1501,13 +1509,13 @@ $("form").onsubmit = async e => {
   const title = $("title").value.replace(/\s+/g, " ").trim();
   if (!title) { $("title").value = ""; $("title").reportValidity(); return; }
   if (!canWrite() || !board) return;
-  saving = true; $("save").disabled = true; say($("tmsg"), "Saving…");
+  saving = true; $("save").disabled = true; say($("tmsg"), "Saving…"); paintTicket();
   let problem = "";
   try { problem = await saveTicket(title, archive); }
   catch (err) { problem = whyNot(err); }
   saving = false; $("save").disabled = !canWrite();
   say($("tmsg"), problem, true);
-  if (problem) $("tmsg").scrollIntoView({ block: "nearest" });
+  paintTicket();
 };
 // Saves what's in the form, then closes it. The form stays open with everything in
 // it until the database has the change. Returns what went wrong, if anything.
@@ -1518,7 +1526,7 @@ async function saveTicket(title, archive) {
   if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
   // So is a checklist step.
   if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
-  const data = { title, description: $("desc").value.trim(), status: document.querySelector("input[name=status]:checked").value, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
+  const data = { title, description: $("desc").value.trim(), status: $("status").value, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
   const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
@@ -1599,7 +1607,7 @@ async function addComment() {
   const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body });
   $("cadd").disabled = false;
   if (error) { say($("cmsg"), offline(error) ? "Your comment wasn't added. Check your connection and try again." : "Your comment wasn't added. Please try again.", true); return false; }
-  $("ctext").value = "";
+  $("ctext").value = ""; fit($("ctext"));
   sendEmails(); loadComments();
   return true;
 }
@@ -1957,7 +1965,8 @@ function showTicketLabels(chosen) {
 }
 // Five at most: the rest can't be ticked until one is unticked.
 function capLabels() {
-  const full = pickedLabels().length >= MAX_LABELS;
+  const chosen = labels.filter(l => pickedLabels().includes(l.id)), full = chosen.length >= MAX_LABELS;
+  $("tlabel-now").replaceChildren(chosen.length ? labelTags(chosen) : "None");
   document.querySelectorAll("#tlabel-list input").forEach(i => { if (!i.checked) i.disabled = full || !canWrite(); });
   if (labels.length) { $("tlabel-hint").textContent = full ? `A ticket can have up to ${MAX_LABELS} labels.` : ""; $("tlabel-hint").hidden = !full; }
 }

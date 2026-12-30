@@ -96,10 +96,10 @@ with sync_playwright() as p:
             pg.wait_for_timeout(25)
         return False
     pg = checked(); pg.wait_for_selector('#welcome:not([hidden])'); check('the homepage loads nothing from Cloudflare', not pg.evaluate('document.querySelector("script[src*=cloudflare]")'))
-    pg = checked('#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot')
+    pg = checked('#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email', 'a@x.com'); pg.click('#forgot'); pg.click('#auth-submit')
     check('a password reset sends a token', said(pg, 'reset link') and sent == [('recover', 'token-1')])
     check('the footer links to both pages and donations, at the bottom', [a.get_attribute('href') for a in pg.query_selector_all('#site-links a')] == ['privacy.html', 'terms.html', 'https://donate.test/kanbarn'] and pg.evaluate('document.querySelector("#site-foot").getBoundingClientRect().bottom>=innerHeight-1'))
-    before = pg.is_visible('#agree'); pg.click('#tab-up'); check('signing up links to the terms and privacy policy', not before and pg.get_attribute('#agree-terms', 'href') == 'terms.html' and pg.get_attribute('#agree-privacy', 'href') == 'privacy.html' and pg.is_visible('#agree')); pg.fill('#up-name', 'Ann'); pg.fill('#up-team', 'Acme'); pg.fill('#password', 'password123'); pg.click('#auth-submit')
+    pg.click('#forgot-back'); before = pg.is_visible('#agree'); pg.click('#tab-up'); check('signing up links to the terms and privacy policy', not before and pg.get_attribute('#agree-terms', 'href') == 'terms.html' and pg.get_attribute('#agree-privacy', 'href') == 'privacy.html' and pg.is_visible('#agree')); pg.fill('#up-name', 'Ann'); pg.fill('#up-team', 'Acme'); pg.fill('#password', 'password123'); pg.click('#auth-submit')
     check('signing up sends a new one', said(pg, 'emailed you a link') and sent[-1] == ('signup', 'token-2'))
     pg.click('#tab-in'); mode['refuse'] = True; pg.click('#auth-submit'); check('a refused token is explained', said(pg, 'Reload the page') and pg.is_enabled('#auth-submit')); mode['refuse'] = False
     pg.evaluate("window.HOW='fail'"); n = len(sent); pg.click('#auth-submit'); check('a failed check sends nothing, and can be tried again', said(pg, "couldn't check that you're a person. Please") and len(sent) == n and pg.is_enabled('#auth-submit') and pg.is_enabled('#forgot'))

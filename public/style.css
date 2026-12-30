@@ -137,7 +137,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .ask{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px}
 .ask p{margin:0;min-width:0;overflow-wrap:anywhere}
 .lede{margin:-6px 0 6px;color:var(--muted)}
-#link-words,#link-form .hint{margin:0}
+#link-words,#link-form .hint,#forgot-words{margin:0}
 
 /* Top bar, messages and page heading */
 .top,.page-head,.banner,.notice{padding-left:max(var(--gutter),env(safe-area-inset-left,0px));padding-right:max(var(--gutter),env(safe-area-inset-right,0px))}

@@ -17,7 +17,7 @@
 
 <p id="boot" class="boot">Loading…</p>
 
-<!-- Logged out: the homepage, and the log in page at #/login and #/signup -->
+<!-- Logged out: the homepage, and the log in page at #/login, #/signup and #/forgot -->
 <header id="front-top" class="top" hidden>
   <a href="#/" class="brand" aria-label="Kanbarn">anbarn</a>
   <nav id="front-links" aria-label="Your account"><a class="btn" id="front-in" href="#/login">Log in</a><a class="btn primary" href="#/signup">Create account</a></nav>
@@ -81,13 +81,14 @@
       <p class="swap" id="to-up">New to Kanbarn? <button type="button" class="link" id="tab-up">Create an account</button></p>
       <p class="swap" id="to-in" hidden>Already have an account? <button type="button" class="link" id="tab-in">Log in</button></p>
     </div>
+    <p id="forgot-words" hidden>Enter the email address you log in with. We'll send you a link to choose a new password.</p>
     <div id="up-fields" class="stack" hidden>
       <label>Your name<input id="up-name" maxlength="60" autocomplete="name"></label>
       <label>Team name<input id="up-team" maxlength="80" autocomplete="organization" placeholder="For example: Acme Design"></label>
     </div>
     <label>Email<input id="email" type="email" autocomplete="email" required aria-describedby="email-hint"></label>
     <p id="email-hint" class="hint under" hidden>Been invited to a team? Use the address your invitation was sent to.</p>
-    <div class="secret">
+    <div class="secret" id="password-box">
       <label for="password">Password</label>
       <button type="button" class="link" id="peek" aria-pressed="false">Show<span class="sr"> password</span></button>
       <input id="password" type="password" autocomplete="current-password" minlength="8" required aria-describedby="auth-hint">
@@ -98,6 +99,7 @@
     <p id="agree" class="hint" hidden>By creating an account, you agree to our <a id="agree-terms">terms</a>. Our <a id="agree-privacy">privacy policy</a> says how we use your information.</p>
     <button class="primary" id="auth-submit">Log in</button>
     <button type="button" class="link" id="forgot">Forgot your password?</button>
+    <button type="button" class="link" id="forgot-back" hidden>Back to log in</button>
   </form>
   <form id="link-form" class="stack" hidden>
     <h1 id="link-title">Log in</h1>

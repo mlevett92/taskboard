@@ -51,7 +51,8 @@ function dueText(t) {
   return (isLate(t) ? "Overdue, " : "Due ") + date;
 }
 const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
-const LOGIN_ROUTE = /^#\/(login|signup)$/;
+const LOGIN_ROUTE = /^#\/(login|signup|forgot)$/;
+const FORMS = { login: "in", signup: "up", forgot: "forgot" };   // the address of each form, and its mode
 const LINK_ROUTE = /^#\/link\/(confirm|login|invite|reset)\/([\w-]{16,200})$/;   // from an email: see showLink()
 const TEAM_ROUTE = /^#\/t\/([\w-]+)$/;           // a team's boards. "#/" is whichever team is open
 const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog))?$/i;   // a board, or one ticket on it
@@ -96,7 +97,7 @@ if (link || badLink) history.replaceState(null, "", "#/login");
 const TITLE = document.title;
 let editing = null, boardArmed = false, dragId = null, dragCol = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
-let mode = "in";                       // "in" or "up" on the sign-in form
+let mode = "in";                       // "in", "up" or "forgot" on the log in form
 let navSeq = 0;
 let carryNote = "";                    // message to keep across a redirect
 const queue = {};
@@ -252,7 +253,7 @@ function showSignedOut(focus) {
     document.title = TITLE; show("welcome");
   } else {
     Human.ready();                     // not on the homepage, so just looking loads nothing from Cloudflare
-    const want = form && form[1] === "signup" ? "up" : "in";
+    const want = form ? FORMS[form[1]] : "in";
     show("auth");
     if (mode !== want) setMode(want); else titleForm();
     if (focus) $(want === "up" ? "up-name" : "email").focus();
@@ -550,24 +551,28 @@ $("setup-signout").onclick = () => sb.auth.signOut();
 // --------------------------------------------------------------------- auth
 function setMode(m) {
   mode = m;
-  $("to-up").hidden = m === "up"; $("to-in").hidden = m === "in";
-  $("auth-title").textContent = $("auth-submit").textContent = m === "in" ? "Log in" : "Create account";
+  $("to-up").hidden = m !== "in"; $("to-in").hidden = m !== "up";
+  $("auth-title").textContent = m === "forgot" ? "Forgot your password?" : m === "in" ? "Log in" : "Create account";
+  $("auth-submit").textContent = m === "forgot" ? "Send reset link" : $("auth-title").textContent;
+  $("password-box").hidden = m === "forgot"; $("forgot-words").hidden = $("forgot-back").hidden = m !== "forgot";
   titleForm();
   $("password").autocomplete = m === "in" ? "current-password" : "new-password";
-  $("auth-hint").hidden = $("email-hint").hidden = $("up-fields").hidden = m === "in";
-  $("forgot").hidden = m === "up";
-  $("agree").hidden = m === "in" || !CFG.TERMS_URL || !CFG.PRIVACY_URL;
+  $("auth-hint").hidden = $("email-hint").hidden = $("up-fields").hidden = m !== "up";
+  $("forgot").hidden = m !== "in";
+  $("agree").hidden = m !== "up" || !CFG.TERMS_URL || !CFG.PRIVACY_URL;
   $("agree-terms").href = CFG.TERMS_URL || ""; $("agree-privacy").href = CFG.PRIVACY_URL || "";
   peek(false);
   say($("auth-msg"), "");
 }
-const titleForm = () => { document.title = (mode === "in" ? "Log in" : "Create account") + " · Kanbarn"; };
+const titleForm = () => { document.title = { in: "Log in", up: "Create account", forgot: "Forgot your password" }[mode] + " · Kanbarn"; };
 function peek(on) { $("password").type = on ? "text" : "password"; $("peek").setAttribute("aria-pressed", on); $("peek").firstChild.data = on ? "Hide" : "Show"; }
 $("peek").onclick = () => peek($("password").type === "password");
 // Changes the address too, unless it's a link waiting to be opened after logging in.
-function switchForm(m) { setMode(m); if (LOGIN_ROUTE.test(location.hash)) history.pushState(null, "", m === "in" ? "#/login" : "#/signup"); }
+function switchForm(m) { setMode(m); if (LOGIN_ROUTE.test(location.hash)) history.pushState(null, "", "#/" + Object.keys(FORMS).find(f => FORMS[f] === m)); }
 $("tab-in").onclick = () => { switchForm("in"); $("email").focus(); };
 $("tab-up").onclick = () => { switchForm("up"); $("up-name").focus(); };
+$("forgot").onclick = () => { switchForm("forgot"); $("email").focus(); };   // keeps an email they've already typed
+$("forgot-back").onclick = $("tab-in").onclick;
 
 async function personCheck() {
   const t = await Human.token($("human"), () => say($("auth-msg"), "Tick the box to show you're a person."));
@@ -575,38 +580,28 @@ async function personCheck() {
 }
 $("auth-form").onsubmit = async e => {
   e.preventDefault();
-  const email = $("email").value.trim(), password = $("password").value;
-  if (!email || !password) return say($("auth-msg"), "Enter your email and password.", true);
-  if (mode === "up" && (!typed("up-name") || !typed("up-team"))) return say($("auth-msg"), "Enter your name and a team name.", true);
-  if (mode === "up" && password.length < 8) return say($("auth-msg"), "Choose a password of at least 8 characters.", true);
+  const email = $("email").value.trim(), password = $("password").value, kind = mode;
+  if (kind === "forgot" && !email) return say($("auth-msg"), "Enter your email.", true);
+  if (kind !== "forgot" && (!email || !password)) return say($("auth-msg"), "Enter your email and password.", true);
+  if (kind === "up" && (!typed("up-name") || !typed("up-team"))) return say($("auth-msg"), "Enter your name and a team name.", true);
+  if (kind === "up" && password.length < 8) return say($("auth-msg"), "Choose a password of at least 8 characters.", true);
   $("auth-submit").disabled = $("forgot").disabled = true; peek(false);
   say($("auth-msg"), "");
   try {
     const captchaToken = await personCheck();
-    if (mode === "in") {
+    if (kind === "in") {
       const { error } = await sb.auth.signInWithPassword({ email, password, options: { captchaToken } });
       if (error) throw error;
+    } else if (kind === "forgot") {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/", captchaToken });
+      if (error) throw error;
+      say($("auth-msg"), "If there's an account for that email, a reset link is on its way.");
     } else {
       const { data, error } = await sb.auth.signUp({ email, password, options: { captchaToken,
         emailRedirectTo: location.origin + "/", data: { person_name: typed("up-name"), team_name: typed("up-team") } } });
       if (error) throw error;
       if (!data.session) say($("auth-msg"), "Almost done. We've emailed you a link to confirm your address.");
     }
-  } catch (err) {
-    say($("auth-msg"), niceError(err), true);
-  } finally {
-    $("auth-submit").disabled = $("forgot").disabled = false;
-  }
-};
-
-$("forgot").onclick = async () => {
-  const email = $("email").value.trim();
-  if (!email) return say($("auth-msg"), "Type your email above first, then choose this again.", true);
-  $("auth-submit").disabled = $("forgot").disabled = true;
-  try {
-    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/", captchaToken: await personCheck() });
-    if (error) throw error;
-    say($("auth-msg"), "If there's an account for that email, a reset link is on its way.");
   } catch (err) {
     say($("auth-msg"), niceError(err), true);
   } finally {

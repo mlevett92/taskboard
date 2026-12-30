@@ -148,7 +148,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .team-pick::after{content:"";flex:none;width:7px;height:7px;margin-top:-4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #team-now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #team-menu{max-width:min(320px,calc(100vw - 16px));max-height:70vh;overflow:auto}
-#team-menu button{overflow-wrap:anywhere;padding-left:32px;position:relative}
+#team-menu :is(a,button){overflow-wrap:anywhere;padding-left:32px;position:relative}
+#team-menu a{display:flex;align-items:center;min-height:38px;padding-block:7px;padding-right:14px;border-radius:6px;color:inherit;text-decoration:none}
+@media (hover:hover){#team-menu a:hover{background:var(--lane)}}
 #team-menu .new,#team-menu .asked{border-top:1px solid var(--line);border-radius:0;margin-top:4px}
 #team-menu .new::before{content:"";position:absolute;left:12px;top:50%;width:12px;height:12px;margin-top:-6px;background:linear-gradient(currentColor,currentColor) center/12px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 12px no-repeat}
 #team-menu .asked{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:10px 10px 6px 32px}
@@ -580,7 +582,7 @@ legend{padding:0;margin-bottom:5px}
 
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
 @media (pointer:coarse),(max-width:600px){
-  input,select,textarea,button,.steps label{min-height:44px}
+  input,select,textarea,button,.steps label,#team-menu a{min-height:44px}
   label>input,label>select,label>textarea,#search,#filter,#pfilter,#lfilter{font-size:16px}
   .move{width:40px}
   .dots{width:44px;height:44px;margin:-10px -6px -10px 0}

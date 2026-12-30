@@ -52,6 +52,7 @@ function dueText(t) {
 }
 const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
 const LOGIN_ROUTE = /^#\/(login|signup)$/;
+const TEAM_ROUTE = /^#\/t\/([\w-]+)$/;           // a team's boards. "#/" is whichever team is open
 const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog))?$/i;   // a board, or one ticket on it
 
 function ago(iso) {
@@ -183,7 +184,7 @@ async function start() {
     return;
   }
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: withTeam } });
-  teamId = recall(sessionStorage) || recall(localStorage);
+  teamId = (location.hash.match(TEAM_ROUTE) || [])[1] || recall(sessionStorage) || recall(localStorage);
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
     () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
 
@@ -241,7 +242,7 @@ async function enter() {
 // people to log in, and keeps its address so it opens afterwards.
 function showSignedOut(focus) {
   const form = location.hash.match(LOGIN_ROUTE);
-  if (!form && !badLink && !BOARD_ROUTE.test(location.hash) && !TAB_ROUTE.test(location.hash) && location.hash !== "#/mine") {
+  if (!form && !badLink && !BOARD_ROUTE.test(location.hash) && !TEAM_ROUTE.test(location.hash) && !TAB_ROUTE.test(location.hash) && location.hash !== "#/mine") {
     document.title = TITLE; show("welcome");
   } else {
     Human.ready();                     // not on the homepage, so just looking loads nothing from Cloudflare
@@ -270,12 +271,22 @@ async function showRoute() {
   if (m) await openBoard(m[1], m[2]);
   else if (TAB_ROUTE.test(location.hash)) await openAccount(location.hash.match(TAB_ROUTE)[1] || "profile");
   else if (location.hash === "#/mine") await openMine();
-  else await openHome();
+  else await openHome((location.hash.match(TEAM_ROUTE) || [])[1]);
 }
 
 const showPage = id => ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; });
-async function openHome() {
+const teamLink = id => "#/t/" + id;
+async function openHome(id) {
   const seq = ++navSeq;
+  if (id && id !== access.team_id) {             // a link to another team
+    const mine = () => myTeams().some(t => t.id === id);
+    if (!mine()) await loadAccess();             // they may have only just joined it
+    if (seq !== navSeq) return;
+    if (mine()) return openTeam(id);
+    note(`That link is to a team you're not in, or one that's been deleted. This is ${access.team_name}.`);
+  }
+  // The address always names the team, so it can be bookmarked or sent to someone.
+  if (access.team_id) history.replaceState(null, "", teamLink(access.team_id));
   board = null; tickets = [];
   showPage("home");
   document.title = "Kanbarn";
@@ -1398,17 +1409,19 @@ async function teamAction(name, args, done) {
   if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
 }
+const homeLinks = document.querySelectorAll("#app .brand, #app .back");      // the logo and "All boards"
 // The menu beside the logo: changing team, joining one and making one.
 function renderTeams() {
   const list = myTeams(), menu = $("team-menu"), many = list.length > 1;
   $("team-now").textContent = access.team_name || "";
+  homeLinks.forEach(a => { a.href = access.team_id ? teamLink(access.team_id) : "#/"; });
   const add = el("button", "new", "New team"); add.type = "button";
   add.onclick = () => { menu.hidePopover(); openNewTeam(); };
   menu.replaceChildren(...list.map(t => {
-    const b = el("button", null, t.name), on = t.id === access.team_id; b.type = "button";
-    if (on) b.setAttribute("aria-current", "true");
-    b.onclick = () => { menu.hidePopover(); if (!on) openTeam(t.id, "", "#/"); };
-    return b;
+    const a = el("a", null, t.name); a.href = teamLink(t.id);     // showRoute() changes team
+    if (t.id === access.team_id) a.setAttribute("aria-current", "true");
+    a.onclick = () => menu.hidePopover();
+    return a;
   }), ...asks.map(i => {
     const row = el("div", "asked"), who = el("div"), join = el("button", null, "Join"); join.type = "button";
     join.append(el("span", "sr", " " + i.team_name)); join.onclick = () => joinAnother(i, join);

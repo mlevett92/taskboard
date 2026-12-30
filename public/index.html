@@ -353,6 +353,8 @@
 <dialog id="dlg">
   <div id="ticket-menu" class="menu" popover>
     <button type="button" id="list-add">Add a checklist</button>
+    <button type="button" id="copy-one" aria-describedby="copy-why">Duplicate ticket</button>
+    <p id="copy-why" class="hint">Save your changes before duplicating it.</p>
     <button type="button" id="archive-one" aria-describedby="archive-why">Archive ticket</button>
     <p id="archive-why" class="hint">Set the status to Done to archive it.</p>
     <button type="button" id="del" class="danger">Delete ticket</button>
@@ -391,9 +393,14 @@
         <form id="cform">
           <div id="ctext" class="rich words" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Add a comment" data-max="2000" data-hint="Write a comment, or @ to mention" aria-placeholder="Write a comment, or @ to mention" aria-autocomplete="list" aria-controls="names"></div>
           <ul id="names" role="listbox" aria-label="Mention someone" hidden></ul>
-          <div class="row end"><div id="cbar" class="fbar first" role="group" aria-label="Format the comment"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div><button id="cadd">Add comment</button></div>
+          <div class="row end"><div id="cbar" class="fbar first" role="group" aria-label="Format the comment"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div><button type="button" id="cstop" class="plain" hidden>Cancel</button><button id="cadd">Add comment</button></div>
         </form>
       </section>
+      <details id="history" hidden>
+        <summary>History</summary>
+        <p id="hmsg" class="msg" role="status" hidden></p>
+        <ul id="hlist"></ul>
+      </details>
     </div>
     <div class="tside">
       <div class="tinfo">
@@ -609,7 +616,7 @@
     </div>
     <fieldset><legend class="field">Colour</legend><div id="colours" class="colours"></div></fieldset>
     <p class="hint">Everyone in your team can see your name, colour and picture.</p>
-    <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, mentions me, or comments on a ticket I'm involved in</span></label>
+    <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, mentions me, or comments on a ticket I'm involved in, and when my tickets are nearly due or late</span></label>
     <p id="pteams" class="hint" hidden></p>
     <p id="pmsg" class="msg" role="status" hidden></p>
     <div class="row end">

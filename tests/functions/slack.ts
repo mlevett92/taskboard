@@ -1,4 +1,4 @@
-// Runs slack-connect and notify against stand-ins for Slack, Resend and Supabase.
+// Runs slack-connect, notify and remind against stand-ins for Slack, Resend and Supabase.
 //   deno run -A tests/functions/slack.ts
 // Nothing leaves this computer. Every request the functions make is answered here.
 // deno-lint-ignore-file no-explicit-any
@@ -9,9 +9,9 @@ for (const [k, v] of Object.entries({
 
 const HOOK = "https://hooks.slack.com/services/T1/B1/secretpart";
 type Row = Record<string, any>;
-let owner = "U", suspended: string | null = null, claims: Row[] = [], rpcs: [string, Row][] = [], posts: Row[] = [], answer: () => Response, oauth: Row, oauthAsked: Row[] = [], emails: Row[] = [], waiting: Row[] = [], testError: Row | null = null, claimError = false, unknown: string[] = [], logged = "";
+let owner = "U", suspended: string | null = null, claims: Row[] = [], rpcs: [string, Row][] = [], posts: Row[] = [], answer: () => Response, oauth: Row, oauthAsked: Row[] = [], emails: Row[] = [], mailDown = false, reminders: Row[] = [], waiting: Row[] = [], testError: Row | null = null, claimError = false, unknown: string[] = [], logged = "";
 function reset() {
-  owner = "U"; suspended = null; claims = []; rpcs = []; posts = []; oauthAsked = []; emails = []; waiting = []; testError = null; claimError = false; logged = "";
+  owner = "U"; suspended = null; claims = []; rpcs = []; posts = []; oauthAsked = []; emails = []; mailDown = false; reminders = []; waiting = []; testError = null; claimError = false; logged = "";
   answer = () => new Response("ok");
   oauth = { ok: true, access_token: "xoxb-never-keep", team: { name: "Acme HQ" }, incoming_webhook: { url: HOOK, channel: "#general", configuration_url: "https://acme.slack.com/services/B1" } };
 }
@@ -20,7 +20,7 @@ globalThis.fetch = async (input: any, init?: any) => {
   const req = new Request(input, init), url = new URL(req.url), text = await req.text();
   if (url.host === "hooks.slack.com") { posts.push({ url: req.url, body: JSON.parse(text), redirect: init.redirect }); return answer(); }
   if (req.url === "https://slack.com/api/oauth.v2.access") { oauthAsked.push({ auth: req.headers.get("authorization"), ...Object.fromEntries(new URLSearchParams(text)) }); return reply(oauth); }
-  if (url.host === "api.resend.com") { emails.push(...JSON.parse(text)); return reply({}); }
+  if (url.host === "api.resend.com") { if (mailDown) return reply({ message: "no" }, 500); emails.push(...JSON.parse(text)); return reply({}); }
   if (url.host === "db.test") {
     const path = url.pathname.replace(/^\/(rest|auth)\/v1\//, "");
     if (path === "user") return req.headers.get("authorization") === "Bearer t" ? reply({ id: "U", email: "a@x.com" }) : reply({ msg: "no" }, 401);
@@ -31,6 +31,8 @@ globalThis.fetch = async (input: any, init?: any) => {
     if (path.startsWith("rpc/")) {
       const name = path.slice(4), args = JSON.parse(text); rpcs.push([name, args]);
       if (name === "claim_slack") return claimError ? reply({ code: "PGRST202", message: "no such function" }, 404) : reply(claims);
+      if (name === "claim_reminders") return reply(reminders);
+      if (name === "release_reminders") return reply(null, 204);
       if (name === "new_slack_code") return reply("slack-code1");
       if (name === "use_slack_code") return reply(args.person === "U" && args.given === "slack-code1" ? "T" : null);
       if (name === "test_slack") return testError ? reply(testError, 400) : reply(HOOK);
@@ -41,7 +43,7 @@ globalThis.fetch = async (input: any, init?: any) => {
 };
 const handlers: Row = {}; let loading = "";
 Object.defineProperty(Deno, "serve", { configurable: true, value: (h: any) => { handlers[loading] = h; } });
-for (loading of ["notify", "slack-connect"]) await import(new URL(`../../supabase/functions/${loading}/index.ts`, import.meta.url).href);
+for (loading of ["notify", "slack-connect", "remind"]) await import(new URL(`../../supabase/functions/${loading}/index.ts`, import.meta.url).href);
 console.error = (...a: any[]) => { logged += a.map((x) => x instanceof Error ? x.stack : typeof x === "string" ? x : JSON.stringify(x)).join(" ") + "\n"; };
 
 const call = async (name: string, body: Row = {}, token = "t"): Promise<Row> => {
@@ -148,6 +150,18 @@ await test("a comment's formatting marks are left out of its email, and a link s
   waiting = [{ ...mail, kind: "comment", body: "**Big _job_** <b>\n- see [the page](https://x.com/a_(b)) my_file_name 2**3", tickets: { ...ticket(1), num: 1, title: "Job", board_id: "b", boards: { name: "Work" } } }];
   await call("notify"); const sent = JSON.stringify(emails.at(-1));
   return sent.includes("Big job <b>\\n- see the page (https://x.com/a_(b)) my_file_name 2**3") && sent.includes("Big job &lt;b&gt;") && !sent.includes('href=\\"https://x.com');
+});
+const due = (n: number, late: boolean, title = `Job ${n}`) => ({ late, num: n, title, board_id: "B", board: "R&D" });
+await test("reminders: one email each, late ones first, with links and nothing typed left raw", async () => {
+  reminders = [{ id: "r1", email: "a@x.com", name: "Ann", total: 22, items: [due(1, true, "<b>Hall</b>"), due(2, false)] }, { id: "r2", email: "b@x.com", name: "Bo", total: 1, items: [due(3, false)] }];
+  const r = await call("remind"), [a, b] = emails;
+  return r.status === 200 && JSON.stringify(r) === '{"status":200,"ok":true}' && emails.length === 2 && a.to[0] === "a@x.com" && a.subject === "22 tickets are due tomorrow or now late"
+    && a.text.indexOf("TKT-001 <b>Hall</b> (R&D)") < a.text.indexOf("TKT-002") && a.text.includes("https://site.test/#/b/B/2") && a.text.includes("And 20 more") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall") && a.html.includes("R&amp;D")
+    && b.subject === "Due tomorrow: TKT-003 Job 3" && b.html.includes('href="https://site.test/#/b/B/3"') && b.from === "Kanbarn <t@site.test>" && !did("release_reminders").length;
+});
+await test("reminders: put back if they can't be sent, and nothing sent when there are none", async () => {
+  reminders = [{ id: "r1", email: "a@x.com", name: "Ann", total: 1, items: [due(1, true)] }]; mailDown = true; await call("remind"); const back = did("release_reminders"); mailDown = false; reminders = []; await call("remind");
+  return JSON.stringify(back) === '[{"ids":["r1"]}]' && !emails.length;
 });
 await test("every request was one the stand-ins know", () => { if (unknown.length) console.log(unknown); return !unknown.length; });
 Deno.exit(failed ? 1 : 0);

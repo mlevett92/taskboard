@@ -3,11 +3,9 @@
 // in schema.sql). The website calls this after someone assigns a ticket, comments,
 // mentions someone or hands over the team, and with Slack, adds or finishes a ticket too.
 import { esc, layout, para, ticketBox, plain } from "../_shared/email.ts";
+import { canEmail, type Message, sendAll } from "../_shared/resend.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
 import { sendSlack } from "../_shared/slack.ts";
-
-const key = Deno.env.get("RESEND_API_KEY");
-const from = Deno.env.get("NOTIFY_FROM"); // e.g. Kanbarn <tickets@example.com>
 
 type Waiting = {
   id: string; kind: string; actor_name: string; body: string;
@@ -16,7 +14,7 @@ type Waiting = {
   tickets: { num: number; title: string; board_id: string; boards: { name: string } } | null;
 };
 
-function email(n: Waiting) {
+function email(n: Waiting): Message {
   const said = plain(n.body);
   const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
   const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
@@ -51,7 +49,7 @@ function email(n: Waiting) {
       button: "Open your team's plan", url: `${siteUrl}/#/account/plan`,
       foot: `You can ${off("turn off emails about tickets and comments")} in your profile.`,
     });
-  return { from, to: [n.team_members.email], subject: subject.replace(/\s+/g, " ").slice(0, 200), text: lines.join("\n"), html };
+  return { to: n.team_members.email, subject, text: lines.join("\n"), html };
 }
 
 Deno.serve(async (req) => {
@@ -67,7 +65,7 @@ Deno.serve(async (req) => {
     if (!mine.length) return json({ sent: 0 });
     // Alongside the emails, so a problem with either never stops the other.
     slack = sendSlack(mine.map((m) => m.team_id)).catch((e) => console.error("notify: slack", e));
-    if (!key || !from) return json({ error: "Emails aren't set up yet." }, 503);
+    if (!canEmail) return json({ error: "Emails aren't set up yet." }, 503);
 
     // Claim them first, so two calls at once can't send the same email twice.
     // Anything over a day old is too late to be useful.
@@ -79,19 +77,9 @@ Deno.serve(async (req) => {
     if (error) throw error;
 
     const waiting = data as unknown as Waiting[];
-    let sent = 0;
-    for (let i = 0; i < waiting.length; i += 100) { // Resend takes up to 100 at a time
-      const batch = waiting.slice(i, i + 100);
-      const res = await fetch("https://api.resend.com/emails/batch", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(batch.map(email)),
-      }).catch((e) => { console.error("notify", e); return null; });
-      if (res?.ok) { sent += batch.length; continue; }
-      if (res) console.error("notify: Resend said", res.status, await res.text());
-      // Put them back, so the next call tries again.
-      await admin.from("notifications").update({ sent_at: null }).in("id", batch.map((n) => n.id));
-    }
+    const { sent, unsent } = await sendAll(waiting, email);
+    // Put them back, so the next call tries again.
+    if (unsent.length) await admin.from("notifications").update({ sent_at: null }).in("id", unsent.map((n) => n.id));
     return json({ sent });
   } catch (e) {
     console.error("notify", e);

@@ -2057,7 +2057,8 @@ function openEditor(t) {
   $("due").value = t && t.due_date || "";
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
-  $("clist").replaceChildren(); $("ctext").value = ""; mentioned.clear(); closeWho(); say($("cmsg"), "");
+  $("clist").replaceChildren(); stopFixing(); $("cform").classList.remove("used"); say($("cmsg"), "");
+  $("history").hidden = !t; $("history").open = false; $("hlist").replaceChildren(); say($("hmsg"), "");
   if (t) loadComments();
   $("checklist").hidden = !t || !t.steps; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
@@ -2087,7 +2088,7 @@ $("new").onclick = () => openEditor(null);
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
 const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
-const unsaved = () => $("dlg").open && (formNow() !== opened || !!typed("ctext") || !!typed("stext") || !!stepWords());
+const unsaved = () => $("dlg").open && (formNow() !== opened || commentWaiting() || !!typed("stext") || !!stepWords());
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
   if (unsaved()) { if (!$("sure").open) $("sure").showModal(); } else $("dlg").close();
@@ -2098,14 +2099,17 @@ $("sure-go").onclick = () => { $("sure").close(); $("dlg").close(); };
 // Browsers let a second Escape close a dialog whatever the page says, so catch the
 // key itself. An open menu closes first, and `cancel` is the phone's back gesture.
 $("dlg").addEventListener("keydown", e => {
-  if (e.key !== "Escape" || e.isComposing || $("ticket-menu").matches(":popover-open")) return;
-  e.preventDefault(); leaveTicket();
+  if (e.key !== "Escape" || e.isComposing) return;
+  e.preventDefault();
+  // Safari would close the menu and try to close the ticket too.
+  if ($("ticket-menu").matches(":popover-open")) $("ticket-menu").hidePopover(); else leaveTicket();
 });
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
 $("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
   const done = placeAt($("status").value).status === "done";
   $("list-add").hidden = !$("checklist").hidden || !canWrite();
+  $("copy-one").disabled = !canWrite() || unsaved(); $("copy-why").hidden = !canWrite() || !unsaved();
   $("archive-one").disabled = !done || !canWrite();
   $("archive-why").hidden = done;
   $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
@@ -2117,6 +2121,26 @@ function deleteTicket() {
   tickets = tickets.filter(t => t.id !== id); render();
   serial(id, async () => { const { error } = await sb.from("tickets").delete().eq("id", id); if (error) throw error; clearStrays(); });
 }
+// The database makes the copy, so its checklist comes too. Then the copy opens.
+$("copy-one").onclick = async () => {
+  const from = editing, boardId = board.id; $("ticket-menu").hidePopover();
+  if (!from || saving) return;
+  say($("tmsg"), "Duplicating…"); paintTicket();
+  let made;
+  const err = await attempt("new", async () => {
+    const { data, error } = await sb.rpc("duplicate_ticket", { ticket: from }); if (error) throw error;
+    const got = await ticketsOn(boardId).eq("id", data); if (got.error) throw got.error;
+    made = got.data[0];
+  });
+  if (!board || board.id !== boardId) return;
+  const still = $("dlg").open && editing === from;
+  if (err || !made) { const why = whyNot(err); if (still) { say($("tmsg"), why.replace("That change wasn't saved", "The ticket wasn't duplicated"), true); paintTicket(); } else note(why); return; }
+  if (!tickets.some(t => t.id === made.id)) tickets.push(made);
+  render(); tellSlack();
+  if (!still) return;
+  if (unsaved()) { say($("tmsg"), `${key(made)} is the copy. This is still ${$("dhead").textContent}.`); return paintTicket(); }
+  $("dlg").close(); openEditor(made);
+};
 // Archiving saves the ticket first, so nothing just typed is lost.
 let archiving = false;
 $("archive-one").onclick = () => {
@@ -2146,7 +2170,7 @@ async function saveTicket(title, archive) {
   const id = editing, boardId = board.id;
   if (typed("desc").length > 4000) return "The description is too long. It can be up to 4,000 characters, and formatting uses a few.";
   // A comment that was typed but not added yet is saved too.
-  if (id && typed("ctext") && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be added.";
+  if (id && commentWaiting() && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be.";
   // So is a checklist step.
   if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
   const at = placeAt($("status").value);
@@ -2199,7 +2223,7 @@ async function saveTicket(title, archive) {
 // ----------------------------------------------------------------- comments
 async function loadComments() {
   const id = editing;
-  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions")
+  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions,edited_at")
     .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
   if (editing !== id || !$("dlg").open) return;
   if (error) { offline(error); return say($("cmsg"), "The comments couldn't be loaded.", true); }
@@ -2208,14 +2232,20 @@ async function loadComments() {
   $("clist").dataset.shown = id + shown;
   $("clist").replaceChildren(...data.map(c => {
     const p = members.find(m => m.user_id === c.author_id), name = p ? p.name : c.author_name || "Someone who left";
-    const li = el("li"), said = el("div", "said"), top = el("div");
-    top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at)));
+    const li = el("li"), said = el("div", "said"), top = el("div"); li.dataset.id = c.id;
+    top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at) + (c.edited_at ? ", edited" : "")));
+    if (fixing && fixing.id === c.id) li.className = "fixing";
     said.append(top, ...formatted(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
     li.append(avatar(p || { name, colour: "grey" }), said);
+    if (c.author_id === session.user.id && canWrite()) {
+      const b = el("button", "", "Edit"); b.type = "button"; b.append(el("span", "sr", " your comment"));
+      b.onclick = () => fixComment(c); li.append(b);
+    }
     if (c.author_id === session.user.id || access.is_owner) {
       const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " comment by " + name));
       twoStep(b, "Confirm delete", async () => {
         const { error } = await sb.from("ticket_comments").delete().eq("id", c.id);
+        if (!error && fixing && fixing.id === c.id) stopFixing();
         if (error) { offline(error); say($("cmsg"), "That comment couldn't be deleted. Please try again.", true); }
         await loadComments();
       });
@@ -2224,20 +2254,69 @@ async function loadComments() {
     return li;
   }));
 }
+// Editing one uses the same box, so mentions and formatting work the same. `fixing` is
+// the comment being edited: its ID and its words before.
+let fixing = null;
+const commentWaiting = () => !!typed("ctext") && !(fixing && typed("ctext") === fixing.was);
+function fixComment(c) {
+  if (commentWaiting()) return say($("cmsg"), fixing ? "Save or cancel the comment you're editing first." : "Add or clear the comment you're writing first.", true);
+  say($("cmsg"), ""); fixing = { id: c.id, was: c.body.trim() };
+  mentioned.clear(); (c.mentions || []).forEach(m => mentioned.add(m));
+  $("ctext").value = c.body; $("ctext").setAttribute("aria-label", "Edit your comment");
+  $("cadd").textContent = "Save comment"; $("cstop").hidden = false;
+  markFixing(); $("ctext").focus(); getSelection().selectAllChildren($("ctext")); getSelection().collapseToEnd();
+  $("cform").scrollIntoView({ block: "nearest" });
+}
+function markFixing() { [...$("clist").children].forEach(li => li.classList.toggle("fixing", !!fixing && li.dataset.id === fixing.id)); }
+function stopFixing() {
+  fixing = null; $("ctext").value = ""; mentioned.clear(); closeWho(); $("ctext").setAttribute("aria-label", "Add a comment");
+  $("cadd").textContent = "Add comment"; $("cstop").hidden = true; markFixing();
+}
+// The buttons under the box appear once it's used, then stay: if they went again, the
+// window would move as someone clicked elsewhere, and the click would miss.
+$("cform").addEventListener("focusin", () => $("cform").classList.add("used"));
+$("cstop").onclick = () => { stopFixing(); say($("cmsg"), ""); };
 // Returns whether it worked. If not, the words stay in the box.
 async function addComment() {
-  const body = typed("ctext"), id = editing;
-  if (!body || !id) return false;
+  const body = typed("ctext"), id = editing, old = fixing;
+  if (!id) return false;
+  if (!body) { if (old) say($("cmsg"), "A comment can't be empty. To remove it, choose Delete.", true); return false; }
+  if (old && body === old.was) { stopFixing(); return true; }
   if (body.length > 2000) { say($("cmsg"), "That comment is too long. It can be up to 2,000 characters, and formatting uses a few.", true); return false; }
   $("cadd").disabled = true; say($("cmsg"), "");
-  const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body, mentions: mentionedIn(body) });
+  const mentions = mentionedIn(body);
+  const { data, error } = old ? await sb.from("ticket_comments").update({ body, mentions }).eq("id", old.id).select("id") : await sb.from("ticket_comments").insert({ ticket_id: id, body, mentions });
   $("cadd").disabled = false;
+  if (old && !error && !data.length) { say($("cmsg"), "That comment has been deleted, or you can't change it any more. Copy anything you want to keep.", true); return false; }
+  if (old && error) { say($("cmsg"), "Your comment wasn't saved. " + (offline(error) ? "Check your connection and try again." : "Please try again."), true); return false; }
   if (error) { say($("cmsg"), offline(error) ? "Your comment wasn't added. Check your connection and try again." : "Your comment wasn't added. Please try again.", true); return false; }
-  $("ctext").value = ""; mentioned.clear(); closeWho();
+  stopFixing();
   sendEmails(); loadComments();
   return true;
 }
 $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
+
+// --------------------------------------------------------------- history
+// Who moved the ticket, gave it to someone or changed its due date. Fetched when opened.
+const longDay = d => fmtDate(d + "T12:00");
+function whatHappened(h) {
+  if (h.kind === "moved") return `moved it from ${h.was} to ${h.became}`;
+  if (h.kind === "assigned") return !h.became ? `took ${h.was || "someone"} off it` : h.became === h.actor_name ? "took it" : `gave it to ${h.became}`;
+  return !h.became ? `removed the due date, ${longDay(h.was)}` : h.was ? `changed the due date from ${longDay(h.was)} to ${longDay(h.became)}` : `set the due date to ${longDay(h.became)}`;
+}
+async function loadHistory() {
+  const id = editing, t = tickets.find(x => x.id === id);
+  if (!t || !$("history").open) return;
+  const { data, error } = await allRows(() => sb.from("ticket_history").select("id,actor_id,actor_name,kind,was,became,created_at")
+    .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
+  if (editing !== id || !$("dlg").open) return;
+  if (error) { offline(error); return say($("hmsg"), "The history couldn't be loaded.", true); }
+  say($("hmsg"), "");
+  const nameFor = (who, kept) => (members.find(m => m.user_id === who) || { name: kept || "Someone" }).name;
+  const line = (who, did, at) => { const li = el("li"), when = el("span", "hint", ago(at)); when.title = new Date(at).toLocaleString("en-GB"); li.append(el("b", "", who), ` ${did} `, when); return li; };
+  $("hlist").replaceChildren(...data.reverse().map(h => line(nameFor(h.actor_id, h.actor_name), whatHappened(h), h.created_at)), line(nameFor(t.created_by), "added it", t.created_at));
+}
+$("history").addEventListener("toggle", loadHistory);
 
 // Mentions: typing @ in a comment lists the team. The database drops anyone who isn't in
 // the team, and emails the rest.
@@ -2316,17 +2395,26 @@ const MARKS = {
 // Only web addresses can be links, so a link can't run anything.
 const WEB = /^(?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*$/u;
 const LINK = /\[([^[\]\n]+)\]\(((?:https?:\/\/|www\.)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/u;
-// Whichever comes first: bold, italic, a link, or a bare address, which is left alone.
-const INLINE = new RegExp([MARKS.bold[1].source, MARKS.italic[1].source, LINK.source, "https?:\\/\\/\\S+"].join("|"), "gu");
+// Whichever comes first: bold, italic, a link, or a bare address.
+const INLINE = new RegExp([MARKS.bold[1].source, MARKS.italic[1].source, LINK.source, "(https?:\\/\\/\\S+|(?<![\\p{L}\\p{N}@/.])www\\.\\S+)"].join("|"), "gu");
+// A bare address without the full stop or bracket that follows it, or "" if it isn't one.
+function bareAddress(typed) {
+  let s = typed;
+  for (let was = ""; was !== s;) {
+    was = s; s = s.replace(/[.,;:!?'"”’*>\]]+$/, "");
+    if (s.endsWith(")") && s.split(")").length > s.split("(").length) s = s.slice(0, -1);
+  }
+  return webAddress(s) ? s : "";
+}
 const ITEM = /^( *)(?:([-*•])|(\d{1,3})[.)]) +(?=\S)/;
 function inline(text, people) {
   const out = [], words = s => out.push(...splitNames(s, people).map((w, i) => i % 2 ? el("span", "at", w) : w).filter(w => w !== ""));
   let from = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [all, bold, italic, label, url] = m;
+    const [all, bold, italic, label, address, bare] = m, plainly = bare && bareAddress(bare), url = address || plainly;
     if (!bold && !italic && !url) continue;
-    words(text.slice(from, m.index)); from = m.index + all.length;
-    const n = el(bold ? "b" : italic ? "em" : "a"); n.append(...inline(bold || italic || label, people));
+    words(text.slice(from, m.index)); from = m.index + (plainly || all).length;
+    const n = el(bold ? "b" : italic ? "em" : "a"); n.append(...plainly ? [plainly] : inline(bold || italic || label, people));
     if (url) { n.href = url.startsWith("www.") ? "https://" + url : url; n.title = n.href; n.target = "_blank"; n.rel = "noopener noreferrer"; }
     out.push(n);
   }
@@ -2367,7 +2455,8 @@ function marked(line, kinds = ["url", "b", "i"]) {
   for (let i = 0, j; i < line.length; i = j) {
     for (j = i; j < line.length && line[j][kind] === line[i][kind];) j++;
     const on = line[i][kind], words = marked(line.slice(i, j), rest);
-    if (!on || !words.trim()) { out += words; continue; }
+    // An address needs no link of its own, and this way its words can't say somewhere else.
+    if (!on || !words.trim() || kind === "url" && WEB.test(line.slice(i, j).map(x => x.c).join("").trim())) { out += words; continue; }
     const [, before, said, after] = /^(\s*)([^]*?)(\s*)$/.exec(words), mark = kind === "b" ? "**" : "_";
     out += before + (kind === "url" ? `[${said.replace(/\[/g, "(").replace(/\]/g, ")")}](${on})` : mark + said + mark) + after;
   }
@@ -2887,7 +2976,7 @@ async function refresh() {
   if (!session || $("app").hidden) return;
   // Nobody is looking, so wait until they come back to the tab.
   if (document.hidden) { stale = true; return; }
-  if ($("dlg").open && editing) { loadSteps(true); loadComments(); loadFiles(); }
+  if ($("dlg").open && editing) { loadSteps(true); loadComments(); loadFiles(); loadHistory(); }
   // Wait while someone is dragging, saving or filling in a form.
   if (writing || dragId || dragCol || document.querySelector("dialog[open]")) { stale = true; return; }
   stale = false;

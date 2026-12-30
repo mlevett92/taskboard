@@ -100,7 +100,7 @@ select save_profile('Bobby','teal',null,true) \g /dev/null
 select set_config('a.id',(select id::text from tickets where title='for A'),false) \g /dev/null
 insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'Hello Ann');
 select pg_temp.t('comment saved with its author', (select author_name='Bobby' and author_id='22222222-2222-2222-2222-222222222222' from ticket_comments));
-select pg_temp.t('comment author, team and edits are closed', pg_temp.fails($q$insert into ticket_comments(ticket_id,body,author_name) values (current_setting('a.id')::uuid,'x','Ann')$q$) and pg_temp.fails($q$update ticket_comments set body='x'$q$) and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'  ')$q$));
+select pg_temp.t('comment author, team and edits are closed', pg_temp.fails($q$insert into ticket_comments(ticket_id,body,author_name) values (current_setting('a.id')::uuid,'x','Ann')$q$) and pg_temp.fails($q$update ticket_comments set author_name='x'$q$) and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'  ')$q$));
 select pg_temp.t('email queue is closed to the website', pg_temp.fails('select * from notifications') and pg_temp.fails($q$insert into notifications(team_id,user_id,kind,actor_name) select my_team(),'11111111-1111-1111-1111-111111111111','owner','x'$q$) and pg_temp.fails($q$select queue_email(array['11111111-1111-1111-1111-111111111111']::uuid[],null,'owner','')$q$));
 reset role;
 select pg_temp.t('emails queued for A only, not for B''s own actions', (select string_agg(kind||':'||actor_name||':'||body,',' order by kind)='assigned:Bob:,comment:Bobby:Hello Ann' and bool_and(user_id='11111111-1111-1111-1111-111111111111') from notifications));
@@ -843,7 +843,115 @@ reset role; select pg_temp.t('mentions: one email, to them and nobody else, not 
 delete from notifications; update team_members set email_me=false where user_id=current_setting('n.o')::uuid; set role authenticated;
 insert into ticket_comments(ticket_id,body,mentions) values (current_setting('n.k')::uuid,'look again',array[current_setting('n.o')]::uuid[]);
 reset role; select pg_temp.t('mentions: not to someone with emails off', not exists(select 1 from notifications where user_id=current_setting('n.o')::uuid)); set role authenticated;
-select pg_temp.t('mentions: can''t be changed afterwards', pg_temp.fails($q$update ticket_comments set mentions='{}'$q$));
+update ticket_comments set mentions='{}' where author_id is distinct from auth.uid();
+select pg_temp.t('mentions: nobody else can change them', not exists(select 1 from ticket_comments where mentions='{}' and body='look again'));
 reset role;
+
+-- editing comments, history, duplicating and reminders. A owns Extras, B is in it, C isn't.
+reset role; set request.headers = '';
+create function pg_temp.sys(sql text) returns void language plpgsql security definer as $$ begin execute sql; end $$;
+create function pg_temp.as_(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case n when 1 then '11111111-1111-1111-1111-111111111111' when 2 then current_setting('e.b') else current_setting('e.c') end, false) $$;
+create function pg_temp.due(at text) returns setof record language sql security definer as $$ select email, name, total, items from claim_reminders(at::timestamptz) $$;
+grant execute on all functions in schema pg_temp to public;
+select set_config('e.b',gen_random_uuid()::text,false), set_config('e.c',gen_random_uuid()::text,false) \g /dev/null
+delete from banned_people where user_id='11111111-1111-1111-1111-111111111111';
+insert into auth.users(id,email) values (current_setting('e.b')::uuid,'eb@x.com'),(current_setting('e.c')::uuid,'ec@x.com');
+delete from teams where owner_id='11111111-1111-1111-1111-111111111111' or id in (select team_id from team_members where user_id='11111111-1111-1111-1111-111111111111');
+delete from notifications; delete from email_log; delete from tickets where due_date is not null; update app_settings set billing_enabled=false, emails_a_day=80;
+insert into auth.users(id,email) values ('11111111-1111-1111-1111-111111111111','a@x.com') on conflict do nothing;
+set role authenticated; select pg_temp.as_(1) \g /dev/null
+select create_team('Extras','Ann') \g /dev/null
+insert into boards(name) values ('Work'); select add_invite('eb@x.com') \g /dev/null
+select pg_temp.as_(2) \g /dev/null
+select accept_invite((select id from my_invites()),'Bo') \g /dev/null
+select pg_temp.as_(3) \g /dev/null
+select create_team('Others','Cy') \g /dev/null
+select pg_temp.as_(1) \g /dev/null
+insert into tickets(board_id,title,description) select id,'Job','**Do** it' from boards;
+select set_config('e.k',(select id::text from tickets),false) \g /dev/null
+insert into ticket_comments(ticket_id,body) values (current_setting('e.k')::uuid,'First');
+
+update ticket_comments set body='First, fixed';
+select pg_temp.t('edit comment: the author can, and it says when', (select body='First, fixed' and edited_at is not null and author_name='Ann' from ticket_comments));
+select pg_temp.t('edit comment: not who wrote it, when or which ticket', pg_temp.fails('update ticket_comments set author_id=null') and pg_temp.fails('update ticket_comments set created_at=now()') and pg_temp.fails('update ticket_comments set edited_at=null') and pg_temp.fails('update ticket_comments set ticket_id=ticket_id'));
+select pg_temp.t('edit comment: not to nothing, or too long', pg_temp.fails($q$update ticket_comments set body='  '$q$) and pg_temp.fails($q$update ticket_comments set body=repeat('x',2001)$q$));
+update ticket_comments set mentions=array[current_setting('e.b')::uuid,current_setting('e.c')::uuid], body='Hi @Bo';
+select pg_temp.t('edit comment: only team-mates can be mentioned', (select mentions=array[current_setting('e.b')::uuid] from ticket_comments));
+update ticket_comments set mentions=array[current_setting('e.b')::uuid], body='Hi again @Bo';
+reset role; select pg_temp.t('edit comment: a new mention is emailed once, and nothing else is', (select count(*)=1 and bool_and(kind='mention' and user_id=current_setting('e.b')::uuid) from notifications)); set role authenticated;
+select pg_temp.as_(2) \g /dev/null
+update ticket_comments set body='Changed by Bo';
+select pg_temp.t('edit comment: a team-mate can''t change it', (select body from ticket_comments)='Hi again @Bo');
+insert into ticket_comments(ticket_id,body) values (current_setting('e.k')::uuid,'From Bo');
+select pg_temp.as_(1) \g /dev/null
+update ticket_comments set body='Changed by the owner' where body='From Bo';
+select pg_temp.t('edit comment: nor can the owner', exists(select 1 from ticket_comments where body='From Bo' and edited_at is null));
+select pg_temp.as_(3) \g /dev/null
+update ticket_comments set body='Changed by Cy';
+reset role; select pg_temp.t('edit comment: nor another team', not exists(select 1 from ticket_comments where body='Changed by Cy')); set role authenticated;
+select pg_temp.as_(1) \g /dev/null
+
+select pg_temp.t('history: a new ticket has none', not exists(select 1 from ticket_history));
+insert into board_columns(board_id,name,status) select id,'Testing','review' from boards;
+update tickets set status='doing', due_date='2030-01-02', assignee_id=current_setting('e.b')::uuid;
+select pg_temp.t('history: moving, giving and dating are each noted', (select string_agg(kind||' '||was||'>'||became,', ' order by created_at,kind) from ticket_history)='moved To do>In progress, assigned >Bo, due >2030-01-02' and (select bool_and(actor_name='Ann' and actor_id=auth.uid()) from ticket_history));
+update tickets set title='Job two', priority='High', description='x';
+select pg_temp.t('history: other changes aren''t', (select count(*) from ticket_history)=3);
+update tickets set column_id=(select id from board_columns); update board_columns set name='QA'; delete from board_columns;
+select pg_temp.t('history: a board''s own columns, by the name they had', (select string_agg(was||'>'||became,', ' order by created_at) from ticket_history where kind='moved' and was<>'To do')='In progress>Testing, a deleted column>Review');
+update tickets set due_date=null, assignee_id=null, assignee='';
+select pg_temp.t('history: taking them off', (select string_agg(kind||' '||was||'>'||became,', ' order by kind) from ticket_history where became='')='assigned Bo>, due 2030-01-02>');
+select pg_temp.t('history: nobody can write or delete it', pg_temp.fails('delete from ticket_history') and pg_temp.fails($q$update ticket_history set was='x'$q$) and pg_temp.fails($q$insert into ticket_history(ticket_id,team_id,kind) select id,team_id,'due' from tickets$q$));
+select pg_temp.as_(3) \g /dev/null
+select pg_temp.t('history: hidden from other teams', not exists(select 1 from ticket_history));
+set role anon; select pg_temp.t('history: closed to visitors', pg_temp.fails('select 1 from ticket_history')); set role authenticated;
+select pg_temp.as_(1) \g /dev/null
+do $$ begin for i in 1..30 loop update tickets set status='done'; update tickets set status='todo'; end loop; end $$;
+select pg_temp.t('history: the newest 50 are kept', (select count(*) from ticket_history)=50 and (select became from ticket_history order by created_at desc limit 1)='To do');
+select pg_temp.as_(2) \g /dev/null
+update tickets set status='doing', assignee_id=current_setting('e.b')::uuid; select save_profile('Bob','blue',null,true) \g /dev/null
+select leave_team() \g /dev/null
+select pg_temp.as_(1) \g /dev/null
+select pg_temp.t('history: someone who leaves keeps their name in it, and leaving adds nothing', (select count(*)=2 from ticket_history where actor_name='Bob') and not exists(select 1 from ticket_history where was='Bob'));
+select add_invite('eb@x.com') \g /dev/null
+select pg_temp.as_(2) \g /dev/null
+select accept_invite((select id from my_invites()),'Bo') \g /dev/null
+
+insert into labels(board_id,name) select id,'Bug' from boards;
+update tickets set label_ids=array(select id from labels), due_date='2030-01-02', status='done', title=repeat('y',140);
+insert into ticket_steps(ticket_id,body) values (current_setting('e.k')::uuid,'One'),(current_setting('e.k')::uuid,'Two'); update ticket_steps set done=true;
+select set_config('e.d',duplicate_ticket(current_setting('e.k')::uuid)::text,false) \g /dev/null
+select pg_temp.t('duplicate: words, labels and priority, but not who, when or Done', (select title=repeat('y',133)||' (copy)' and description='x' and priority='High' and cardinality(label_ids)=1 and status='todo' and assignee_id is null and due_date is null and num=2 and created_by=auth.uid() from tickets where id=current_setting('e.d')::uuid));
+select pg_temp.t('duplicate: the checklist in order, unticked', (select string_agg(body,',' order by created_at,id)='One,Two' and not bool_or(done) from ticket_steps where ticket_id=current_setting('e.d')::uuid) and (select steps=2 and steps_done=0 from tickets where id=current_setting('e.d')::uuid) and not exists(select 1 from ticket_comments where ticket_id=current_setting('e.d')::uuid));
+select pg_temp.as_(3) \g /dev/null
+select pg_temp.t('duplicate: not another team''s', pg_temp.says($q$select duplicate_ticket(current_setting('e.k')::uuid)$q$,'has been deleted'));
+select pg_temp.t('reminders: closed to the website', pg_temp.says('select claim_reminders()','permission denied') and pg_temp.says($q$select release_reminders('{}')$q$,'permission denied') and pg_temp.says($q$select place_name('todo',null)$q$,'permission denied'));
+
+reset role; delete from email_log; delete from notifications; delete from tickets; update boards set ticket_counter=0;
+set role authenticated; select pg_temp.as_(1) \g /dev/null
+insert into tickets(board_id,title,due_date,assignee_id,status) select b.id, x.title, x.due::date, auth.uid(), x.st from boards b, (values ('tomorrow','2026-07-02','todo'),('today','2026-07-01','todo'),('yesterday','2026-06-30','doing'),('long ago','2026-06-01','todo'),('finished','2026-07-02','done')) x(title,due,st);
+insert into tickets(board_id,title,due_date) select id,'nobody''s','2026-07-02' from boards;
+insert into tickets(board_id,title,due_date,assignee_id) select id,'for Bo','2026-07-02',current_setting('e.b')::uuid from boards;
+reset role; delete from email_log;
+select pg_temp.t('reminders: not at night', not exists(select 1 from claim_reminders('2026-07-01 05:30+00')) and not exists(select 1 from claim_reminders('2026-07-01 11:30+00')));
+update team_members set email_me=false where user_id=current_setting('e.b')::uuid;
+create temp table due1 as select * from claim_reminders('2026-07-01 06:05+00');
+select pg_temp.t('reminders: one email each, with what''s due tomorrow and newly late', (select count(*)=1 and min(email)='a@x.com' and min(total)=2 from due1) and (select items->0->>'title'='yesterday' and (items->0->>'late')::boolean and items->1->>'title'='tomorrow' and not (items->1->>'late')::boolean and items->0->>'board'='Work' from due1));
+update team_members set email_me=true where user_id=current_setting('e.b')::uuid;
+create temp table due2 as select * from claim_reminders('2026-07-01 07:05+00');
+select pg_temp.t('reminders: nobody twice in a day, and not those with emails off', (select string_agg(email,',')='eb@x.com' from due2));
+select release_reminders(array(select id from due1)) \g /dev/null
+select pg_temp.t('reminders: one that couldn''t be sent is tried again', (select string_agg(email,',')='a@x.com' from claim_reminders('2026-07-01 08:05+00')));
+delete from email_log; update teams set suspended_at=now() where name='Extras';
+select pg_temp.t('reminders: not for a suspended team', not exists(select 1 from claim_reminders('2026-07-01 08:05+00')));
+update teams set suspended_at=null; update boards set deleted_at=now() where name='Work';
+select pg_temp.t('reminders: nor a board in the bin', not exists(select 1 from claim_reminders('2026-07-01 08:05+00')));
+update boards set deleted_at=null; insert into banned_people values (current_setting('e.b')::uuid);
+select pg_temp.t('reminders: nor someone who is banned', (select string_agg(email,',')='a@x.com' from claim_reminders('2026-07-01 08:05+00')));
+delete from banned_people; delete from email_log; update app_settings set emails_a_day=2;
+select pg_temp.t('reminders: half of everyone''s emails at most', (select count(*) from claim_reminders('2026-07-01 08:05+00'))=1 and not exists(select 1 from claim_reminders('2026-07-01 08:06+00')));
+delete from email_log; insert into email_log(team_id,sender,email,kind,created_at) select gen_random_uuid(),gen_random_uuid(),'z@x.com','invite','2026-07-01 08:00+00' from generate_series(1,2);
+select pg_temp.t('reminders: and none once they''re used up', not exists(select 1 from claim_reminders('2026-07-01 08:05+00')));
+select pg_temp.t('extras: the server functions can use them', has_table_privilege('service_role','public.ticket_history','delete') and has_function_privilege('service_role','public.claim_reminders(timestamptz)','execute'));
 set request.headers = ''; set request.jwt.claim.sub = '';
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

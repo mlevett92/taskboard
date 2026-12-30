@@ -10,7 +10,7 @@
   // More teams: tests put { id, team, members, boards... } in __fake.more. Only one is in
   // place at a time, as chosen by the page. Opening another reloads the page, so with
   // __fake.persist everything is carried over.
-  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "labels", "columns", "expected", "slack"];
+  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "history", "labels", "columns", "expected", "slack"];
   S.id = "team"; S.more = []; S.none = false; S.slack = null;
   const store = t => { S.more.push(Object.fromEntries([["id", S.id], ...PER_TEAM.map(k => [k, S[k]])])); S.id = t.id; PER_TEAM.forEach(k => { S[k] = t[k] ?? (k === "sub" || k === "slack" ? null : []); }); };
   const everyTeam = () => [S, ...S.more], mineOf = t => (t.members || []).some(m => m.user_id === me());
@@ -55,7 +55,7 @@
   const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
   // Live updates: every change tells the open page, as Supabase would. Tests that
   // change data directly call __fake.ping().
-  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.steps = []; S.labels = []; S.columns = []; S.expected = []; S.channels = []; S.peopleAt = 0; S.sent = [];
+  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.steps = []; S.history = []; S.labels = []; S.columns = []; S.expected = []; S.channels = []; S.peopleAt = 0; S.sent = [];
   // The database stamps every change. Tests change rows directly, so work out which
   // ones changed since last time and stamp those.
   let last = null, people = "";
@@ -118,6 +118,12 @@
       a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; nameIt(row); tidy(row); settle(row, true); S.tickets.push(row); });
       return ok(a.items.length);
     },
+    duplicate_ticket: a => {
+      const t = S.tickets.find(x => x.id === a.ticket); if (!t) return no("That ticket has been deleted.");
+      if (!canEdit(t.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
+      const b = S.boards.find(x => x.id === t.board_id), done = t.status === "done", row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, title: t.title.slice(0, 133) + " (copy)", description: t.description, status: done ? "todo" : t.status, column_id: done ? null : t.column_id || null, priority: t.priority, label_ids: [...(t.label_ids || [])], assignee: "", assignee_id: null, due_date: null, archived: false, created_by: me(), created_at: now(), updated_at: now() };
+      S.tickets.push(row); S.steps.filter(s => s.ticket_id === t.id).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: false, created_at: now() })); S.stamp(); S.ping(); return ok(row.id);
+    },
     delete_board: a => {
       const b = S.boards.find(x => x.id === a.board); if (!b || !(owner() || b.created_by === me())) return no("That board has already been deleted, or it isn't yours to delete.");
       S.boards = S.boards.filter(x => x !== b); S.bin.unshift({ ...b, tickets: S.tickets.filter(t => t.board_id === b.id), at: now(), by: S.members.find(m => m.user_id === me()).name }); S.tickets = S.tickets.filter(t => t.board_id !== b.id); return ok(null);
@@ -143,7 +149,7 @@
   const nameIt = t => { const m = t.assignee_id && S.members.find(x => x.user_id === t.assignee_id); if (m) t.assignee = m.name; };
   function from(table) {
     let op = "select", payload, filt = null, tests = [], cut = null, single = false, counts = false;
-    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : table === "labels" ? S.labels : table === "ticket_steps" ? S.steps : table === "board_columns" ? S.columns.filter(c => S.boards.some(b => b.id === c.board_id)) : table === "expected_people" ? (owner() ? S.expected : []) : S.boards;
+    const rows = () => table === "plans" ? S.plans : !inTeam() ? [] : table === "team_members" ? S.members : table === "team_invites" ? (owner() ? S.invites : []) : table === "tickets" ? S.tickets : table === "ticket_comments" ? S.comments : table === "ticket_attachments" ? S.files : table === "labels" ? S.labels : table === "ticket_steps" ? S.steps : table === "ticket_history" ? S.history : table === "board_columns" ? S.columns.filter(c => S.boards.some(b => b.id === c.board_id)) : table === "expected_people" ? (owner() ? S.expected : []) : S.boards;
     if (table === "tickets") S.tickets.forEach(t => { t.archived = !!t.archived; });
     const q = {
       select(c) { counts = /ticket_attachments\(count\)/.test(c || ""); return q; }, order() { return q; }, single() { single = true; return q; },
@@ -209,6 +215,11 @@
       const i = rows().findIndex(t => t.id === filt[1]);
       if (op === "update") {
         const hit = rows().filter(r => tests.every(f => f(r)));
+        if (table === "ticket_comments") { const mine = hit.filter(r => r.author_id === me()); mine.forEach(r => { if (payload.body !== r.body) r.edited_at = now(); Object.assign(r, payload); }); return { data: mine.map(r => ({ id: r.id })), error: null }; }
+        // As tickets_history does, closely enough to show
+        const placed = t => t.column_id ? (S.columns.find(c => c.id === t.column_id) || { name: "a deleted column" }).name : { backlog: "Backlog", todo: "To do", doing: "In progress", review: "Review", done: "Done" }[t.status];
+        if (table === "tickets") hit.forEach(r => { const was = [placed(r), r.assignee_id, r.assignee, r.due_date || ""]; setTimeout(() => { const add = (kind, was, became) => S.history.push({ id: "h" + (S.history.length + 1), ticket_id: r.id, actor_id: me(), actor_name: S.members.find(m => m.user_id === me())?.name || "", kind, was, became, created_at: now() });
+          if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); }, 0); });
         hit.forEach(r => { Object.assign(r, payload, table === "labels" ? {} : { updated_at: now() }); nameIt(r); if (table === "tickets") { tidy(r); settle(r, !!payload.column_id); } if (r.status && r.status !== "done") r.archived = false; });
         return { data: hit.map(r => ({ id: r.id })), count: hit.length, error: null };
       }

@@ -1,0 +1,91 @@
+"""Editing comments, ticket history, duplicating a ticket and clickable addresses.
+Needs playwright, like e2e.py. Run: python3 tests/browser/extras.py"""
+import functools, http.server, os, re, sys, threading
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..', 'public')
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+http.server.SimpleHTTPRequestHandler.log_message = lambda *a, **k: None
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler); threading.Thread(target=server.serve_forever, daemon=True).start()
+U = 'http://127.0.0.1:%d/' % server.server_port
+CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0])
+FAKE = open(os.path.join(HERE, 'fake-supabase.js')).read()
+CFG = 'window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};'
+B = '00000000-0000-4000-8000-0000000000aa'
+SEED = '''__fake.n=100;__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");__fake.addMember("b@x.com","Bob");__fake.addMember("c@x.com","Cat");
+{const at=new Date(Date.now()-864e5).toISOString();
+__fake.boards=[{id:"%s",name:"M",colour:"grey",created_by:"u:a@x.com",ticket_counter:1,created_at:at,updated_at:at}];
+__fake.labels=[{id:"l1",board_id:"%s",name:"Bug",colour:"red",created_at:at}];
+__fake.tickets=[{id:"t1",board_id:"%s",num:1,title:"Paint hall",description:"**Two** coats",status:"doing",priority:"High",assignee:"",assignee_id:null,due_date:null,label_ids:["l1"],created_by:"u:a@x.com",created_at:at,updated_at:at}];
+__fake.steps=[["s1","Sand",true],["s2","Paint",false]].map(([id,body,done])=>({id,ticket_id:"t1",body,done,created_at:at}));
+__fake.comments=[["c1","a@x.com","Ann","Mine, @Bob",["u:b@x.com"]],["c2","b@x.com","Bob","See https://x.com/colours.",[]]].map(([id,who,author_name,body,mentions])=>({id,ticket_id:"t1",author_id:"u:"+who,author_name,body,mentions,created_at:at}));}''' % (B, B, B)
+
+results, errors = [], []
+def check(name, ok): results.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name)
+def until(pg, js):
+    for _ in range(200):
+        if pg.evaluate(js): return
+        pg.wait_for_timeout(25)
+    raise AssertionError('timed out waiting for ' + js)
+
+with sync_playwright() as p:
+    browser = getattr(p, os.environ.get('BROWSER', 'chromium')).launch()
+    def start(who='a@x.com', **ctx):
+        pg = browser.new_context(**ctx).new_page(); pg.set_default_timeout(8000)
+        pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and not re.search('inline style|apply a stylesheet|style-src', m.text) else None)
+        pg.route('**/supabase.js', lambda r: r.fulfill(body=FAKE + SEED + '__fake.users["b@x.com"]="password123";', content_type='application/javascript'))
+        pg.route('**/config.js', lambda r: r.fulfill(body=CFG, content_type='application/javascript'))
+        def page(r):
+            got = r.fetch(); r.fulfill(response=got, headers={**got.headers, 'content-security-policy': CSP})
+        pg.route(U, page)
+        pg.goto(U + '#/login'); pg.fill('#email', who); pg.fill('#password', 'password123'); pg.click('#auth-submit'); pg.wait_for_selector('#home:not([hidden])')
+        pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card')
+        return pg
+    def ticket(pg, n=1):
+        pg.locator('.card', has_text='TKT-00%d' % n).locator('.title').click(); until(pg, 'document.querySelector("#dlg").open'); pg.wait_for_timeout(120)
+    value = lambda pg: pg.evaluate('document.querySelector("#ctext").value')
+    pg = start(viewport={'width': 1280, 'height': 900}); ticket(pg)
+    row = lambda i: pg.locator('#clist > li').nth(i)
+    def fix(): row(0).hover(); row(0).get_by_role('button', name='Edit').click()
+
+    a = row(1).locator('a'); check('an address in a comment is a link, without the full stop', a.count() == 1 and a.inner_text() == 'https://x.com/colours' and a.get_attribute('rel') == 'noopener noreferrer' and row(1).locator('p').inner_text() == 'See https://x.com/colours.')
+    check('edit: only on your own comments', row(0).get_by_role('button', name='Edit').count() == 1 and row(1).get_by_role('button', name='Edit').count() == 0 and row(1).get_by_role('button', name='Delete').count() == 1)
+    pg.fill('#ctext', 'Half a thought'); fix(); check('edit: never replaces something being written', value(pg) == 'Half a thought' and 'first' in pg.inner_text('#cmsg')); pg.fill('#ctext', '')
+    fix(); check('edit: the words go in the box', value(pg) == 'Mine, @Bob' and pg.inner_text('#cadd') == 'Save comment' and pg.is_visible('#cstop') and 'fixing' in row(0).get_attribute('class'))
+    pg.wait_for_timeout(250); pg.screenshot(path='shot-extras-edit.png')
+    pg.click('#cstop'); check('edit: Cancel puts everything back', value(pg) == '' and pg.evaluate('document.querySelector("#cadd").textContent') == 'Add comment' and pg.locator('.fixing').count() == 0)
+    fix(); pg.click('#tclose'); check('edit: opening one isn\'t a change', not pg.is_visible('#sure') and not pg.is_visible('#dlg')); ticket(pg)
+    check('edit: and it is forgotten when the ticket closes', value(pg) == '' and pg.evaluate('document.querySelector("#cstop").hidden'))
+    fix(); pg.keyboard.type(' and @ca'); pg.wait_for_selector('#names li'); pg.keyboard.press('Enter'); pg.click('#tclose'); check('edit: closing with changes asks first', pg.is_visible('#sure')); pg.click('#sure-stay')
+    pg.evaluate('__fake.fail={op:"update",code:"X",message:"no"}'); pg.click('#cadd'); until(pg, 'document.querySelector("#cmsg").textContent.includes("wasn\'t saved")'); check('edit: a failed save keeps the words', '@Cat' in value(pg)); pg.evaluate('__fake.fail=null')
+    pg.click('#cadd'); until(pg, 'document.querySelector("#clist li .hint").textContent.includes("edited")')
+    check('edit: saved, with its mentions, and marked as edited', pg.evaluate('__fake.comments.length==2&&__fake.comments[0].body.trim()=="Mine, @Bob and @Cat"&&__fake.comments[0].mentions.length==2') and 'edited' not in row(1).inner_text() and value(pg) == '')
+    fix(); pg.fill('#ctext', ''); pg.focus('#ctext'); pg.click('#cadd'); check('edit: not to nothing', 'choose Delete' in pg.inner_text('#cmsg')); pg.click('#cstop')
+    fix(); pg.keyboard.type(' x'); pg.evaluate('__fake.gone=__fake.comments.shift()'); pg.click('#cadd'); until(pg, 'document.querySelector("#cmsg").textContent.includes("deleted")'); check('edit: one deleted meanwhile says so and keeps the words', value(pg).endswith(' x')); pg.evaluate('__fake.comments.unshift(__fake.gone)')
+    pg.click('#cstop'); fix(); pg.keyboard.type(' again'); pg.fill('#title', 'Paint the hall'); pg.click('#save'); until(pg, '!document.querySelector("#dlg").open'); check('edit: saving the ticket saves it too', pg.evaluate('__fake.comments[0].body.endsWith(" again") && __fake.comments.length==2'))
+
+    ticket(pg); pg.click('#history summary'); until(pg, 'document.querySelectorAll("#hlist li").length==1'); check('history: starts with who added it', 'Ann added it' in pg.inner_text('#hlist'))
+    pg.select_option('#status', 'review'); pg.select_option('#assignee', 'u:b@x.com'); pg.fill('#due', '2030-01-02'); pg.click('#save'); until(pg, '!document.querySelector("#dlg").open && __fake.history.length==3')
+    ticket(pg); check('history: closed until asked for', not pg.is_visible('#hlist')); pg.click('#history summary'); until(pg, 'document.querySelectorAll("#hlist li").length==4')
+    lines = pg.locator('#hlist li').all_inner_texts(); check('history: says who did what, newest first', 'set the due date to 2 January 2030' in lines[0] and 'gave it to Bob' in lines[1] and 'moved it from In progress to Review' in lines[2] and 'added it' in lines[3])
+    pg.wait_for_timeout(250); pg.screenshot(path='shot-extras-history.png')
+    pg.evaluate('__fake.history.push({id:"h9",ticket_id:"t1",actor_id:null,actor_name:"Zed",kind:"assigned",was:"Bob",became:"",created_at:new Date().toISOString()},{id:"h10",ticket_id:"t1",actor_id:"u:b@x.com",actor_name:"Bob",kind:"assigned",was:"",became:"Bob",created_at:new Date().toISOString()});__fake.tickets[0].priority="Low";__fake.ping()')
+    until(pg, 'document.querySelectorAll("#hlist li").length==6'); lines = pg.locator('#hlist li').all_inner_texts(); check('history: updates while open, and knows people who left', 'Bob took it' in lines[0] and 'Zed took Bob off it' in lines[1])
+
+    pg.fill('#title', 'Changed'); pg.click('#ticket-dots'); check('duplicate: waits for changes to be saved', pg.is_disabled('#copy-one') and pg.is_visible('#copy-why')); pg.keyboard.press('Escape'); pg.click('#tclose'); pg.click('#sure-go'); ticket(pg)
+    pg.click('#ticket-dots'); check('duplicate: offered', pg.is_enabled('#copy-one') and not pg.is_visible('#copy-why')); pg.wait_for_timeout(200); pg.screenshot(path='shot-extras-menu.png')
+    pg.evaluate('__fake.fail={code:"X",message:"no"}'); pg.click('#copy-one'); until(pg, 'document.querySelector("#tmsg").textContent.includes("wasn\'t duplicated")'); check('duplicate: a failure is explained', pg.is_visible('#dlg')); pg.evaluate('__fake.fail=null')
+    pg.click('#ticket-dots'); pg.click('#copy-one'); until(pg, 'document.querySelector("#dhead").textContent=="TKT-002"'); until(pg, 'document.querySelectorAll("#slist li").length==2')
+    check('duplicate: the copy opens, with its words, labels and checklist', pg.input_value('#title') == 'Paint the hall (copy)' and pg.inner_text('#desc b') == 'Two' and pg.input_value('#status') == 'review' and 'Bug' in pg.inner_text('#tlabel-now') and pg.locator('#slist :checked').count() == 0)
+    check('duplicate: but not who, when or what was said', pg.input_value('#assignee') == '' and pg.input_value('#due') == '' and pg.locator('#clist li').count() == 0 and not pg.is_visible('#save'))
+    pg.click('#tclose'); check('duplicate: both are on the board', pg.locator('.card').count() == 2)
+
+    pg = start(viewport={'width': 390, 'height': 844}, color_scheme='dark', has_touch=True); ticket(pg); pg.locator('#clist > li').nth(0).get_by_role('button', name='Edit').click(); pg.wait_for_timeout(250)
+    check('phone: the box being edited is in view', pg.evaluate('(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelector("#ctext").getBoundingClientRect())')); pg.screenshot(path='shot-extras-phone.png')
+    pg.click('#cstop'); pg.click('#history summary'); pg.wait_for_timeout(150); check('phone: nothing is wider than the screen', pg.evaluate('(d=>d.scrollWidth<=d.clientWidth)(document.querySelector("#dlg"))'))
+    browser.close()
+
+check('no errors on the page', not errors)
+if errors: print(errors)
+print('%d passed, %d failed' % (sum(results), len(results) - sum(results)))
+sys.exit(0 if all(results) else 1)

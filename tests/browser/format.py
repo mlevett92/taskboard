@@ -88,8 +88,11 @@ with sync_playwright() as p:
 
     fancy = 'Do **this _now_** first\n\n- one\n- _two_\n  - deeper\n\n3. three\n4. four\n\n[Docs](https://example.com/a) and **[b](https://b.com/)**, <i>x</i>\nmy_file_name 2**3'
     eq('formatting is the same after an edit', again(fancy).replace('[**b**](https://b.com/)', '**[b](https://b.com/)**'), fancy)
-    for w in ('2**3 and 4**5', 'my_file_name __init__', 'https://x.com/_a_/b', '-5 degrees', '[a](b)', '[bad](javascript:alert(1))', '  two  spaces', 'a\n\n\nb'): eq('left as typed: %r' % w, (again(w), pg.locator('#ctext :is(b,em,a,li)').count()), (w, 0))
+    for w in ('2**3 and 4**5', 'my_file_name __init__', '-5 degrees', '[a](b)', '[bad](javascript:alert(1))', '  two  spaces', 'a\n\n\nb'): eq('left as typed: %r' % w, (again(w), pg.locator('#ctext :is(b,em,a,li)').count()), (w, 0))
 
+    for w in ('See https://x.com/_a_/b.', '(www.example.com/a_(b))', '**https://x.com/a** b', '_https://x.com_'): eq('an address is a link, and stays as typed: ' + w, (again(w), pg.locator('#ctext a').count()), (w, 1))
+    again('See https://x.com/_a_/b. a@www.x.com www. https://'); eq('without the full stop after it, and nothing else is one', pg.locator('#ctext a').evaluate_all('a=>a.map(x=>[x.textContent,x.href])'), [['https://x.com/_a_/b', 'https://x.com/_a_/b']])
+    pg.evaluate('document.querySelector("#ctext a").href="https://bad.test/"'); check('a link whose words are an address goes there, not somewhere else', 'bad.test' not in value())
     put('see it'); press('cbar', 'link'); check('link: asks only for the address when words are selected', pg.is_visible('#wlink-url') and not pg.is_visible('#wlink-words'))
     pg.wait_for_timeout(250); pg.screenshot(path='shot-format-link.png')
     pg.fill('#wlink-url', 'javascript:alert(1)'); pg.click('#wlink-ok'); check('link: only web addresses', pg.is_visible('#wlink-msg') and pg.is_visible('#linkdlg'))

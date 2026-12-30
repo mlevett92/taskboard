@@ -74,7 +74,7 @@ let boardsLoaded = false;
 let doing = null;                      // in-progress tickets on every board, or null if not loaded
 let board = null;                      // the board open right now
 let tickets = [];                      // tickets on that board
-const ticked = new Set();             // IDs of the backlog tickets that are ticked
+const ticked = new Set();             // IDs of the tickets ticked on the board or in the backlog, whichever is showing
 let planning = false;                  // showing its backlog rather than its columns
 let labels = [];                       // that board's labels
 let access = {};                       // the team, its plan and what this person may do (my_access)
@@ -755,28 +755,37 @@ function moveColumn(id, to) {
     if (error) throw error;
   }).then(err => { if (err) { if (columnOrder === next) columnOrder = was; return failed(err); } });
 }
-// Moves the ticked tickets on screen to the board. One that a team-mate has already moved
-// is left where they put it. The IDs go in the address, so only 100 fit in each request.
-function moveTicked() {
-  const list = tickedNow();
-  if (!list.length || !canWrite()) return;
-  const ids = list.map(t => t.id), before = ids.map(id => queue[id]);
-  list.forEach(t => { t.status = "todo"; ticked.delete(t.id); }); render();
-  $("moved").textContent = `${plural(list.length, "ticket")} moved to To do`;
-  const run = attempt("backlog:" + board.id, async () => {
+// Moves the ticked tickets on screen to a column or the backlog. One that a team-mate has
+// already given another status is left where they put it. The IDs go in the address, so
+// only 100 fit in each request.
+function moveTicked(place) {
+  const to = placeAt(place), list = tickedNow().filter(t => placeOf(t) !== to.id);
+  if (!canWrite()) return;
+  const at = { status: to.status, column_id: to.own ? to.id : null };
+  const was = list.map(t => ({ t, status: t.status, column_id: t.column_id })), before = list.map(t => queue[t.id]);
+  tickedNow().forEach(t => ticked.delete(t.id));
+  list.forEach(t => Object.assign(t, at)); render();
+  if (!list.length) return;
+  $("moved").textContent = `${plural(list.length, "ticket")} moved to ${to.name}`;
+  const run = attempt("ticked:" + board.id, async () => {
     await Promise.all(before);
-    for (let i = 0; i < ids.length; i += 100) {
-      const { error } = await sb.from("tickets").update({ status: "todo" }).in("id", ids.slice(i, i + 100)).eq("status", "backlog");
-      if (error) throw error;
+    for (const from of new Set(was.map(w => w.status))) {
+      const ids = was.filter(w => w.status === from).map(w => w.t.id);
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error } = await sb.from("tickets").update(at).in("id", ids.slice(i, i + 100)).eq("status", from);
+        if (error) throw error;
+      }
     }
   });
-  ids.forEach(id => { queue[id] = run; });   // later changes to these tickets wait for this one
+  list.forEach(t => { queue[t.id] = run; });   // later changes to these tickets wait for this one
   run.then(err => {
     if (!err) return;
-    list.forEach(t => { t.status = "backlog"; ticked.add(t.id); });   // still ticked, to try again
+    was.forEach(({ t, status, column_id }) => { Object.assign(t, { status, column_id }); ticked.add(t.id); });   // still ticked, to try again
     return failed(err);
   });
 }
+// Where a dragged ticket is dropped. A ticked one takes the other ticked ones with it.
+const dropTicket = (id, place) => ticked.has(id) ? moveTicked(place) : move(id, place);
 
 // ------------------------------------------------------------------ homepage
 const doingOn = id => (doing || []).filter(t => t.board_id === id).sort(byPriority);
@@ -943,14 +952,37 @@ const matching = () => {
     (!q || `${key(t)} ${t.title} ${t.description} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 };
 // A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
-const tickedNow = () => matching().filter(t => ticked.has(t.id) && statusOf(t) === "backlog");
+const onView = t => (statusOf(t) === "backlog") === planning;
+const tickedNow = () => matching().filter(t => ticked.has(t.id) && onView(t));
+function tickBox(t, change) {
+  const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick"; tick.checked = ticked.has(t.id);
+  tick.onchange = () => { if (tick.checked) ticked.add(t.id); else ticked.delete(t.id); change(); };
+  hit.append(tick, el("span", "sr", "Select " + t.title));
+  return [tick, hit];
+}
+// The bar for tickets ticked on the board. The backlog's is above its table.
+function paintPicked() {
+  const n = planning || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
+  const inBar = bar.contains(document.activeElement);
+  bar.hidden = !n; $("board-view").classList.toggle("picking", n > 0);
+  document.querySelectorAll("#board .card").forEach(c => c.classList.toggle("on", ticked.has(c.dataset.id)));
+  $("pick-count").textContent = `${plural(n, "ticket")} selected`;
+  const list = places(); list.push(list.shift());   // the backlog last
+  to.replaceChildren(new Option("Move to...", ""), ...list.map(p => new Option(p.name, p.id)));
+  to.value = n && list.some(p => p.id === was) ? was : "";
+  $("pick-go").disabled = !to.value;
+  if (!n && inBar) $("on-board").focus({ preventScroll: true });
+}
+$("pick-to").onchange = () => { $("pick-go").disabled = !$("pick-to").value; };
+$("pick-go").onclick = () => { if ($("pick-to").value) moveTicked($("pick-to").value); };
+$("pick-clear").onclick = () => { ticked.clear(); render(); };
 function render() {
   listPeople();
   const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
   const writable = canWrite();
   $("new").disabled = !writable;
   const shown = matching();
-  if (loaded) ticked.forEach(id => { if (!tickets.some(t => t.id === id && statusOf(t) === "backlog")) ticked.delete(id); });
+  if (loaded) ticked.forEach(id => { if (!tickets.some(t => t.id === id && onView(t))) ticked.delete(id); });
 
   const spot = focusSpot(), was = cardSpots();
   // The backlog has its own list. Its tab counts what matches, so a search on the board
@@ -982,7 +1014,7 @@ function render() {
     c.ondrop = e => {
       e.preventDefault(); clear();
       const id = dragId, col = dragCol; dragId = dragCol = null;
-      if (id) return move(id, at.id);
+      if (id) return dropTicket(id, at.id);
       if (col && col !== at.id) { const rest = order.map(p => p.id).filter(x => x !== col); moveColumn(col, rest.indexOf(at.id) + (past(e) ? 1 : 0)); }
     };
     h.draggable = writable && !phone.matches;
@@ -991,7 +1023,13 @@ function render() {
     h.ondragend = () => { dragCol = null; if (stale) refreshSoon(); };
     list.forEach(t => {
       const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
-      card.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
+      card.ondragstart = e => {
+        dragId = t.id; e.dataTransfer.setData("text/plain", t.id);
+        const n = ticked.has(t.id) ? tickedNow().length : 1;
+        if (n < 2) return;
+        const pile = el("div", "pile", plural(n, "ticket")); document.body.append(pile);   // what follows the pointer
+        e.dataTransfer.setDragImage(pile, 12, 12); setTimeout(() => pile.remove());
+      };
       card.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
       const title = el("button", "title", t.title); title.dataset.act = "open"; title.onclick = () => openEditor(t);
       const foot = el("div", "foot"); const who = el("span", "who", nameOf(t) || "Unassigned"); who.title = who.textContent;
@@ -1011,7 +1049,10 @@ function render() {
         if (to) { b.title = "Move to " + to.name; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to.id); }
         foot.append(b);
       });
-      const meta = el("div", "meta"); meta.append(el("span", "key", key(t)));
+      const meta = el("div", "meta"); {
+        const num = el("span", "keyed"); if (writable) num.append(tickBox(t, paintPicked)[1]);
+        num.append(el("span", "key", key(t))); meta.append(num);
+      }
       if (t.steps) meta.append(ticksOf(t));
       if (fileCount(t)) meta.append(clipOf(t));
       meta.append(flag(t));
@@ -1024,6 +1065,7 @@ function render() {
     if (!list.length) c.append(el("p", "empty", none));
     return c;
   }));
+  paintPicked();
   glide(was);
   spot();
 }
@@ -1057,9 +1099,7 @@ function backlogTable(list, writable) {
     who.append(el("span", null, nameOf(t) || "Unassigned"));
     const num = el("div", "keyed", key(t)); if (fileCount(t)) num.append(clipOf(t));
     if (writable) {
-      const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick";
-      tick.onchange = () => { if (tick.checked) ticked.add(t.id); else ticked.delete(t.id); paint(); };
-      hit.append(tick, el("span", "sr", "Select " + t.title)); row.append(part("cell", "td", "pick", hit)); ticks.set(t.id, [tick, row]);
+      const [tick, hit] = tickBox(t, paint); row.append(part("cell", "td", "pick", hit)); ticks.set(t.id, [tick, row]);
     }
     row.append(...[["key", num], ["ntext", what], ["whose", who], ["pri", flag(t)], ["when" + (isLate(t) ? " late" : ""), dueText(t) || "No date"], ["go", go]]
       .map(([cls, x]) => part("cell", "td", cls, x)));
@@ -1080,7 +1120,7 @@ function backlogTable(list, writable) {
     go.hidden = !n; go.textContent = `Move ${plural(n, "ticket")} to Board`;
   }
   all.onchange = () => { list.forEach(t => { if (all.checked) ticked.add(t.id); else ticked.delete(t.id); }); paint(); };
-  go.onclick = moveTicked;
+  go.onclick = () => moveTicked("todo");
   paint();
   return [bar, table];
 }
@@ -1125,7 +1165,7 @@ phone.addEventListener("change", () => { if (board) render(); });
 // Dropping a ticket on the Backlog tab puts it there.
 $("in-backlog").ondragover = e => { if (dragId) { e.preventDefault(); $("in-backlog").classList.add("over"); } };
 $("in-backlog").ondragleave = () => $("in-backlog").classList.remove("over");
-$("in-backlog").ondrop = e => { e.preventDefault(); $("in-backlog").classList.remove("over"); const id = dragId; dragId = null; if (id) move(id, "backlog"); };
+$("in-backlog").ondrop = e => { e.preventDefault(); $("in-backlog").classList.remove("over"); const id = dragId; dragId = null; if (id) dropTicket(id, "backlog"); };
 
 // ----------------------------------------------------------------- archiving
 // The three dots on the Done heading. The menu itself is in the page, not the

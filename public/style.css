@@ -354,7 +354,17 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 .tick{position:relative;z-index:1;display:grid;place-items:center;width:44px;height:44px;margin:-12px -13px;cursor:pointer}
 .backlog tbody :is(button,input){scroll-margin-top:68px}
 .backlog tbody tr.on{background:var(--lane)}
-.keyed{display:flex}
+.keyed{display:flex;align-items:center}
+/* The same on the board, with the bar at the bottom of the screen */
+.card .tick{width:36px;height:36px;margin:-9px 0 -9px -9px}
+.card .tick input{width:16px;height:16px}
+.card.on{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+#picked{position:fixed;z-index:5;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:10px 10px 10px 16px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+#picked[hidden]{display:none}
+#pick-count{font-size:14px;font-weight:600;white-space:nowrap;margin-right:8px}
+#pick-to{width:200px}
+.picking{padding-bottom:72px}
+.pile{position:absolute;top:-100px;left:0;padding:8px 14px;background:var(--primary);color:var(--card);border-radius:6px;font-size:14px;font-weight:600}
 @media (min-width:761px) and (max-width:900px){.backlog :is(th,td){padding-inline:6px}.backlog .ntext{min-width:100px}.backlog .when{min-width:94px}}
 .tabnav [aria-current]{border-color:var(--primary);color:var(--fg);font-weight:600}
 .member a{color:var(--fg);padding:8px}
@@ -559,6 +569,11 @@ legend{padding:0;margin-bottom:5px}
   #board-view .row:has(>select[hidden]):has(>select:not([hidden])~select:not([hidden])) #board-settings{grid-column:1/-1}
   /* New ticket stays in thumb reach */
   #new{position:fixed;z-index:4;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));max-width:none;min-height:48px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+  /* The bar for ticked tickets takes the place of New ticket */
+  .picking #new{visibility:hidden}
+  #picked{left:16px;right:16px;transform:none;display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px}
+  #pick-count{order:-2}#pick-clear{order:-1}
+  #pick-to{width:auto;font-size:16px}
   #new:disabled{opacity:1;background:var(--lane);border-color:var(--line);color:var(--muted);box-shadow:none}
   .page:has(#board-view:not([hidden])) .site-foot{padding-bottom:calc(80px + env(safe-area-inset-bottom,0px))}
   .invite{grid-template-columns:minmax(0,1fr)}

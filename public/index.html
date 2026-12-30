@@ -196,6 +196,12 @@
       <a id="in-backlog" href="#/" draggable="false">Backlog <span id="in-count" class="count"></span></a>
     </nav>
     <main id="board" class="board"></main>
+    <div id="picked" role="group" aria-label="Selected tickets" hidden>
+      <strong id="pick-count" role="status"></strong>
+      <select id="pick-to" aria-label="Move the selected tickets to"></select>
+      <button type="button" class="primary" id="pick-go">Move</button>
+      <button type="button" id="pick-clear">Clear</button>
+    </div>
   </section>
 
   <!-- Your own settings -->

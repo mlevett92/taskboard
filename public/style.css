@@ -508,6 +508,11 @@ dialog p{margin:0}
 .tfoot{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 24px;background:var(--card);border-top:1px solid var(--line)}
 .tfoot .msg{flex:1}
 #cform .row{margin-top:8px}
+#names{list-style:none;margin:6px 0 0;padding:4px;max-height:212px;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+#names li{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 10px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
+#names [aria-selected=true]{background:var(--lane)}
+#names .avatar{flex:none;width:26px;height:26px}
+.at{font-weight:600}
 #cform:not(:focus-within):has(#ctext:placeholder-shown) .row{display:none}
 .fresh .tgrid{grid-template-columns:minmax(0,1fr)}
 .fresh .tmain{padding-bottom:16px}

@@ -363,7 +363,8 @@
         <p id="cmsg" class="msg" role="status" hidden></p>
         <ul id="clist" class="clist"></ul>
         <form id="cform">
-          <label><span class="sr">Add a comment</span><textarea id="ctext" rows="1" maxlength="2000" placeholder="Write a comment"></textarea></label>
+          <label><span class="sr">Add a comment</span><textarea id="ctext" rows="1" maxlength="2000" placeholder="Write a comment, or @ to mention" aria-autocomplete="list" aria-controls="names"></textarea></label>
+          <ul id="names" role="listbox" aria-label="Mention someone" hidden></ul>
           <div class="row end"><button id="cadd">Add comment</button></div>
         </form>
       </section>
@@ -567,7 +568,7 @@
     </div>
     <fieldset><legend class="field">Colour</legend><div id="colours" class="colours"></div></fieldset>
     <p class="hint">Everyone in your team can see your name, colour and picture.</p>
-    <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, or comments on one I'm involved in</span></label>
+    <label class="check"><input type="checkbox" id="pemail"> <span>Email me when someone gives me a ticket, mentions me, or comments on a ticket I'm involved in</span></label>
     <p id="pteams" class="hint" hidden></p>
     <p id="pmsg" class="msg" role="status" hidden></p>
     <div class="row end">

@@ -192,7 +192,7 @@
           row = { id: "f" + (++S.n), team_id: "team", uploaded_by: me(), uploader_name: S.members.find(m => m.user_id === me()).name, ready: false, created_at: now(), ...payload };
         } else if (table === "labels") row = { id: "l" + (++S.n), team_id: "team", colour: "grey", created_at: now(), ...payload };
         else if (table === "ticket_steps") row = { id: "s" + (++S.n), team_id: "team", done: false, created_at: now(), ...payload };
-        else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), ...payload };
+        else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), mentions: [], ...payload };
         else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), ticket_counter: 0, created_at: now(), updated_at: now() };
         else {
           const b = S.boards.find(b => b.id === payload.board_id);

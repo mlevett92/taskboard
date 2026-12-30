@@ -831,6 +831,19 @@ insert into tickets(board_id,title,assignee_id) values (current_setting('q.b')::
 reset role; select pg_temp.t('emails: nor are ticket emails sent, but the ticket is saved', not exists(select 1 from notifications) and exists(select 1 from tickets where title='quiet'));
 update email_log set created_at=now()-interval '25 hours'; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
 select pg_temp.t('emails: it starts again a day later', not pg_temp.fails($q$select add_invite('late@x.com')$q$));
+-- mentions
+reset role; delete from email_log; delete from notifications; update app_settings set emails_a_day=80; update team_members set email_me=true; set role authenticated;
+select set_config('n.k',(select id::text from tickets order by created_at desc, id limit 1),false), set_config('n.o',(select user_id::text from team_members where user_id<>auth.uid() order by user_id limit 1),false) \g /dev/null
+select pg_temp.t('mentions: there is a team-mate to mention', current_setting('n.o')<>'' and current_setting('n.k')<>'');
+reset role; select set_config('n.x',(select id::text from auth.users u where not exists(select 1 from team_members m where m.user_id=u.id and m.team_id=(select team_id from tickets where id=current_setting('n.k')::uuid)) order by id limit 1),false) \g /dev/null
+set role authenticated;
+insert into ticket_comments(ticket_id,body,mentions) values (current_setting('n.k')::uuid,'look here',array[current_setting('n.o'),current_setting('n.o'),current_setting('n.x'),auth.uid()::text]::uuid[]);
+select pg_temp.t('mentions: only people in the team, each once', (select cardinality(mentions)=2 and mentions @> array[current_setting('n.o')::uuid,auth.uid()] from ticket_comments where body='look here'));
+reset role; select pg_temp.t('mentions: one email, to them and nobody else, not two', (select count(*)=1 and bool_and(kind='mention') from notifications where user_id=current_setting('n.o')::uuid) and not exists(select 1 from notifications where user_id in (current_setting('n.x')::uuid,'11111111-1111-1111-1111-111111111111')));
+delete from notifications; update team_members set email_me=false where user_id=current_setting('n.o')::uuid; set role authenticated;
+insert into ticket_comments(ticket_id,body,mentions) values (current_setting('n.k')::uuid,'look again',array[current_setting('n.o')]::uuid[]);
+reset role; select pg_temp.t('mentions: not to someone with emails off', not exists(select 1 from notifications where user_id=current_setting('n.o')::uuid)); set role authenticated;
+select pg_temp.t('mentions: can''t be changed afterwards', pg_temp.fails($q$update ticket_comments set mentions='{}'$q$));
 reset role;
 set request.headers = ''; set request.jwt.claim.sub = '';
 select case when ok then 'PASS ' else 'FAIL ' end || name from r order by n;

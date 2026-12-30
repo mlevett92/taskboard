@@ -1,6 +1,6 @@
 // Sends the emails waiting for the caller's teams, through Resend. The database
 // decides who gets one (see queue_email in schema.sql). The website calls this
-// after someone assigns a ticket, comments, or hands over the team.
+// after someone assigns a ticket, comments, mentions someone, or hands over the team.
 import { esc, layout, para, ticketBox } from "../_shared/email.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
 
@@ -17,11 +17,14 @@ type Waiting = {
 function email(n: Waiting) {
   const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
   const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
+    : n.kind === "mention" ? `${n.actor_name} mentioned you on ${ticket}`
     : n.kind === "comment" ? `${n.actor_name} commented on ${ticket}`
     : `You now own ${n.teams.name} on Kanbarn`;
+  // What they did, to follow their name.
+  const did = n.kind === "assigned" ? "gave you a ticket" : n.kind === "mention" ? "mentioned you in a comment on a ticket" : "commented on a ticket";
   const lines = [`Hello ${n.team_members.name},`, ""];
   if (t) {
-    lines.push(n.kind === "assigned" ? `${n.actor_name} gave you a ticket on ${t.boards.name}:` : `${n.actor_name} commented on a ticket on ${t.boards.name}:`, "", ticket!);
+    lines.push(`${n.actor_name} ${did} on ${t.boards.name}:`, "", ticket!);
     if (n.body) lines.push("", n.body);
     lines.push("", `Open the ticket: ${siteUrl}/#/b/${t.board_id}/${t.num}`);
   } else {
@@ -33,8 +36,8 @@ function email(n: Waiting) {
   const who = `<strong>${esc(n.actor_name)}</strong>`, off = (words: string) => `<a href="${siteUrl}/#/account/profile" style="color:#55616f">${words}</a>`;
   const html = t
     ? layout({
-      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : "New comment", preview: n.body || ticket!,
-      body: para(n.kind === "assigned" ? `${who} gave you a ticket on ${esc(t.boards.name)}:` : `${who} commented on a ticket on ${esc(t.boards.name)}:`) + ticketBox(ticket!, n.body),
+      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned" : "New comment", preview: n.body || ticket!,
+      body: para(`${who} ${did} on ${esc(t.boards.name)}:`) + ticketBox(ticket!, n.body),
       button: "Open the ticket", url: `${siteUrl}/#/b/${t.board_id}/${t.num}`,
       foot: `Don't want these? ${off("Turn off emails about tickets and comments")}.`,
     })

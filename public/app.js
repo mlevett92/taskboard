@@ -1979,7 +1979,7 @@ function openEditor(t) {
   $("due").value = t && t.due_date || "";
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
-  $("clist").replaceChildren(); $("ctext").value = ""; say($("cmsg"), "");
+  $("clist").replaceChildren(); $("ctext").value = ""; mentioned.clear(); closeWho(); say($("cmsg"), "");
   if (t) loadComments();
   $("checklist").hidden = !t || !t.steps; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
@@ -2119,7 +2119,7 @@ async function saveTicket(title, archive) {
 // ----------------------------------------------------------------- comments
 async function loadComments() {
   const id = editing;
-  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at")
+  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions")
     .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
   if (editing !== id || !$("dlg").open) return;
   if (error) { offline(error); return say($("cmsg"), "The comments couldn't be loaded.", true); }
@@ -2130,7 +2130,7 @@ async function loadComments() {
     const p = members.find(m => m.user_id === c.author_id), name = p ? p.name : c.author_name || "Someone who left";
     const li = el("li"), said = el("div", "said"), top = el("div");
     top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at)));
-    said.append(top, el("p", null, c.body));
+    said.append(top, wordsWithNames(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
     li.append(avatar(p || { name, colour: "grey" }), said);
     if (c.author_id === session.user.id || access.is_owner) {
       const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " comment by " + name));
@@ -2149,14 +2149,81 @@ async function addComment() {
   const body = typed("ctext"), id = editing;
   if (!body || !id) return false;
   $("cadd").disabled = true; say($("cmsg"), "");
-  const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body });
+  const { error } = await sb.from("ticket_comments").insert({ ticket_id: id, body, mentions: mentionedIn(body) });
   $("cadd").disabled = false;
   if (error) { say($("cmsg"), offline(error) ? "Your comment wasn't added. Check your connection and try again." : "Your comment wasn't added. Please try again.", true); return false; }
-  $("ctext").value = ""; fit($("ctext"));
+  $("ctext").value = ""; fit($("ctext")); mentioned.clear(); closeWho();
   sendEmails(); loadComments();
   return true;
 }
 $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
+
+// Mentions: typing @ in a comment lists the team. The database drops anyone who isn't in
+// the team, and emails the rest.
+const mentioned = new Set();           // the people chosen from the list, to tell two with one name apart
+let whoShut = null;                    // an @ whose list was closed, or that has its name: { at, text }
+let whoAt = -1;                        // where the @ being typed is
+// Splits words around "@Name" for these people. Every second part is a name.
+function splitNames(body, people) {
+  const names = people.map(p => p.name).sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return [body];
+  const parts = [], find = new RegExp("(^|[^\\p{L}\\p{N}])(@(?:" + names.join("|") + "))(?![\\p{L}\\p{N}])", "giu");
+  let from = 0;
+  for (const m of body.matchAll(find)) { const at = m.index + m[1].length; parts.push(body.slice(from, at), m[2]); from = at + m[2].length; }
+  return [...parts, body.slice(from)];
+}
+function wordsWithNames(body, people) {
+  const p = el("p"); p.append(...splitNames(body, people).map((s, i) => i % 2 ? el("span", "at", s) : s)); return p;
+}
+function mentionedIn(body) {
+  const said = new Set(splitNames(body, members).filter((s, i) => i % 2).map(s => s.slice(1).toLowerCase()));
+  return members.filter(m => said.has(m.name.toLowerCase())
+    && (mentioned.has(m.user_id) || !members.some(o => mentioned.has(o.user_id) && o.name.toLowerCase() === m.name.toLowerCase()))).map(m => m.user_id);
+}
+function closeWho() { $("names").hidden = true; $("names").replaceChildren(); $("ctext").removeAttribute("aria-activedescendant"); }
+function markWho(i) {
+  const all = [...$("names").children], on = all[(i + all.length) % all.length];
+  all.forEach(li => li.setAttribute("aria-selected", li === on));
+  $("ctext").setAttribute("aria-activedescendant", on.id); on.scrollIntoView({ block: "nearest" });
+}
+function offerWho() {
+  const box = $("ctext"), before = box.value.slice(0, box.selectionStart), m = before.match(/(?:^|[^\p{L}\p{N}])@([^@\n]{0,60})$/u);
+  if (!m || box.selectionStart !== box.selectionEnd) return closeWho();
+  const q = m[1].toLowerCase(); whoAt = before.length - m[1].length - 1;
+  if (whoShut && whoShut.at === whoAt && box.value.startsWith(whoShut.text, whoAt)) return closeWho();
+  whoShut = null;
+  const fits = members.filter(p => p.user_id !== session.user.id && (" " + p.name.toLowerCase()).includes(" " + q));
+  if (!fits.length) return closeWho();
+  $("names").replaceChildren(...fits.map((p, i) => {
+    const li = el("li"); li.id = "names-" + i; li.setAttribute("role", "option"); li.append(avatar(p), el("span", null, p.name));
+    li.onclick = () => pickWho(p); li.onmousemove = () => { if (li.getAttribute("aria-selected") !== "true") markWho(i); };
+    return li;
+  }));
+  const opening = $("names").hidden;
+  $("names").hidden = false; if (opening) $("names").scrollIntoView({ block: "nearest" });
+  markWho(0);
+}
+function pickWho(p) {
+  const box = $("ctext"), name = "@" + p.name;
+  box.setRangeText(name + " ", whoAt, box.selectionStart, "end");
+  if (box.value.length > box.maxLength) box.value = box.value.slice(0, box.maxLength);
+  mentioned.add(p.user_id); whoShut = { at: whoAt, text: name };
+  closeWho(); fit(box); box.focus();
+}
+$("names").onmousedown = e => e.preventDefault();   // keeps the keyboard in the comment
+$("ctext").addEventListener("input", offerWho);
+$("ctext").addEventListener("click", offerWho);
+$("ctext").addEventListener("blur", closeWho);
+$("ctext").addEventListener("keydown", e => {
+  if ($("names").hidden || e.isComposing) return;
+  const all = [...$("names").children], i = all.findIndex(li => li.getAttribute("aria-selected") === "true");
+  if (e.key === "ArrowDown") markWho(i + 1);
+  else if (e.key === "ArrowUp") markWho(i - 1);
+  else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) all[i].click();
+  else if (e.key === "Escape") { whoShut = { at: whoAt, text: $("ctext").value.slice(whoAt, $("ctext").selectionStart) }; closeWho(); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
 
 // --------------------------------------------------------------- checklist
 // Steps are saved as soon as they're ticked, added or reworded, like comments. The

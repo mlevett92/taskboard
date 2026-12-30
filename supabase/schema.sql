@@ -142,7 +142,8 @@ create table public.ticket_comments (
   author_id   uuid default auth.uid() references auth.users on delete set null,
   author_name text not null default '',
   body        text not null check (char_length(trim(body)) between 1 and 2000),
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  mentions    uuid[] not null default '{}'  -- the people named with @ in it
 );
 create index ticket_comments_ticket_idx on public.ticket_comments (ticket_id, created_at);
 create index ticket_comments_team_idx on public.ticket_comments (team_id);
@@ -236,7 +237,7 @@ create table public.notifications (
   team_id    uuid not null references public.teams on delete cascade,
   user_id    uuid not null,  -- who to email
   ticket_id  uuid references public.tickets on delete cascade,
-  kind       text not null check (kind in ('assigned', 'comment', 'owner')),
+  kind       text not null check (kind in ('assigned', 'comment', 'mention', 'owner')),
   actor_name text not null,
   body       text not null default '',
   created_at timestamptz not null default now(),
@@ -595,6 +596,8 @@ begin
   perform 1 from teams where id = new.team_id for no key update;  -- one at a time, so the limit holds
   perform keep_room((select count(*) from ticket_comments where team_id = new.team_id), 10000, 'comments');
   select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid() and team_id = new.team_id;
+  -- Only people in the team can be mentioned, each once.
+  new.mentions := array(select m.user_id from team_members m where m.team_id = new.team_id and m.user_id = any(new.mentions) order by m.user_id);
   new.created_at := now();
   return new;
 end $$;
@@ -719,15 +722,16 @@ begin
   perform set_config('kanbarn.importing', '', true);
   return added;
 end $$;
--- A comment goes to whoever the ticket is for, whoever made it, and everyone
--- who has already commented on it.
+-- Anyone mentioned is told so. Otherwise a comment goes to whoever the ticket is for,
+-- whoever made it, and everyone who has already commented on it. Nobody gets both.
 create function public.comments_email() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform queue_email(
-    (select array[t.assignee_id, t.created_by] from tickets t where t.id = new.ticket_id)
-      || array(select c.author_id from ticket_comments c where c.ticket_id = new.ticket_id),
-    new.ticket_id, 'comment', new.body);
+  perform queue_email(new.mentions, new.ticket_id, 'mention', new.body);
+  perform queue_email(array(
+    select p from unnest((select array[t.assignee_id, t.created_by] from tickets t where t.id = new.ticket_id)
+      || array(select c.author_id from ticket_comments c where c.ticket_id = new.ticket_id)) p
+     where p <> all (new.mentions)), new.ticket_id, 'comment', new.body);
   return null;
 end $$;
 create trigger comments_email after insert on public.ticket_comments
@@ -1491,7 +1495,7 @@ grant update (name, colour, column_order) on public.boards to authenticated;
 grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids, column_id) on public.tickets to authenticated;
 grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids, column_id) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;
-grant insert (ticket_id, body) on public.ticket_comments to authenticated;
+grant insert (ticket_id, body, mentions) on public.ticket_comments to authenticated;
 grant select, delete on public.ticket_steps to authenticated;
 grant insert (ticket_id, body) on public.ticket_steps to authenticated;
 grant update (body, done) on public.ticket_steps to authenticated;

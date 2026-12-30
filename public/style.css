@@ -411,6 +411,7 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 .how{margin:0;padding-left:18px;display:grid;gap:6px}
 .setting p{margin:0;color:var(--muted)}
 .setting p a{color:var(--fg)}
+#donate{display:grid;gap:10px;justify-items:start}
 .setting .id{min-width:0;overflow-wrap:anywhere}
 .setting .id strong{display:block;font-weight:600}
 .setting .row:not(:has(>:not([hidden]))){display:none}

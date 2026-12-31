@@ -11,7 +11,7 @@ server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler); threading.T
 U = 'http://127.0.0.1:%d/' % server.server_port; SITE = 'https://kanbarn.com/'
 CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0])
 CFG = 'window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};'
-PAGES = ('', 'trello-alternative', 'move-from-jira', 'privacy', 'terms')
+PAGES = ('', 'trello-alternative', 'move-from-jira', 'contact', 'privacy', 'terms')
 SHOWN = '["boot","front-top","welcome","auth","site-foot"].filter(id=>document.getElementById(id).getClientRects().length).join()'
 results, errors = [], []
 def check(name, ok): results.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name)

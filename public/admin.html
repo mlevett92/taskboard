@@ -50,8 +50,10 @@
   <nav id="tabs" class="tabnav" aria-label="Site admin">
     <a href="#/teams" data-tab="teams">Teams</a>
     <a href="#/numbers" data-tab="numbers">Numbers</a>
+    <a href="#/messages" data-tab="messages">Messages</a>
     <a href="#/errors" data-tab="errors">Errors</a>
     <a href="#/activity" data-tab="activity">Activity</a>
+    <a href="#/settings" data-tab="settings">Settings</a>
   </nav>
   <section data-panel="teams" class="apanel" hidden>
     <form id="search-form" class="row" role="search">
@@ -67,6 +69,12 @@
     <div id="weeks"></div>
     <p class="hint">Weeks start on Monday, and the last 12 are shown. Sign-ups are accounts with a confirmed email address, including people who were invited. The other columns are about the teams started that week. A team is active when anyone in it changes something: just looking doesn't count. Deleted accounts and teams aren't counted.</p>
   </section>
+  <section data-panel="messages" class="apanel" hidden>
+    <p class="hint">Sent from the contact page, newest first. They're deleted after two years.</p>
+    <label class="check"><input type="checkbox" id="show-done"> <span>Show messages already dealt with</span></label>
+    <div id="messages"></div>
+    <div class="row"><button type="button" id="m-prev">Previous</button><button type="button" id="m-next">Next</button></div>
+  </section>
   <section data-panel="errors" class="apanel" hidden>
     <p class="hint">Problems people ran into, newest first. They're deleted 30 days after they last happened.</p>
     <label class="check"><input type="checkbox" id="show-fixed"> <span>Show fixed errors</span></label>
@@ -76,12 +84,21 @@
     <p class="hint">Changes made by site admins, newest first.</p>
     <div id="activity"></div>
   </section>
+  <section data-panel="settings" class="apanel" hidden>
+    <form id="topics-form" class="stack" novalidate>
+      <h2>Contact page</h2>
+      <label>Choices under "What's it about?"<textarea id="topics" rows="8" aria-describedby="topics-hint" disabled></textarea></label>
+      <p id="topics-hint" class="hint">Put each choice on its own line, in the order people should see them. You can have up to 20. Messages already sent keep the choice they were sent with.</p>
+      <p id="topics-msg" class="msg" role="status" hidden></p>
+      <div class="row"><button id="topics-save" class="primary" disabled>Save choices</button><a href="contact.html">See the contact page</a></div>
+    </form>
+  </section>
 </div>
 
 <dialog id="tdlg" aria-labelledby="t-name">
   <div class="stack">
     <strong id="t-name" tabindex="-1" autofocus></strong>
-    <dl id="t-facts"></dl>
+    <dl id="t-facts" class="facts"></dl>
     <div><h2>People</h2><ul id="t-people" class="alist"></ul></div>
     <form id="t-suspend" class="stack" novalidate>
       <p id="t-what" class="hint"></p>
@@ -89,6 +106,16 @@
       <p id="t-msg" class="msg" role="status" hidden></p>
       <div class="row end"><button id="t-go" class="danger first"></button><button type="button" id="t-close">Close</button></div>
     </form>
+  </div>
+</dialog>
+
+<dialog id="mdlg" aria-labelledby="m-name">
+  <div class="stack">
+    <strong id="m-name" tabindex="-1" autofocus></strong>
+    <dl id="m-facts" class="facts"></dl>
+    <p id="m-body"></p>
+    <p id="m-msg" class="msg" role="status" hidden></p>
+    <div class="row end"><button type="button" id="m-delete" class="danger first">Delete</button><button type="button" id="m-close">Close</button><button type="button" id="m-done"></button><a id="m-reply" class="btn primary">Reply by email</a></div>
   </div>
 </dialog>
 

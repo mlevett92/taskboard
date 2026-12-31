@@ -12,6 +12,11 @@
 .atable .hint{display:block}
 .atable .link{text-align:left;font-weight:500;min-height:0}
 .atable td:last-child:has(button){text-align:right}
+.atable .num{font-variant-numeric:tabular-nums}
+.totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0}
+.totals>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.totals dt{font-size:14px;color:var(--muted)}
+.totals dd{margin:0;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
 .mark{color:var(--danger);font-weight:600}
 .apanel .none{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin:0;color:var(--muted)}
 #qr{background:#fff;border-radius:8px;padding:8px;box-sizing:content-box;justify-self:center}
@@ -43,6 +48,8 @@
   .atable td[data-label]{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;white-space:normal}
   .atable td[data-label]::before{content:attr(data-label);color:var(--muted);font-size:14px}
   .atable td:last-child:has(button){text-align:left;margin-top:6px}
+  .atable td.num[data-label]{grid-template-columns:140px minmax(0,1fr)}
+  .totals{grid-template-columns:1fr 1fr}
   .top{gap:14px}
   .top .brand{white-space:nowrap}
   #signout{padding-inline:0}

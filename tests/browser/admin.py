@@ -36,6 +36,7 @@ def reset(**extra):
             ('A team with a long name that has to wrap on to another line somewhere', 'Bartholomew Featherstonehaugh', 'bartholomew.featherstonehaugh@long-company-name.example', 20, 48, 'team20', 'past_due', 8589934592)])]
     S['errors'] = [dict(id=f'e{i}', message=m, place=pl, page=pg, browser=br, times=t, people=p, first_seen=now(9), last_seen=now(i), fixed_at=None)
         for i, (m, pl, pg, br, t, p) in enumerate([("TypeError: Cannot read properties of undefined (reading 'title')", 'app.js:1204:18', 'board', 'Safari 18 on iPhone', 14, 5), ('500 XX000 Something broke', 'rest: POST tickets', 'board', 'Chrome 143 on Windows', 1, 0)])]
+    S['numbers'] = dict(signups=1234, teams=310, used=205, active_week=88, active_month=140, weeks=[dict(week=time.strftime('%Y-%m-%d', time.gmtime(time.time() - i * 7 * 86400)), signups=30 - i, teams=12 - i, used=9 if i else 0, week_on=6 if i > 1 else None, month_on=0 if i > 5 else None) for i in range(12)])
     S.update(extra)
 def user(): return dict(id='11111111-1111-1111-1111-111111111111', email='mike@example.com', aud='authenticated', user_metadata={}, app_metadata={}, factors=S['factors'])
 def login(aal):
@@ -91,6 +92,7 @@ def api(route):
     if name == 'admin_errors': return done(sorted(S['errors'], key=lambda e: e['fixed_at'] is not None))
     if name == 'admin_fix_error': next(e for e in S['errors'] if e['id'] == sent['report'])['fixed_at'] = now() if sent['fixed'] else None; return route.fulfill(status=204, headers=cors)
     if name == 'admin_activity': return done(S['log'])
+    if name == 'admin_numbers': return done(S['numbers'])
     if name == 'my_access': return done(dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user()['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=not S['suspended'], status=None, suspended=S['suspended'], site_admin=S['site_admin'], banned=S['banned'], free_for_life=S['free']))
     if name == 'my_boards': return done([dict(id=BOARD, name='Work', created_at=now(9), last_activity=now(1), total=0, backlog=0, todo=0, doing=0, review=0, done=0, can_edit=not S['suspended'], can_delete=True, colour='blue', archived=0, columns=[])])
     done([])
@@ -133,6 +135,11 @@ with sync_playwright() as p:
     page.click('#t-go'); said('#t-msg', 'Give a reason'); check('suspending needs a reason', S['teams'][0]['suspended_at'] is None)
     page.fill('#t-why', 'Sending spam'); page.click('#t-go'); said('#notice', 'Acme Design is suspended'); check('suspended teams are marked', 'Suspended' in page.inner_text('#teams'))
     page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); page.click('#t-go'); said('#notice', 'can make changes again'); check('a suspension can be lifted', S['teams'][0]['suspended_at'] is None)
+    page.click('[data-tab=numbers]'); page.wait_for_selector('#weeks tbody tr'); look('numbers'); row = lambda n: page.locator('#weeks tbody tr').nth(n).locator('td').all_inner_texts()[1:]
+    check('numbers: totals, and a row for each week', '1,234' in page.inner_text('#totals') and page.locator('#totals dt').count() == 5 and page.locator('#weeks tbody tr').count() == 12)
+    check('numbers: nought and too early to tell look different', row(0) == ['30', '12', '0', 'Too soon', 'Too soon'] and row(6) == ['24', '6', '9', '6', '0'])
+    S['numbers'] = dict(signups=0, teams=0, used=0, active_week=0, active_month=0, weeks=[]); page.reload(); said('#weeks', 'Nobody has signed up yet'); check('numbers: an empty site says so', True)
+    S['fail']['admin_numbers'] = (dict(code='PGRST202', message='missing'), 404); page.reload(); said('#notice', '029_numbers.sql'); check('numbers: says which script is missing', '012_admin' not in page.inner_text('#notice')); S['fail'].clear()
     page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); said('[data-tab=errors]', 'Errors (2)'); look('errors')
     page.click('#errors tbody button >> nth=0'); said('#notice', 'Marked as fixed'); check('a fixed error leaves the list', page.locator('#errors tbody tr').count() == 1 and page.inner_text('[data-tab=errors]') == 'Errors (1)')
     page.check('#show-fixed'); check('and can be shown again', page.locator('#errors tbody tr').count() == 2 and 'Reopen' in page.inner_text('#errors')); page.uncheck('#show-fixed')
@@ -141,7 +148,7 @@ with sync_playwright() as p:
     S['fail']['admin_teams'] = (dict(code='PGRST202', message='missing'), 404); page.click('[data-tab=teams]'); said('#notice', '012_admin.sql'); check('says if the database script is missing', True); S['fail'].clear()
     S['lapsed'] = True; page.click('[data-tab=errors]'); page.wait_for_selector('#code-form'); check('a lapsed second step asks for a code, not a new app', not page.is_visible('#enrol') and not page.is_visible('#app'))
     look('code'); code('123456'); page.wait_for_selector('#app:not([hidden])')
-    page.click('#signout'); page.wait_for_selector('#signin'); check('signing out clears the page', page.evaluate('document.querySelector("#teams").childElementCount+document.querySelector("#activity").childElementCount') == 0)
+    page.click('#signout'); page.wait_for_selector('#signin'); check('signing out clears the page', page.evaluate('document.querySelector("#teams").childElementCount+document.querySelector("#activity").childElementCount+document.querySelector("#weeks").childElementCount+document.querySelector("#totals").childElementCount') == 0)
 
     # the three dots next to a person
     reset(); page = opened(); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); code('123456'); page.wait_for_selector('#teams tbody tr')
@@ -174,7 +181,7 @@ with sync_playwright() as p:
 
     for name, ctx in (('phone', dict(viewport=dict(width=390, height=844))), ('phonedark', dict(viewport=dict(width=390, height=844), color_scheme='dark')), ('dark', dict(color_scheme='dark'))):
         reset(); page = opened(**ctx); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); look(name + '-setup'); code('123456'); page.wait_for_selector('#teams tbody tr'); look(name + '-teams')
-        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); menu('#t-people', 1); look(name + '-menu'); pick('delete'); look(name + '-delete'); page.click('#p-close'); page.click('#t-close'); menu('#teams', 1); look(name + '-ownermenu'); page.keyboard.press('Escape'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors')
+        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); menu('#t-people', 1); look(name + '-menu'); pick('delete'); look(name + '-delete'); page.click('#p-close'); page.click('#t-close'); menu('#teams', 1); look(name + '-ownermenu'); page.keyboard.press('Escape'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors'); page.click('[data-tab=numbers]'); page.wait_for_selector('#weeks tbody tr'); look(name + '-numbers')
 
     # the main website
     def main(path='#/login'):

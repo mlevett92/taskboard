@@ -1,7 +1,7 @@
 """Draws the pictures in public/pictures from the real app, with made-up work in it: the board,
-the Jira import, and the one shown when someone shares a link (share.png).
+the Trello and Jira imports, and the one shown when someone shares a link (share.png).
 Needs playwright, like e2e.py. Run it again when the app's look changes: python3 tests/browser/pictures.py"""
-import functools, http.server, os, threading
+import functools, http.server, json, os, threading
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..', 'public'); OUT = os.path.join(ROOT, 'pictures')
@@ -27,6 +27,10 @@ Fix the contact form,WEB-2,In Development,Website,Highest,Tom Reed,14/May/27 12:
 Write the news page,WEB-3,To Do,Website,Medium,Sam Cole,,,,Sprint 1,To Do
 Check the prices,WEB-4,Peer Review,Website,Medium,Priya Shah,,,,Sprint 1,In Progress
 '''
+TRELLO = {'name': 'Village hall', 'lists': [{'id': i, 'name': n, 'pos': p} for p, (i, n) in enumerate([('a', 'Ideas'), ('b', 'Doing'), ('c', 'Waiting'), ('d', 'Done')])],
+    'members': [{'id': 'p', 'fullName': 'Priya Shah'}, {'id': 't', 'fullName': 'Tom Reed'}, {'id': 's', 'fullName': 'Sam Cole'}],
+    'cards': [{'id': str(n), 'shortLink': 'abcd%d' % n, 'name': name, 'idList': to, 'pos': n, 'idMembers': who} for n, (name, to, who) in enumerate([('Paint the hall', 'a', ['p']), ('Summer fair', 'a', []), ('New chairs', 'b', ['t']), ('Fix the gate', 'b', ['p']), ('Fire check', 'c', ['s']), ('Book the band', 'd', ['t'])])],
+    'actions': [{'id': 'x%d' % n, 'type': 'commentCard', 'date': '2027-04-0%dT09:00:00Z' % (n + 1), 'memberCreator': {'fullName': 'Priya Shah'}, 'data': {'text': 'Done', 'card': {'id': str(n % 6)}}} for n in range(8)]}
 # The sharing picture, at the size sites ask for. Some, such as Slack, cut it to a square from the
 # middle, so the logo and words stay inside the middle 630px, with the homepage's example board behind.
 SHARE = '''body{overflow:hidden}#front-top,#site-foot,.front>section:not(.hero),.hero>:is(h1,p,.row){display:none!important}
@@ -50,8 +54,9 @@ with sync_playwright() as p:
     def enter(pg):
         pg.goto(U + '#/login'); pg.fill('#email', 'priya@x.com'); pg.fill('#password', 'password123'); pg.click('#auth-submit'); pg.wait_for_selector('#home:not([hidden])'); pg.wait_for_selector('.bcard')
     pg = page(1280, 720); enter(pg); pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card'); pg.mouse.move(5, 715); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/board.png')
-    pg = page(1120, 900); enter(pg); pg.click('#import-open'); pg.set_input_files('#jfile', [{'name': 'jira.csv', 'mimeType': 'text/csv', 'buffer': CSV.encode()}]); pg.wait_for_selector('#jgo'); pg.wait_for_timeout(300); pg.evaluate('document.activeElement.blur()')
-    pg.add_style_tag(content='#jdlg{border-radius:0!important;box-shadow:none!important}#jdlg::backdrop{background:#fff!important}')   # the page rounds the corners
-    pg.locator('#jdlg').screenshot(path=OUT + '/jira-import.png'); print('import window', pg.locator('#jdlg').bounding_box())
+    for name, data in (('jira', CSV), ('trello', json.dumps(TRELLO))):
+        pg = page(1120, 1200); enter(pg); pg.click('#import-open'); pg.set_input_files('#jfile', [{'name': name, 'mimeType': 'text/plain', 'buffer': data.encode()}]); pg.wait_for_selector('#jgo'); pg.wait_for_timeout(300); pg.evaluate('document.activeElement.blur()')
+        pg.add_style_tag(content='#jdlg{border-radius:0!important;box-shadow:none!important}#jdlg::backdrop{background:#fff!important}')   # the page rounds the corners
+        pg.locator('#jdlg').screenshot(path=OUT + '/%s-import.png' % name); print(name, 'import window', pg.locator('#jdlg').bounding_box())
     pg = page(1200, 630); pg.goto(U); pg.wait_for_selector('#welcome:visible'); pg.add_style_tag(content=SHARE); pg.evaluate(WORDS); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/share.png')
     browser.close()

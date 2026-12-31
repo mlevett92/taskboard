@@ -1,0 +1,23 @@
+# Kanbarn
+
+> Kanbarn is a free kanban board for small teams, used in a web browser. Each job is a ticket that moves along a board until it's done.
+
+Facts, correct on 31 December 2026:
+
+- Price: free. There are no paid plans or adverts, and donations are optional.
+- Limits for each team: 20 people, 50 boards, 5,000 tickets and 100 MB for files, with files up to 10 MB each.
+- Features: boards with your own columns, a backlog and a calendar for each board, checklists, labels, priorities, due dates, comments with mentions, files, private boards, search across every board, email reminders and Slack updates.
+- Imports: boards from Trello (JSON) and work from Jira (CSV), up to 2,000 at a time, with comments. Attached files don't come across.
+- What it doesn't have: phone apps, offline use, automation, add-ons other than Slack, public boards, sprints, timelines or reports.
+- It works in a phone's browser and can be added to the home screen.
+- Kanbarn isn't connected with Atlassian, which owns Trello and Jira.
+
+## Pages
+
+- [Homepage](https://kanbarn.com/): what Kanbarn does, and common questions
+- [A free Trello alternative](https://kanbarn.com/trello-alternative): Kanbarn and Trello's free plan side by side, and when Trello is the better choice
+- [How to import a Trello board](https://kanbarn.com/move-from-trello): the steps, what comes across and what doesn't
+- [How to move from Jira](https://kanbarn.com/move-from-jira): the steps, what comes across and what doesn't
+- [Contact](https://kanbarn.com/contact): the contact form and support address
+- [Privacy policy](https://kanbarn.com/privacy): what is stored, where and for how long
+- [Terms](https://kanbarn.com/terms): the terms of use

@@ -11,7 +11,8 @@ server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler); threading.T
 U = 'http://127.0.0.1:%d/' % server.server_port; SITE = 'https://kanbarn.com/'
 CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', [l.split(':', 1)[1].strip() for l in open(ROOT + '/_headers') if 'Content-Security-Policy' in l][0])
 CFG = 'window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};'
-PAGES = ('', 'trello-alternative', 'move-from-jira', 'contact', 'privacy', 'terms')
+PAGES = ('', 'trello-alternative', 'move-from-trello', 'move-from-jira', 'contact', 'privacy', 'terms')
+GUIDES = PAGES[1:4]
 SHOWN = '["boot","front-top","welcome","auth","site-foot"].filter(id=>document.getElementById(id).getClientRects().length).join()'
 results, errors = [], []
 def check(name, ok): results.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name)
@@ -56,8 +57,10 @@ with sync_playwright() as p:
         seen[title] = desc[0]
         local = [h.split('#')[0] for h in get('a[href]', 'href') if not re.match(r'(https?|mailto):|#', h)]
         check(f'{shown}: every link and picture is there', all(os.path.exists(os.path.join(ROOT, h if h != './' else 'index.html')) for h in local) and pg.evaluate('[...document.images].every(i=>i.naturalWidth===Number(i.getAttribute("width"))&&i.naturalHeight===Number(i.getAttribute("height"))&&i.alt)'))
-        if name in ('trello-alternative', 'move-from-jira'):
+        if name in GUIDES:
             check(f'{shown}: one main heading', pg.locator('h1').count() == 1)
+            about = json.loads(pg.evaluate('document.querySelector("script[type=\'application/ld+json\']").textContent'))['@graph']
+            check(f'{shown}: its hidden summary matches the page', about[0]['headline'] == pg.inner_text('h1') and about[0]['description'] == desc[0] and about[0]['mainEntityOfPage'] == SITE + name == about[1]['itemListElement'][-1]['item'])
             pg.click('.free a'); pg.wait_for_selector('#up-name:visible'); check(f'{shown}: its button opens the sign up form', True)
     check('no two pages share a title or description', len(seen) == len(set(seen.values())) == len(PAGES))
     app = json.loads(start().evaluate('document.querySelector("script[type=\'application/ld+json\']").textContent'))
@@ -65,8 +68,14 @@ with sync_playwright() as p:
     found = re.findall(r'<loc>(.*?)</loc>', open(ROOT + '/sitemap.xml').read())
     check('the sitemap lists every public page, and robots.txt says where it is', found == [SITE + n for n in PAGES] and f'Sitemap: {SITE}sitemap.xml' in open(ROOT + '/robots.txt').read())
 
+    # llms.txt says the same things in plain text, for AI assistants
+    told = open(ROOT + '/llms.txt').read(); pg = start(); words = re.sub(r'\s+', ' ', pg.inner_text('#welcome'))
+    check('llms.txt links to every public page', re.findall(r'\]\((.*?)\)', told) and set(re.findall(r'\]\((.*?)\)', told)) == {SITE + n for n in PAGES})
+    check('and gives the same limits as the homepage', all(w in told and w in words for w in ('20 people', '50 boards', '5,000 tickets', '100 MB')))
+    check('the homepage links to every guide', all(pg.locator(f'.guides a[href="{g}.html"]').count() == 1 for g in GUIDES))
+
     # Looks
-    for name in PAGES[:3]:
+    for name in PAGES[:4]:
         for w, dark in ((1280, False), (768, False), (390, True), (320, False)):
             pg = start(name and name + '.html', viewport={'width': w, 'height': 844}, color_scheme='dark' if dark else 'light', reduced_motion='reduce'); pg.wait_for_timeout(100)
             check(f'{name or "homepage"} fits {w}px', pg.evaluate('document.documentElement.scrollWidth<=innerWidth')); pg.screenshot(path=f'shot-pages-{name or "home"}-{w}.png', full_page=True)

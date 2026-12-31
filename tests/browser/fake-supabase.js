@@ -50,7 +50,9 @@
   const live = () => S.sub && ["active", "trialing", "past_due"].includes(S.sub.status);
   const plan = () => S.plans.find(p => p.id === (!S.billing ? "team20" : live() ? S.sub.plan : "free"));
   const oldest = () => [...S.boards].sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
-  const canEdit = id => inTeam() && (plan().id !== "free" || (owner() && oldest().id === id));
+  // A board with private_to set is only there for that person.
+  const seen = b => !b.private_to || b.private_to === me(), seenId = id => S.boards.some(b => b.id === id && seen(b));
+  const canEdit = id => inTeam() && seenId(id) && (plan().id !== "free" || (owner() && oldest().id === id));
   const canAdd = () => inTeam() && (plan().id !== "free" || owner()) && S.boards.length < plan().boards;
   const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
   // Live updates: every change tells the open page, as Supabase would. Tests that
@@ -97,11 +99,11 @@
   S.ping = () => setTimeout(() => S.channels.forEach(cb => cb({ new: {} })), 5);
   const rpcs = {
     my_access: () => !inTeam() ? ok({ billing_enabled: S.billing, team_id: null, is_owner: false, can_add_board: false }) : ok({ billing_enabled: S.billing, team_id: S.id, team_name: S.team.name, teams: everyTeam().filter(mineOf).map(t => ({ id: t.id, name: t.team.name, is_owner: t.team.owner === me() })).sort((a, b) => a.name.localeCompare(b.name)), owner_id: S.team.owner, people_at: "p" + S.peopleAt,
-      is_owner: owner(), slack: !!(S.slack && S.slack.connected), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
+      is_owner: owner(), slack: !!(S.slack && S.slack.connected), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), others_private: owner() ? S.boards.filter(b => !seen(b)).length : 0, cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
     my_boards: () => ok(inTeam() ? myBoards() : []),
     my_invites: () => ok(everyTeam().flatMap(t => (t.invites || []).filter(i => S.session && i.email === S.session.user.email).map(i => ({ id: i.id, team_name: t.team.name, invited_by: t.members.find(m => m.user_id === t.team.owner).name })))),
     decline_invite: a => { everyTeam().forEach(t => { t.invites = (t.invites || []).filter(i => i.id !== a.invite); }); return ok(null); },
-    board_team: a => ok((everyTeam().filter(mineOf).find(t => (t.boards || []).some(b => b.id === a.board)) || { id: null }).id),
+    board_team: a => ok((everyTeam().filter(mineOf).find(t => (t.boards || []).some(b => b.id === a.board && seen(b))) || { id: null }).id),
     create_team: a => {
       if (inTeam()) {
         const own = everyTeam().filter(t => t.team.owner === me());
@@ -152,15 +154,16 @@
       S.tickets.push(row); S.steps.filter(s => s.ticket_id === t.id).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: false, created_at: now() })); S.stamp(); S.ping(); return ok(row.id);
     },
     delete_board: a => {
-      const b = S.boards.find(x => x.id === a.board); if (!b || !(owner() || b.created_by === me())) return no("That board has already been deleted, or it isn't yours to delete.");
+      const b = S.boards.find(x => x.id === a.board); if (!b || !(b.private_to ? seen(b) : owner() || b.created_by === me())) return no("That board has already been deleted, or it isn't yours to delete.");
       S.boards = S.boards.filter(x => x !== b); S.bin.unshift({ ...b, tickets: S.tickets.filter(t => t.board_id === b.id), at: now(), by: S.members.find(m => m.user_id === me()).name }); S.tickets = S.tickets.filter(t => t.board_id !== b.id); return ok(null);
     },
-    my_bin: () => ok(inTeam() ? S.bin.filter(b => owner() || b.created_by === me()).map(b => ({ id: b.id, name: b.name, colour: b.colour, tickets: b.tickets.length, deleted_at: b.at, deleted_by: b.by, ends_at: new Date(Date.parse(b.at) + 30 * 864e5).toISOString() })) : []),
+    share_board: a => { const b = S.boards.find(x => x.id === a.board && x.private_to === me()); if (!b) return no("That board can't be shared."); b.private_to = null; S.ping(); return ok(null); },
+    my_bin: () => ok(inTeam() ? S.bin.filter(b => b.private_to ? seen(b) : owner() || b.created_by === me()).map(b => ({ id: b.id, name: b.name, colour: b.colour, tickets: b.tickets.length, deleted_at: b.at, deleted_by: b.by, ends_at: new Date(Date.parse(b.at) + 30 * 864e5).toISOString(), private: !!b.private_to })) : []),
     restore_board: a => {
       if (!canAdd()) return no("Your team's plan doesn't have room for another board.");
       const { tickets, at, by, ...b } = S.bin.find(x => x.id === a.board); S.bin = S.bin.filter(x => x.id !== a.board); S.boards.push(b); S.tickets.push(...tickets); return ok(null);
     },
-    purge_board: a => { if (!owner()) return no("Only the team owner can do that."); S.bin = S.bin.filter(x => x.id !== a.board); return ok(null); },
+    purge_board: a => { if (!owner() && !S.bin.some(b => b.id === a.board && b.private_to === me())) return no("Only the team owner can do that."); S.bin = S.bin.filter(x => x.id !== a.board); return ok(null); },
     // Slack: tests put { connected, channel, workspace, problem, settings_url, assigned... } in __fake.slack.
     my_slack: () => ok(!S.slack || !inTeam() ? { connected: false } : owner() ? { ...S.slack } : { connected: S.slack.connected, channel: S.slack.channel, workspace: S.slack.workspace }),
     set_slack: a => { if (!owner()) return no("Only the team owner can do that."); if (S.noSlack) return no("Slack isn't connected any more."); Object.assign(S.slack, a); S.calls.push(["set_slack", a]); return ok(null); },
@@ -219,6 +222,9 @@
       }
       if (table === "tickets" && payload && payload.column_id && !S.columns.some(c => c.id === payload.column_id)) return no("That column isn't on this board.");
       if (table === "tickets" && payload && payload.label_ids && payload.label_ids.length > 5) return no("A ticket can have up to 5 labels.");
+      if (op === "select" && table === "boards") tests.push(seen);
+      if (op === "select" && table === "tickets") tests.push(r => seenId(r.board_id));
+      if (table === "tickets" && payload && payload.assignee_id) { const t = op === "insert" ? payload : S.tickets.find(x => x.id === filt[1]), b = t && S.boards.find(x => x.id === t.board_id); if (b && b.private_to && b.private_to !== payload.assignee_id) return no("Nobody else can see this board, so its tickets can only be given to you."); }
       if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(table === "boards" && { column_order: r.column_order || [], board_columns: S.columns.filter(c => c.board_id === r.id).map(c => ({ ...c })) }), ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
       if (table === "ticket_steps" && op === "insert" && S.steps.filter(s => s.ticket_id === payload.ticket_id).length >= 50) return no("A checklist can have up to 50 steps.");
       S.ping();
@@ -230,7 +236,7 @@
         } else if (table === "labels") row = { id: "l" + (++S.n), team_id: "team", colour: "grey", created_at: now(), ...payload };
         else if (table === "ticket_steps") row = { id: "s" + (++S.n), team_id: "team", done: false, created_at: now(), ...payload };
         else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), mentions: [], ...payload };
-        else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), ticket_counter: 0, created_at: now(), updated_at: now() };
+        else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), private_to: payload.private_to || null, ticket_counter: 0, created_at: now(), updated_at: now() };
         else {
           const b = S.boards.find(b => b.id === payload.board_id);
           if (!b) return { data: null, error: err("Board not found") };
@@ -261,11 +267,11 @@
     return q;
   }
   function myBoards() {
-    return S.boards.map(b => {
+    return S.boards.filter(seen).map(b => {
       const ts = S.tickets.filter(t => t.board_id === b.id && !t.archived), c = s => ts.filter(t => t.status === s).length;
       const last = [b.updated_at, ...ts.map(t => t.updated_at)].sort().pop();
       return { id: b.id, name: b.name, created_at: b.created_at, last_activity: last, total: ts.length,
-        backlog: c("backlog"), todo: c("todo"), doing: c("doing"), review: c("review"), done: c("done"), can_edit: canEdit(b.id), can_delete: owner() || b.created_by === me(), colour: b.colour, archived: S.tickets.filter(t => t.board_id === b.id && t.archived).length,
+        backlog: c("backlog"), todo: c("todo"), doing: c("doing"), review: c("review"), done: c("done"), can_edit: canEdit(b.id), can_delete: owner() || !!b.private_to || b.created_by === me(), private: !!b.private_to, colour: b.colour, archived: S.tickets.filter(t => t.board_id === b.id && t.archived).length,
         columns: inOrder(b).map(c => ({ name: c.name, colour: c.colour, tickets: ts.filter(t => t.column_id === c.id).length })).filter(c => c.tickets) };
     }).sort((a, b) => b.last_activity.localeCompare(a.last_activity));
   }

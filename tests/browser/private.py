@@ -36,13 +36,13 @@ with sync_playwright() as p:
         pg.fill('#email', who); pg.fill('#password', 'password123'); pg.click('#auth-submit')
         if not hash: pg.wait_for_selector('.bcard:visible')
         return pg
-    names = lambda pg, box: pg.locator(box + ' .bcard h2').all_inner_texts()
+    names = lambda pg, box: pg.locator(box + ' .bcard h3').all_inner_texts()
     wide = lambda pg: pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
 
     # The owner, with someone else's private board in the team
     pg = start('a@x.com')
     check('the page and its link are called Boards', pg.inner_text('#home-title') == 'Boards' and pg.inner_text('#boards-link') == 'Boards')
-    check('owner: no private boards, so no headings', names(pg, '#boards') == ['M'] and not pg.is_visible('#shared-title') and not pg.is_visible('#own-title') and not pg.is_visible('#side-own-title'))
+    check('owner: no private boards, so only the team lane', names(pg, '#boards') == ['M'] and pg.inner_text('#shared-count') == '1' and not pg.is_visible('#own-title') and not pg.is_visible('#side-own-title'))
     check('owner: told there is one, not what it is', "have 1 private board. You can't open it, but it counts towards your team's 50 boards" in pg.inner_text('#others-private') and 'Plans' not in pg.inner_text('body') and 'rise' not in pg.inner_text('body'))
     pg.evaluate('location.hash="#/b/%sbb"' % ID); until(pg, 'document.querySelector("#notice").textContent.includes("private to someone else")')
     check('owner: a link to it goes nowhere', pg.is_visible('#home'))
@@ -58,9 +58,10 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+A'); pg.keyboard.press('Backspace'); pg.click('#tclose')
     if pg.is_visible('#sure'): pg.click('#sure-go')
     pg.click('#boards-link'); pg.wait_for_selector('#own-boards .bcard:visible')
-    check('two groups on the page', names(pg, '#boards') == ['M'] and names(pg, '#own-boards') == ['My ideas'] and pg.inner_text('#shared-title') == 'Team boards' and pg.inner_text('#own-title') == 'Private to you')
+    check('two groups on the page', names(pg, '#boards') == ['M'] and names(pg, '#own-boards') == ['My ideas'] and pg.inner_text('#shared-title .name') == 'Team boards' and pg.inner_text('#own-title .name') == 'Private to you' and pg.inner_text('#own-count') == '1')
     check('two groups down the side', pg.locator('#side-list a').all_inner_texts() == ['M'] and pg.locator('#side-own a').all_inner_texts() == ['My ideas'] and pg.inner_text('#side-own-title') == 'Private to you')
-    pg.screenshot(path='shot-private-home.png')
+    pg.click('#add-own'); check('the plus on the private lane starts a private one', pg.is_checked('input[name=bwho][value=me]')); pg.click('#bcancel'); pg.click('#add-shared'); check('and on the team lane, a shared one', pg.is_checked('input[name=bwho][value=team]')); pg.click('#bcancel')
+    pg.wait_for_timeout(300); pg.screenshot(path='shot-private-home.png')
 
     # Sharing it
     pg.click('#side-own a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); check('settings: offers to share it, not to choose again', pg.is_visible('#bshare') and not pg.is_visible('#bwho') and "can't be undone" in pg.inner_text('#bshare-hint'))
@@ -81,15 +82,15 @@ with sync_playwright() as p:
     pg.click('#jgo'); until(pg, '__fake.tickets.length==4'); check('import: the names are kept', pg.evaluate('__fake.tickets.filter(t=>t.title=="One"||t.title=="Two").map(t=>t.assignee+t.assignee_id).sort().join()') == 'Annnull,Zednull' and pg.evaluate('__fake.expected.length') == 0)
     pg.wait_for_selector('.card'); pg.click('#board-settings'); pg.click('#bdel'); pg.click('#bdel'); pg.wait_for_selector('#home:visible'); until(pg, '!document.querySelector("#side-bin").hidden')
     check('deleting it puts it in their bin', not pg.is_visible('#own-title')); pg.click('#side-bin'); pg.click('#rlist button >> text=Put back'); until(pg, 'document.querySelectorAll("#own-boards .bcard").length==1'); check('and it comes back private', names(pg, '#own-boards') == ['Plans'])
-    pg.click('#rclose'); pg.click('#own-boards h2 a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); pg.click('#bdel'); pg.click('#bdel'); until(pg, '!document.querySelector("#side-bin").hidden'); pg.click('#side-bin')
+    pg.click('#rclose'); pg.click('#own-boards h3 a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); pg.click('#bdel'); pg.click('#bdel'); until(pg, '!document.querySelector("#side-bin").hidden'); pg.click('#side-bin')
     pg.click('#rlist .danger'); pg.click('#rlist .danger'); until(pg, '__fake.bin.length==0'); check('its maker can delete it for good', len(names(pg, '#own-boards')) == 0)
 
     # Every size, light and dark
     for w, dark in ((320, False), (390, True), (768, False), (1500, True)):
-        pg = start('b@x.com', viewport={'width': w, 'height': 800}, color_scheme='dark' if dark else 'light'); ok = wide(pg); pg.screenshot(path='shot-private-home-%d.png' % w)
+        pg = start('b@x.com', viewport={'width': w, 'height': 800}, color_scheme='dark' if dark else 'light'); ok = wide(pg); pg.wait_for_timeout(300); pg.screenshot(path='shot-private-home-%d.png' % w)
         pg.evaluate('__fake.team.name="The Extraordinarily Long Team Name Company of Greater Manchester";__fake.ping()'); pg.wait_for_timeout(500)
         pg.click('#new-board'); pg.check('input[name=bwho][value=me]'); ok = ok and wide(pg) and pg.evaluate('(d=>d.scrollWidth<=d.clientWidth)(document.querySelector("#bdlg"))'); pg.screenshot(path='shot-private-new-%d.png' % w); pg.click('#bcancel')
-        pg.click('#own-boards h2 a'); pg.wait_for_selector('.card'); ok = ok and wide(pg) and pg.is_visible('#board-private') and pg.evaluate('document.querySelector("#board-name").offsetHeight<45'); pg.wait_for_timeout(250); pg.screenshot(path='shot-private-board-%d.png' % w); check('fits at %d wide' % w, ok)
+        pg.click('#own-boards h3 a'); pg.wait_for_selector('.card'); ok = ok and wide(pg) and pg.is_visible('#board-private') and pg.evaluate('document.querySelector("#board-name").offsetHeight<45'); pg.wait_for_timeout(250); pg.screenshot(path='shot-private-board-%d.png' % w); check('fits at %d wide' % w, ok)
     browser.close()
 
 check('no errors on the page', not errors)

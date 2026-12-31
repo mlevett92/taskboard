@@ -247,12 +247,14 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .col.left,.col.right{position:relative}
 .col.left::before,.col.right::before{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--primary)}
 .col.left::before{left:-10px}.col.right::before{right:-10px}
-.col>.ctop{background:var(--card);border-radius:10px;box-shadow:var(--lift);padding:4px 4px 4px 10px;min-height:40px;gap:2px}
-.col h2{font-size:14px;display:flex;align-items:center;gap:7px;min-width:0}
+:is(.col,.lane)>.ctop{background:var(--card);border-radius:10px;box-shadow:var(--lift);padding:4px 4px 4px 10px;min-height:40px;gap:2px}
+:is(.col,.lane) h2{font-size:14px;display:flex;align-items:center;gap:7px;min-width:0}
 /* A long name wraps, so it never pushes the count under the buttons */
-.col h2 .name{min-width:0;overflow-wrap:anywhere}
+:is(.col,.lane) h2 .name{min-width:0;overflow-wrap:anywhere}
 .col h2::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/9px no-repeat}
-.col h2 .count{flex:none;font-size:12px;font-weight:500;line-height:18px;padding:0 6px;border-radius:6px;background:var(--lane);color:var(--muted);white-space:nowrap}
+.lane h2::before{content:"";flex:none;width:18px;height:18px;background:var(--primary);mask:var(--icon) center/contain no-repeat;-webkit-mask:var(--icon) center/contain no-repeat}
+.lane .shared{--icon:url("people.svg")}.lane .own{--icon:url("lock.svg")}
+:is(.col,.lane) h2 .count{flex:none;font-size:12px;font-weight:500;line-height:18px;padding:0 6px;border-radius:6px;background:var(--lane);color:var(--muted);white-space:nowrap}
 .col h2 .count::after{content:attr(data-word);white-space:pre}
 @container (max-width:275px){.col h2 .count::after{content:none}}
 .add{flex:none;width:26px;height:32px;min-height:0;padding:0;background:none;border-color:transparent;display:grid;place-items:center}
@@ -268,7 +270,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .menu button{display:block;width:100%;text-align:left;background:none;border-color:transparent;font-weight:400}
 .empty{color:var(--muted);margin:0;padding:4px}
 .card{background:var(--card);border:1px solid transparent;border-radius:12px;box-shadow:var(--lift);padding:12px 14px 0;display:flex;flex-direction:column;gap:6px;flex:none}
-@media (prefers-color-scheme:dark){.card,.col>.ctop{border:1px solid var(--line)}}
+@media (prefers-color-scheme:dark){.card,:is(.col,.lane)>.ctop{border:1px solid var(--line)}}
 .card[draggable="true"]{cursor:grab}
 .meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
@@ -338,32 +340,37 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .groupby .steps label{flex:0 0 auto;padding:0 12px}
 
 /* Homepage */
-.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px;padding:0 var(--gutter) 24px}
-.bcard{position:relative;display:grid;gap:16px;align-content:start;background:var(--card);border:1px solid var(--line);box-shadow:var(--lift);border-radius:12px;padding:18px;color:var(--fg);text-decoration:none;min-width:0}
-.group{margin:0;padding:0 var(--gutter) 12px;overflow-wrap:anywhere}
-h2.group{font-size:16px}
-#others-private{padding-bottom:24px}
+/* Lanes and cards that match a board's columns and tickets */
+.lane{background:var(--lane);border-radius:14px;padding:10px;margin:0 var(--gutter) 16px;display:grid;gap:10px;min-width:0}
+.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px}
+.boards:empty{display:none}
+.bcard{position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid transparent;box-shadow:var(--lift);border-radius:12px;padding:12px 14px 0;color:var(--fg);min-width:0}
+@media (prefers-color-scheme:dark){.bcard{border-color:var(--line)}}
+@media (min-width:601px){#home .page-head>.row{justify-content:flex-end}}
+#others-private{margin:0;padding:0 var(--gutter) 24px;overflow-wrap:anywhere}
 #bwho .steps label{flex:1 1 auto;min-width:0;padding:7px 12px;text-align:center;overflow-wrap:anywhere}
 #bwho .hint,#bshare-row .hint{margin:6px 0 0}
 /* A padlock before the words */
 .lock::before{content:"";flex:none;display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("lock.svg") center/contain no-repeat;-webkit-mask:url("lock.svg") center/contain no-repeat}
 #board-private{flex:none;font-size:14px;color:var(--muted);white-space:nowrap}
 @media (max-width:600px){#board-private span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#board-private::before{margin:0}}   /* only the padlock */
-.strip{height:6px;border-radius:11px 11px 0 0;margin:-18px -18px -4px}
 .bcard:hover{border-color:var(--field)}
-.bcard h2 a{color:inherit;text-decoration:none}
-.bcard h2 a::after{content:"";position:absolute;inset:0;border-radius:8px}
-.bcard h2 a:focus-visible{outline:0}
-.bcard h2 a:focus-visible::after{outline:2px solid var(--primary);outline-offset:2px}
-.bcard h2 a:hover{text-decoration:underline}
-.bcard h2{font-size:17px;overflow-wrap:anywhere}
+.bcard h3 a{color:inherit;text-decoration:none}
+.bcard h3 a::after{content:"";position:absolute;inset:0;border-radius:12px}
+.bcard h3 a:focus-visible{outline:0}
+.bcard h3 a:focus-visible::after{outline:2px solid var(--primary);outline-offset:2px}
+.bcard h3 a:hover{text-decoration:underline}
+.bcard h3{display:flex;gap:9px;margin:0;font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.bcard h3 i{flex:none;width:12px;height:12px;margin-top:5px;border-radius:4px}
+.bcard h3 a{min-width:0}
 .bcard p{margin:0}
-.binfo{display:grid;gap:6px;min-width:0}
+.binfo{display:grid;gap:4px;min-width:0;padding-bottom:12px}
 .bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--lane);margin:4px 0}
 .seg{min-width:4px}
 .seg,#sdot,#collist i{background:var(--dot)}
-.now{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:14px;font-size:14px;color:var(--muted);min-width:0}
-.now button{position:relative;z-index:1;justify-self:start}
+.now{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin-top:auto;padding:8px 0;min-height:49px;font-size:13px;color:var(--muted);min-width:0}
+.now button{position:relative;z-index:1;min-height:32px;padding:2px 10px;font-size:13px}
+@media (max-width:600px){.now button{min-height:44px}.lane .add{width:44px;height:44px;margin:-4px}}
 #ndlg{width:min(860px,calc(100% - 32px))}
 .tlist{width:100%;border-collapse:collapse;text-align:left}
 .tlist th{font-size:13px;font-weight:600;color:var(--muted);padding:0 12px 8px;white-space:nowrap}
@@ -463,8 +470,8 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 #board.mine{max-width:none}
 #board-view .page-head{justify-content:flex-start;align-items:center;padding-bottom:12px}
 #board-view .page-head>.row{margin-left:auto}
-#new::before{content:"+";font-size:19px;line-height:1;margin-right:8px}
-#new{display:inline-flex;align-items:center;justify-content:center;line-height:1.2}
+:is(#new,#new-board)::before{content:"+";font-size:19px;line-height:1;margin-right:8px}
+:is(#new,#new-board){display:inline-flex;align-items:center;justify-content:center;line-height:1.2}
 /* Wide screens: the header goes down the side, and the page sits on a white sheet */
 .side-only{display:none}
 @media (min-width:1000px){
@@ -497,11 +504,11 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
   #side-bin:enabled:hover{background:var(--card)}
   #account-link{margin-top:auto!important}
   .sided .back{display:none}
-  #board-view .page-head{margin:0 var(--gutter) 16px;padding:14px 0 0;border-bottom:1px solid var(--line);gap:12px 28px}
-  #board-view .page-head>*{padding-bottom:12px}
+  :is(#board-view,#home) .page-head{margin:0 var(--gutter) 16px;padding:14px 0 0;border-bottom:1px solid var(--line);gap:12px 28px}
+  :is(#board-view,#home) .page-head>*{padding-bottom:12px}
   #board-view #views{padding:0}
   #views a{padding:14px 12px;margin-bottom:-1px}
-  .sided :is(#home,#mine,#account) .page-head{padding-top:24px}
+  .sided :is(#mine,#account) .page-head{padding-top:24px}
 }
 /* Wide enough that an ordinary name isn't split */
 @media (min-width:761px){.backlog .whose{min-width:140px}}

@@ -106,14 +106,14 @@ with sync_playwright() as p:
     pg.click('#new-board'); pg.fill('#bname','Nope'); pg.click('#bsave'); pg.wait_for_timeout(250)
     check('network error on save says check your connection', 'Check your connection' in pg.inner_text('#notice'))
     pg.evaluate('__fake.fail={code:"PGRST202",message:"Could not find the function public.my_boards"}')
-    pg.click('.bcard h2 a'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(250)
+    pg.click('.bcard h3 a'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(250)
     check('server error on loading blames our side', "couldn't be loaded because of a problem on our side" in pg.inner_text('#notice'))
     pg.evaluate('__fake.fail=null'); pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('#home:not([hidden])'); pg.wait_for_timeout(250)
     check('nothing saved while failing', pg.evaluate('__fake.boards.length')==1 and pg.locator('.bcard').count()==1)
     # a paid plan has ended: back to the free plan
     pg.evaluate('__fake.billing=true; __fake.addMember("m@x.com","Mo"); __fake.sub={plan:"team8",status:"canceled"}; __fake.boards.unshift({id:"00000000-0000-4000-8000-000000000999",name:"Older",ticket_counter:0,created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"})'); pg.evaluate('document.dispatchEvent(new Event("visibilitychange"))'); pg.wait_for_timeout(250)
     check('plan ended: banner explains and new board disabled', 'only on your oldest board' in pg.inner_text('#banner-text') and 'Nothing has been deleted' in pg.inner_text('#banner-text') and pg.is_disabled('#new-board'))
-    pg.click('.bcard h2 a'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(150)
+    pg.click('.bcard h3 a'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(150)
     check('plan ended: newer board is read-only', pg.is_disabled('#new'))
     pg.click('#board-settings'); check('plan ended: rename disabled but delete available', pg.is_disabled('#bsave') and not pg.is_disabled('#bdel'))
     pg.click('#bcancel')
@@ -202,7 +202,7 @@ with sync_playwright() as p:
     pg.click('#board-settings'); check('board starts grey', pg.is_checked('#bcolours input[value=grey]') and pg.locator('#bcolours input').count()==8)
     pg.evaluate('__fake.boards[0].name="Shared work"'); pg.check('#bcolours input[value=orange]'); pg.click('#bsave'); until(pg,'__fake.boards[0].colour=="orange"')
     check('board colour saved and shown, name untouched', pg.get_attribute('#board-colour','class')=='p-orange' and pg.evaluate('__fake.boards[0].name')=='Shared work'); pg.evaluate('__fake.boards[0].name="Shared"')
-    pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard .strip.p-orange'); check('homepage shows the board colour', True)
+    pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard h3 .p-orange'); check('homepage shows the board colour', True)
     pg.click('#new-board'); check('new board starts grey', pg.is_checked('#bcolours input[value=grey]')); pg.fill('#bname','Blue one'); pg.check('#bcolours input[value=blue]'); pg.click('#bsave'); pg.wait_for_selector('#board-colour.p-blue'); check('new board keeps its colour', pg.evaluate('__fake.boards.find(b=>b.name=="Blue one").colour')=='blue')
     pg.click('#board-settings'); pg.click('#bdel'); pg.click('#bdel'); until(pg,'__fake.boards.length==1')
     # the invited person joins
@@ -210,7 +210,7 @@ with sync_playwright() as p:
     check('invited person is asked before joining', 'Olive invited you to Acme Studio' in pg.inner_text('#setup-invites') and pg.input_value('#setup-name')=='Bob' and pg.evaluate('__fake.members.length')==1)
     pg.screenshot(path='shot-setup.png'); pg.click('text=Join Acme Studio'); pg.wait_for_selector('.bcard')
     check('member sees the team boards', 'Shared' in pg.inner_text('#boards'))
-    pg.click('.bcard h2 a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); check("member cannot delete someone else's board", not pg.is_visible('#bdel') and not pg.is_disabled('#bsave')); pg.click('#bcancel')
+    pg.click('.bcard h3 a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); check("member cannot delete someone else's board", not pg.is_visible('#bdel') and not pg.is_disabled('#bsave')); pg.click('#bcancel')
     tab('team'); pg.wait_for_selector('#member-of:not([hidden])'); msg('#member-text','owned by Olive')
     check('member has no team tools but can leave', not pg.is_visible('#team') and not pg.is_visible('#invite-form') and not pg.is_visible('#team-rename') and not pg.is_visible('#account-plan') and pg.locator('#members .danger').count()==0 and pg.is_visible('#leave'))
     pg.click('#tabs a[data-tab=plan]'); check('member sees the plan but no invoices', 'Kanbarn is free' in pg.inner_text('#plan') and not pg.is_visible('#donate') and not pg.is_visible('#invoice-box') and pg.evaluate('!__fake.calls.some(c=>c[1]=="list-invoices")'))
@@ -235,7 +235,7 @@ with sync_playwright() as p:
     # due dates, comments, My tickets, live updates (Olive owns the team, Bob is in it)
     day=lambda n: pg.evaluate(f'(()=>{{const d=new Date();d.setDate(d.getDate()+({n}));return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(x=>String(x).padStart(2,"0")).join("-")}})()')
     sent=lambda: pg.evaluate('__fake.calls.filter(c=>c[1]=="notify").length')
-    pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.click('.bcard h2 a'); pg.wait_for_selector('.card'); n0=sent()
+    pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.click('.bcard h3 a'); pg.wait_for_selector('.card'); n0=sent()
     pg.click('#new'); check('a new ticket has no comments yet', not pg.is_visible('#comments')); pg.fill('#title','Late one'); pg.select_option('#assignee','Bob'); pg.fill('#due',day(-2)); pg.click('#save'); pg.wait_for_selector('.card .late')
     check('overdue ticket is marked', pg.inner_text('.card .late').startswith('Overdue, ') and pg.evaluate('__fake.tickets.at(-1).assignee_id')=='u:bob@x.com'); until(pg,f'__fake.calls.filter(c=>c[1]=="notify").length=={n0+1}'); check('assigning someone asks for an email', True)
     late=pg.locator('.card',has_text='Late one'); late.locator('.title').click(); check('due date shown in the ticket', pg.input_value('#due')==day(-2)); pg.fill('#due',day(0)); pg.click('#save'); until(pg,'!document.querySelector(".card .late")'); check('due today is not overdue', 'Due today' in late.inner_text())
@@ -260,7 +260,7 @@ with sync_playwright() as p:
     kept.click(); pg.fill('#desc','Too late'); pg.evaluate('__fake.tickets=__fake.tickets.filter(t=>t.title!="Kept")'); pg.click('#save'); msg('#tmsg','has been deleted'); check('editing a ticket someone deleted says so and keeps the words', pg.evaluate('document.querySelector("#desc").value')=='Too late'); leave(pg); until(pg,'!document.querySelector("#board").textContent.includes("Kept")')
     # search and keyboard position
     pg.fill('#search','Changed'); pg.evaluate('document.dispatchEvent(new Event("visibilitychange"))'); pg.wait_for_timeout(250); check('coming back to the tab keeps the search', pg.input_value('#search')=='Changed' and pg.locator('.card').count()==1)
-    pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h2 a'); pg.wait_for_selector('.card'); check('opening a board starts with no search', pg.input_value('#search')=='')
+    pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h3 a'); pg.wait_for_selector('.card'); check('opening a board starts with no search', pg.input_value('#search')=='')
     spot='(()=>{const a=document.activeElement,c=a.closest(".card");return [a.dataset.act,c?c.querySelector(".title").textContent:"",c?c.parentElement.className:""].join("|")})()'
     was=pg.evaluate('__fake.tickets.at(-1).status'); pg.evaluate('__fake.tickets.at(-1).status="todo";__fake.ping()'); until(pg,'document.querySelector("#board .col-todo").textContent.includes("Changed by Bob")')
     pg.locator('.card',has_text='Changed by Bob').locator('[data-act=next]').focus()
@@ -269,8 +269,8 @@ with sync_playwright() as p:
     pg.evaluate(f'__fake.tickets.at(-1).status="{was}";__fake.ping()'); until(pg,f'document.querySelector("#board .col-{was}").textContent.includes("Changed by Bob")')
     # a teammate's change downloads only that ticket; deletions and archiving are noticed
     tid=pg.evaluate('__fake.tickets.at(-1).id'); bid=pg.evaluate('__fake.tickets.at(-1).board_id')
-    pg.evaluate('(([b])=>{for(let i=0;i<2500;i++)__fake.tickets.push({...__fake.tickets[0],id:"big"+i,board_id:b,num:1000+i,title:"Big "+i,status:i<2000?"done":"review",assignee_id:null,assignee:"",due_date:null})})(["'+bid+'"])'); pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h2 a'); until(pg,'document.querySelectorAll("#board .card").length>=2500'); check('a board of over 1,000 tickets shows every one', pg.evaluate('document.querySelectorAll("#board .card").length===__fake.tickets.length') and pg.locator('.card',has_text='Big 2499').count()==1)
-    pg.evaluate('__fake.tickets.forEach(t=>{t.updated_at="2026-01-01T00:00:00.000Z"});__fake.tickets[0].updated_at="2026-01-01T01:00:00.000Z";document.dispatchEvent(new Event("visibilitychange"))'); pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.wait_for_timeout(300); pg.evaluate('__fake.sent=[]'); pg.click('.bcard h2 a'); until(pg,'__fake.sent.filter(s=>s[0]=="tickets").length==3'); pg.wait_for_timeout(300)
+    pg.evaluate('(([b])=>{for(let i=0;i<2500;i++)__fake.tickets.push({...__fake.tickets[0],id:"big"+i,board_id:b,num:1000+i,title:"Big "+i,status:i<2000?"done":"review",assignee_id:null,assignee:"",due_date:null})})(["'+bid+'"])'); pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h3 a'); until(pg,'document.querySelectorAll("#board .card").length>=2500'); check('a board of over 1,000 tickets shows every one', pg.evaluate('document.querySelectorAll("#board .card").length===__fake.tickets.length') and pg.locator('.card',has_text='Big 2499').count()==1)
+    pg.evaluate('__fake.tickets.forEach(t=>{t.updated_at="2026-01-01T00:00:00.000Z"});__fake.tickets[0].updated_at="2026-01-01T01:00:00.000Z";document.dispatchEvent(new Event("visibilitychange"))'); pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.wait_for_timeout(300); pg.evaluate('__fake.sent=[]'); pg.click('.bcard h3 a'); until(pg,'__fake.sent.filter(s=>s[0]=="tickets").length==3'); pg.wait_for_timeout(300)
     heard='__fake.sent.filter(s=>s[0]=="tickets").map(s=>s[1])'
     pg.evaluate('__fake.sent=[];__fake.tickets.find(t=>t.id=="big7").title="Renamed by Bob";__fake.ping()'); until(pg,'document.querySelector("#board").textContent.includes("Renamed by Bob")'); check('one change downloads that ticket and the newest one, not the board', pg.evaluate(heard)==[2] and not pg.evaluate('__fake.sent.some(s=>s[0]=="team_members")'))
     pg.evaluate('__fake.tickets=__fake.tickets.filter(t=>t.id!="big8");__fake.ping()'); until(pg,'!document.querySelector("#board").textContent.includes("Big 8Un")&&document.querySelectorAll("#board .card").length===__fake.tickets.length'); check('a ticket deleted by a teammate goes', pg.evaluate('![...document.querySelectorAll("#board .title")].some(t=>t.textContent==="Big 8")'))
@@ -285,7 +285,7 @@ with sync_playwright() as p:
     pg.click('#side-bin'); check('the bin says what, who and until when', all(x in pg.inner_text('#rlist') for x in [name,'Deleted by Olive just now','kept until'])); pg.evaluate('__fake.fail={code:"X",message:"no"}'); pg.locator('#rlist li',has_text=name).get_by_role('button',name='Put back').click(); msg('#rmsg',"didn't work"); check('a failed put back says so and stays listed', pg.locator('#rlist li',has_text=name).count()==1); pg.evaluate('__fake.fail=null')
     pg.locator('#rlist li',has_text=name).get_by_role('button',name='Put back').click(); msg('#rmsg','is back with your boards'); check('putting back restores the board and every ticket', name in pg.inner_text('#boards') and pg.evaluate('__fake.tickets.length')==had); pg.click('#rclose')
     pg.evaluate('__fake.bin.push({id:"00000000-0000-4000-8000-000000000888",name:"<i>Old</i>",created_by:"u:own@x.com",tickets:[],at:new Date().toISOString(),by:""});__fake.ping()'); until(pg,'document.querySelector("#bin-open").textContent.includes("("+__fake.bin.length+")")&&!document.querySelector("#bin-open").hidden'); pg.click('#side-bin'); old=pg.locator('#rlist li',has_text='<i>Old</i>'); g=old.locator('.danger'); g.click(); check('deleting for good asks first', "can't be undone" in g.inner_text() and old.count()==1); g.click(); msg('#rmsg','deleted for good'); check('and then removes it', old.count()==0); pg.click('#rclose')
-    pg.locator('.bcard h2 a',has_text=name).click(); pg.wait_for_selector('#board .card')
+    pg.locator('.bcard h3 a',has_text=name).click(); pg.wait_for_selector('#board .card')
     # attachments, on Olive's ticket
     import base64; png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
     F=lambda name,body=b'hello',mime='': {'name':name,'mimeType':mime or 'application/octet-stream','buffer':body}
@@ -339,7 +339,7 @@ with sync_playwright() as p:
     n+=1; link=pg.url.split('#')[0]+'#/b/'+pg.evaluate('__fake.tickets.find(t=>t.id=="d2").board_id')+'/96'; pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.evaluate('u=>{location.href=u}',link); pg.wait_for_selector('#adlg[open]'); msg('#amsg','has been archived'); check('a link to an archived ticket explains where it is', pg.locator('#alist li').count()==n-1 and not pg.is_visible('#dlg')); pg.click('#aclose')
     pg.evaluate('__fake.tickets=__fake.tickets.filter(t=>!/^d[12]$/.test(t.id)); __fake.tickets.forEach(t=>{t.archived=false}); __fake.ping()')
     tab('profile'); pg.wait_for_selector('#account-look .avatar'); pg.click('#profile'); check('emails are on to start with', pg.is_checked('#pemail')); pg.fill('#pname',' '); pg.click('#psave'); check('a name is needed', 'Enter your name' in pg.inner_text('#pmsg')); pg.fill('#pname','Robert'); pg.uncheck('#pemail'); pg.click('#psave'); msg('#account-name','Robert'); check('name changed and emails off', pg.evaluate('JSON.stringify([__fake.members[1].name,__fake.members[1].email_me])')=='["Robert",false]')
-    pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h2 a'); pg.wait_for_selector('.card'); check('tickets show the new name', 'Robert' in pg.locator('.card',has_text='Changed by Bob').inner_text())
+    pg.click(':is(#boards-link,.back):visible'); pg.click('.bcard h3 a'); pg.wait_for_selector('.card'); check('tickets show the new name', 'Robert' in pg.locator('.card',has_text='Changed by Bob').inner_text())
     # back to how it was
     pg.evaluate('__fake.team.owner="u:own@x.com";__fake.members[1].name="Bob";__fake.tickets=__fake.tickets.filter(t=>!/^x/.test(t.id))'); sign_out(); sign_in('own@x.com'); pg.wait_for_selector('.bcard')
     # removing people, deleting accounts
@@ -420,7 +420,7 @@ with sync_playwright() as p:
     pg.evaluate('location.hash+="/999"'); until(pg,'document.querySelector("#notice").textContent.includes("ticket doesn\'t exist")'); check('link to a deleted ticket explains itself', not pg.is_visible('#dlg') and pg.is_visible('#board-view'))
     pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard')
     pg.screenshot(path='shot-home-phone-dark.png')
-    pg.click('.bcard h2 a >> nth=0'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(200)
+    pg.click('.bcard h3 a >> nth=0'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(200)
     check('phone board: stacked columns, no sideways scroll', pg.evaluate('document.documentElement.scrollWidth<=window.innerWidth'))
     pg.evaluate('scrollTo(0, document.documentElement.scrollHeight)'); check('phone board: New ticket never covers the footer', pg.evaluate('document.querySelector("#site-foot p").getBoundingClientRect().bottom<=document.querySelector("#new").getBoundingClientRect().top')); pg.evaluate('scrollTo(0, 0)')
     check('phone board: in progress comes first', 'In progress' in pg.locator('.col').first.inner_text())
@@ -434,7 +434,7 @@ with sync_playwright() as p:
     seed='__fake.users["l@x.com"]="password123";__fake.addTeam("Acme","l@x.com","Lou");const B="00000000-0000-4000-9000-000000000001";__fake.boards=[{id:B,name:"Labelled",ticket_counter:2,created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}];__fake.tickets=[1,2].map(n=>({id:"t"+n,board_id:B,num:n,title:"Ticket "+n,description:"",status:"todo",priority:"Medium",assignee:"",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}));__fake.n=100;'
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':800},accept_downloads=True); pg=setup(ctx,seed)
     def enter_board():
-        pg.goto(U+'#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','l@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); pg.click('.bcard h2 a'); pg.wait_for_selector('.card')
+        pg.goto(U+'#/login'); pg.wait_for_selector('#auth:not([hidden])'); pg.fill('#email','l@x.com'); pg.fill('#password','password123'); pg.click('#auth-submit'); pg.wait_for_selector('.bcard'); pg.click('.bcard h3 a'); pg.wait_for_selector('.card')
     def msg(sel,text): until(pg,f'document.querySelector("{sel}").textContent.includes("{text}")')
     enter_board()
     check('labels: no label filter until a board has labels', not pg.is_visible('#lfilter'))

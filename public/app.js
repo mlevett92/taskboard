@@ -1067,7 +1067,7 @@ function showDoing(b) {
 }
 $("nclose").onclick = () => $("ndlg").close();
 function renderHome() {
-  $("new-board").disabled = $("first-board").disabled = !canAddBoard();
+  ["new-board", "first-board", "add-shared", "add-own"].forEach(id => { $(id).disabled = !canAddBoard(); });
   $("import-open").disabled = !importInto().length && !canAddBoard();
   $("home-empty").hidden = boards.length > 0 || !boardsLoaded;
 
@@ -1077,16 +1077,17 @@ function renderHome() {
     ? `${plural(boards.length, "board")} · ${open} open ${open === 1 ? "ticket" : "tickets"} · ${done} done`
     : "";
 
-  const mixed = own().length > 0, hidden = access.others_private || 0;
-  $("shared-title").hidden = $("own-title").hidden = !mixed;
-  $("shared-none").hidden = !mixed || shared().length > 0;
+  const hidden = access.others_private || 0;
+  $("shared-lane").hidden = !boards.length; $("own-lane").hidden = !own().length;
+  $("shared-none").hidden = shared().length > 0;
+  $("shared-count").textContent = shared().length; $("own-count").textContent = own().length;
   $("others-private").hidden = !hidden;
   $("others-private").textContent = `Other people in your team have ${plural(hidden, "private board")}. You can't open ${hidden === 1 ? "it, but it counts" : "them, but they count"} towards your team's ${plural(access.max_boards || 0, "board")} and file space.`;
   const cards = list => list.map(b => {
     // The whole card opens the board (the link is stretched over it), except the
     // button, which sits on top.
-    const a = el("article", "bcard"), name = el("h2"), link = el("a", null, b.name);
-    link.href = "#/b/" + b.id; name.append(link);
+    const a = el("article", "bcard"), name = el("h3"), link = el("a", null, b.name);
+    link.href = "#/b/" + b.id; name.append(el("i", tint(b)), link);
     const filled = [...(b.backlog ? [{ ...BACKLOG, tickets: b.backlog }] : []), ...(b.columns || [])], parts = filled.map(c => `${c.tickets} ${shownName(c.name)}`);
     const bar = el("div", "bar");
     bar.setAttribute("role", "img");
@@ -1097,9 +1098,9 @@ function renderHome() {
       name,
       el("p", "hint", b.total ? `${plural(b.total, "ticket")}, ${b.done} done` : b.archived ? "All tickets archived" : "No tickets yet"),
       bar,
-      el("p", "hint", "Updated " + ago(b.last_activity)),
     );
-    a.append(el("div", "strip " + tint(b)), info, nowOn(b));
+    const foot = nowOn(b); foot.append(el("p", "ago", "Updated " + ago(b.last_activity)));
+    a.append(info, foot);
     return a;
   });
   $("boards").replaceChildren(...cards(shared())); $("own-boards").replaceChildren(...cards(own()));
@@ -1939,9 +1940,10 @@ $("bshare").onclick = () => {
     note(`Everyone in ${access.team_name} can now see ${name}.`);
   });
 };
-function openBoardDialog(m) {
+// `who` is the choice to start with for a new board: "team" or "me".
+function openBoardDialog(m, who = "team") {
   boardMode = m; boardArmed = shareArmed = false;
-  $("bwho").hidden = m !== "new"; $("bform").elements.bwho.value = "team"; $("bwho-team").textContent = `Everyone in ${access.team_name}`; paintWho();
+  $("bwho").hidden = m !== "new"; $("bform").elements.bwho.value = who; $("bwho-team").textContent = `Everyone in ${access.team_name}`; paintWho();
   $("bshare-row").hidden = m === "new" || !board.private || !canWrite(); paintShare();
   $("bdtitle").textContent = m === "new" ? "New board" : "Board settings";
   $("bname").value = m === "new" ? "" : board.name;
@@ -1951,7 +1953,8 @@ function openBoardDialog(m) {
   $("bcolumns").hidden = $("blabels").hidden = m !== "edit" || !canWrite();
   $("bdlg").showModal();
 }
-$("new-board").onclick = $("first-board").onclick = () => openBoardDialog("new");
+$("new-board").onclick = $("first-board").onclick = $("add-shared").onclick = () => openBoardDialog("new");
+$("add-own").onclick = () => openBoardDialog("new", "me");
 $("board-settings").onclick = () => { if (board) openBoardDialog("edit"); };
 $("bcancel").onclick = () => $("bdlg").close();
 $("bdel").onclick = () => {

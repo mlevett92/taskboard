@@ -57,7 +57,7 @@ with sync_playwright() as p:
     page.goto(URL + '#/login'); page.wait_for_selector('#auth:not([hidden])')
     page.fill('#email', 'a@x.com'); page.fill('#password', 'password123'); page.click('#auth-submit')
     page.wait_for_selector('.bcard'); check('signing in shows the boards', 'Work' in page.inner_text('#boards'))
-    page.click('.bcard h2 a'); page.wait_for_selector('#board .card'); check('a board opens with its tickets', 'First ticket' in page.inner_text('#board'))
+    page.click('.bcard h3 a'); page.wait_for_selector('#board .card'); check('a board opens with its tickets', 'First ticket' in page.inner_text('#board'))
     check('requests for data say which team is open', any('/tickets' in u for u, _ in named) and all(t == 't' for u, t in named if '/rest/v1/' in u and 'my_access' not in u))
     check('nothing else does', all(t is None for u, t in named if '/rest/v1/' not in u))
     page.reload(); page.wait_for_selector('#board .card'); check('still signed in after reloading', True)

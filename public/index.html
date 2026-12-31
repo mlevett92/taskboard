@@ -175,13 +175,17 @@
       </div>
     </div>
     <div id="asks" class="asks"></div>
-    <!-- The headings only show when there are private boards -->
-    <h2 id="shared-title" class="group" hidden>Team boards</h2>
-    <p id="shared-none" class="hint group" hidden>None yet. Everyone in the team can see boards here.</p>
-    <div id="boards" class="boards"></div>
-    <h2 id="own-title" class="group lock" hidden>Private to you</h2>
-    <div id="own-boards" class="boards"></div>
-    <p id="others-private" class="hint group" hidden></p>
+    <!-- Two lanes like a board's columns. The private one only shows if there are any -->
+    <section id="shared-lane" class="lane" aria-labelledby="shared-title" hidden>
+      <div class="ctop"><h2 id="shared-title" class="shared"><span class="name">Team boards</span><span id="shared-count" class="count"></span></h2><button type="button" id="add-shared" class="add" aria-label="New team board" title="New team board"></button></div>
+      <p id="shared-none" class="empty" hidden>None yet. Everyone in the team can see boards here.</p>
+      <div id="boards" class="boards"></div>
+    </section>
+    <section id="own-lane" class="lane" aria-labelledby="own-title" hidden>
+      <div class="ctop"><h2 id="own-title" class="own"><span class="name">Private to you</span><span id="own-count" class="count"></span></h2><button type="button" id="add-own" class="add" aria-label="New private board" title="New private board"></button></div>
+      <div id="own-boards" class="boards"></div>
+    </section>
+    <p id="others-private" class="hint" hidden></p>
     <div id="home-empty" class="empty-home" hidden>
       <p><strong>No boards yet</strong></p>
       <p class="hint">A board holds the tickets for one project. Make one for work, home, or anything you want to track.</p>

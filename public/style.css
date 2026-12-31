@@ -212,6 +212,16 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .top-link{margin-left:auto;color:var(--fg);text-decoration:none;padding:8px 0}
 .account-link{display:flex;align-items:center;gap:8px;color:var(--fg);text-decoration:none;padding:8px 0}
 .banner,.notice{background:var(--lane);border-bottom:1px solid var(--line);padding-top:10px;padding-bottom:10px;margin:0}
+/* Messages in the corner, above any window. The last one is nearest the edge. */
+.notes{position:fixed;inset:auto max(24px,env(safe-area-inset-right,0px)) max(24px,env(safe-area-inset-bottom,0px)) auto;width:min(380px,calc(100vw - 32px));margin:0;padding:0;border:0;background:none;color:var(--fg);overflow:visible}
+.notes:popover-open{display:grid;gap:10px}
+.note{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 16px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--primary);border-radius:10px;box-shadow:0 6px 24px rgba(20,24,34,.18)}
+.note.bad{border-left-color:var(--danger)}
+.note p{flex:1 1 auto;margin:0;padding:6px 0;min-width:0;overflow-wrap:anywhere}
+.note .undo{flex:none;font-weight:600}
+.note .shut{flex:none;width:38px;padding:0;border-color:transparent;background:none;color:var(--muted);font-size:20px;line-height:1}
+/* Clear of the bar for ticked tickets */
+.page:has(#picked:not([hidden])) .notes{bottom:88px}
 .banner{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
 .banner p{margin:0;min-width:0}
 .page-head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;padding-top:20px;padding-bottom:16px}
@@ -763,6 +773,10 @@ legend{padding:0;margin-bottom:5px}
   #new{position:fixed;z-index:4;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));max-width:none;min-height:48px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
   /* The bar for ticked tickets takes the place of New ticket */
   .picking #new{visibility:hidden}
+  /* Messages go above New ticket, or above that bar */
+  .notes{left:16px;right:16px;width:auto}
+  .page:has(#board-view:not([hidden])) .notes{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+  .page:has(#picked:not([hidden])) .notes{bottom:calc(140px + env(safe-area-inset-bottom,0px))}
   #picked{left:16px;right:16px;transform:none;display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px}
   #pick-count{order:-2}#pick-clear{order:-1}
   #pick-to{width:auto;font-size:16px}
@@ -797,6 +811,7 @@ legend{padding:0;margin-bottom:5px}
   dialog[open]::backdrop{animation:k-fade .18s ease-out}
   .menu:popover-open,.banner{animation:k-fade .12s ease-out}   /* fade only: menus close if anything scrolls, so their buttons must not move */
   .notice{animation:k-drop .2s ease-out}
+  .note{animation:k-rise .2s ease-out}
   #home,#mine,#board-view,#account,#welcome,#auth,#setup{animation:k-fade .2s ease-out}
   .dcols>div>div{animation:k-rise .45s cubic-bezier(.2,.8,.2,1) both}
   .dcols>div:nth-child(2)>div{animation-delay:.08s}

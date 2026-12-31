@@ -29,7 +29,7 @@
     <div class="row"><a class="btn primary" id="front-up" href="#/signup">Create a free account</a><a class="btn" href="#/login">Log in</a></div>
     <!-- An example of the app, only for show. It has its own class names, so nothing that looks for the real board finds it -->
     <div class="demo" aria-hidden="true">
-      <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">Boards</span><span class="dmine">My tickets</span><small>Team boards</small><span class="on"><i class="p-green"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
+      <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">Boards</span><span class="dfind">Search</span><span class="dmine">My tickets</span><small>Team boards</small><span class="on"><i class="p-green"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
       <div class="dwork">
         <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><b>+ New ticket</b></div>
         <div class="dcols">
@@ -147,6 +147,7 @@
     <button type="button" id="team-pick" class="team-pick" popovertarget="team-menu" title="Teams"><span class="sr">Team: </span><span id="team-now"></span></button>
     <!-- Wide screens show this header down the side, with a link to each board -->
     <a href="#/" id="boards-link" class="side-only">Boards</a>
+    <a href="#/search" id="find-link" class="top-link" title="Search all boards"><span>Search</span></a>
     <a href="#/mine" id="mine-link" class="top-link">My tickets</a>
     <nav id="side" class="side-only" aria-label="Your boards" hidden><h2 id="side-title">Team boards</h2><div id="side-list"></div><h2 id="side-own-title" hidden>Private to you</h2><div id="side-own"></div></nav>
     <button type="button" id="side-bin" class="side-only" hidden></button>
@@ -212,6 +213,21 @@
       </div>
     </div>
     <div id="mine-list" class="mine"></div>
+  </section>
+
+  <!-- Finding a ticket on any board -->
+  <section id="find" hidden>
+    <div class="page-head">
+      <div>
+        <a href="#/" class="back">&larr; Boards</a>
+        <h1>Search</h1>
+      </div>
+    </div>
+    <form id="find-form" class="find-form" role="search">
+      <input id="find-words" type="search" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Search all boards" aria-label="Search tickets on all boards" aria-describedby="find-summary">
+      <p id="find-summary" class="hint" role="status"></p>
+    </form>
+    <div id="find-list" class="mine"></div>
   </section>
 
   <!-- One board -->

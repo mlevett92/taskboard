@@ -274,7 +274,7 @@ async function start() {
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { global: { fetch: withTeam }, auth: { detectSessionInUrl: false } });
   teamId = (location.hash.match(TEAM_ROUTE) || [])[1] || recall(sessionStorage) || recall(localStorage);
   Reports.start(r => { sb.rpc("report_error", r).then(() => {}, () => {}); },
-    () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "account"].find(id => !$(id).hidden) || "board");
+    () => ["welcome", "auth", "setup"].find(id => !$(id).hidden) || ["home", "mine", "find", "account"].find(id => !$(id).hidden) || "board");
 
   sb.auth.onAuthStateChange((event, s) => {
     session = s;
@@ -302,7 +302,7 @@ async function route(event) {
     access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("own-boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
-    $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
+    $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); clearFind(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
     boards = []; boardsLoaded = false; renderSide(); doing = null; board = null; tickets = []; loaded = false;
     clearTimeout(tellTimer); slack = null; renderSlack(); say($("slack-msg"), "");
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
@@ -334,7 +334,7 @@ async function enter() {
 // people to log in, and keeps its address so it opens afterwards.
 function showSignedOut(focus) {
   const form = location.hash.match(LOGIN_ROUTE);
-  if (!form && !badLink && !BOARD_ROUTE.test(location.hash) && !TEAM_ROUTE.test(location.hash) && !TAB_ROUTE.test(location.hash) && location.hash !== "#/mine") {
+  if (!form && !badLink && !BOARD_ROUTE.test(location.hash) && !TEAM_ROUTE.test(location.hash) && !TAB_ROUTE.test(location.hash) && !/^#\/(mine|search)$/.test(location.hash)) {
     document.title = TITLE; show("welcome");
   } else {
     Human.ready();                     // not on the homepage, so just looking loads nothing from Cloudflare
@@ -366,17 +366,18 @@ async function showRoute() {
   if (m) await openBoard(m[1], m[2]);
   else if (TAB_ROUTE.test(location.hash)) await openAccount(location.hash.match(TAB_ROUTE)[1] || "profile");
   else if (location.hash === "#/mine") await openMine();
+  else if (location.hash === "#/search") await openFind();
   else await openHome((location.hash.match(TEAM_ROUTE) || [])[1]);
   if (session && access.team_id && !binAsked) loadBin();     // the homepage has already asked
 }
 
-const showPage = id => { ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; }); renderSide(); };
+const showPage = id => { ["home", "mine", "find", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; }); renderSide(); };
 // Private boards are only ever in the list of the person they're private to.
 const shared = () => boards.filter(b => !b.private), own = () => boards.filter(b => b.private);
 // The links down the side on a wide screen: which page is open, and every board.
 function renderSide() {
   const mark = (a, on) => { if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); };
-  mark($("boards-link"), !$("home").hidden); mark($("mine-link"), !$("mine").hidden); mark($("account-link"), !$("account").hidden);
+  mark($("boards-link"), !$("home").hidden); mark($("mine-link"), !$("mine").hidden); mark($("find-link"), !$("find").hidden); mark($("account-link"), !$("account").hidden);
   const open = !$("board-view").hidden && board ? board.id : "", shown = JSON.stringify([open, boards.map(b => [b.id, b.name, b.colour, b.private])]);
   $("side").hidden = !boards.length;
   if ($("side-list").dataset.shown === shown) return;      // so a live update doesn't move the keyboard
@@ -468,13 +469,68 @@ function renderMine(list, by = groupBy()) {
       ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", t.at || "Backlog"]])));
     return body;
   }));
-  // Roles are written out because phones lay the table out as blocks.
-  table.setAttribute("role", "table"); table.setAttribute("aria-label", "My tickets");
+  $("mine-list").replaceChildren(nameTable(table, "My tickets"));
+}
+// Roles are written out because phones lay these tables out as blocks.
+function nameTable(table, name) {
+  table.setAttribute("role", "table"); table.setAttribute("aria-label", name);
   table.querySelectorAll("thead,tbody").forEach(x => x.setAttribute("role", "rowgroup"));
   table.querySelectorAll("tr").forEach(x => x.setAttribute("role", "row"));
-  $("mine-list").replaceChildren(table);
+  return table;
 }
 document.getElementsByName("group").forEach(r => { r.onchange = () => renderMine(mineList, groupBy(r.value)); });
+
+// Searching every board. The database does it (search_tickets), as the tickets on other
+// boards aren't on the page, and leaves out any this person can't open. The words stay in
+// the box, not the address, so going back from a ticket shows the same results.
+let findTry = 0, findTimer = 0, foundShown = "";
+const FIND_HINT = "Looks on every board you can open, including the backlog and archived tickets. Type any words, a ticket's number, a person or a label.";
+function clearFind() {
+  clearTimeout(findTimer); findTry++; foundShown = "";
+  $("find-words").value = ""; $("find-summary").textContent = ""; $("find-list").replaceChildren();
+}
+async function openFind() {
+  const seq = ++navSeq;
+  board = null; tickets = [];
+  showPage("find");
+  document.title = "Search · Kanbarn";
+  if (!$("find-words").value.trim()) { renderFound("", []); $("find-words").focus(); }
+  await loadBoards();                    // for their names
+  if (seq === navSeq) await find();
+}
+// `quiet` is for live updates, which leave what's there if they don't work.
+async function find(quiet) {
+  clearTimeout(findTimer);
+  const words = $("find-words").value.trim(), turn = ++findTry;
+  if (!words) return renderFound("", []);
+  if (!boardsLoaded) return;             // openFind() asks again once they have
+  if (!foundShown) $("find-summary").textContent = "Searching…";
+  const { data, error } = await sb.rpc("search_tickets", { words });
+  if (turn !== findTry || !session) return;     // they've typed something else since
+  if (!error) return renderFound(words, data);
+  if (quiet) return;
+  foundShown = ""; $("find-list").replaceChildren();
+  $("find-summary").textContent = offline(error) ? "The search didn't work. Check your connection and try again." : "The search didn't work" + OUR_SIDE;
+}
+function renderFound(words, list) {
+  const now = JSON.stringify([words, list, boards.map(b => b.name)]);
+  if (now === foundShown) return;        // so a live update doesn't move the keyboard
+  foundShown = words ? now : "";
+  const total = list.length ? list[0].total : 0;
+  $("find-summary").textContent = !words ? FIND_HINT
+    : !total ? `No tickets match “${words}”. Check the spelling, or try fewer words.`
+    : `${plural(total, "ticket")} found` + (total > list.length ? `. These are the first ${list.length}, so add another word to narrow it down.` : "");
+  if (!list.length) return $("find-list").replaceChildren();
+  const table = el("table", "tlist"), head = el("thead"), names = el("tr"), body = el("tbody");
+  names.append(...["Ticket", "Title", "Board", "Status", "Priority", "Due date"].map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Link")));
+  head.append(names);
+  body.append(...list.map(t => ticketRow(t, [["where", boardName(t)], ["at", t.archived ? "Archived" : t.column_name ? shownName(t.column_name) : "Backlog"]])));
+  table.append(head, body);
+  $("find-list").replaceChildren(nameTable(table, "Tickets found"));
+}
+$("find-words").oninput = () => { clearTimeout(findTimer); findTry++; findTimer = setTimeout(find, $("find-words").value.trim() ? 250 : 0); };
+$("find-form").onsubmit = e => { e.preventDefault(); find(); };
+
 function part(role, tag, cls, what) {
   const cell = el(tag, cls); cell.setAttribute("role", role); cell.append(what);
   return cell;
@@ -3186,11 +3242,11 @@ async function refresh() {
   const onAccount = !$("account").hidden;
   // People's pictures are large, so only fetch them again if someone has changed.
   if (onAccount || !access.people_at || access.people_at !== peopleAt) await loadPeople();
-  const b = board, onMine = !$("mine").hidden, onHome = !$("home").hidden;
+  const b = board, onMine = !$("mine").hidden, onHome = !$("home").hidden, onFind = !$("find").hidden;
   let news = null, mine = null;
   if (b) news = await catchUp(b.id);
-  else if (onMine || onHome) {
-    const [sums, rows] = await Promise.all([sb.rpc("my_boards"), onMine ? fetchMine() : Promise.all([loadDoing(), loadBin()])]);
+  else if (onMine || onHome || onFind) {
+    const [sums, rows] = await Promise.all([sb.rpc("my_boards"), onMine ? fetchMine() : onHome ? Promise.all([loadDoing(), loadBin()]) : null]);
     if (!sums.error) news = { sums: sums.data }; mine = rows;
   }
   if (seq !== navSeq || !session) return;
@@ -3208,6 +3264,7 @@ async function refresh() {
     board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; columnOrder = news.order; setLabels(news.labels);
     if (before !== JSON.stringify([boards, tickets, labels, columns, columnOrder])) { paintBoardName(); render(); }
   } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
+  else if (onFind) await find(true);
   else renderHome();
 }
 document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => { if (stale) refreshSoon(); }));

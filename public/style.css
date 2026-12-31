@@ -95,8 +95,8 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .dside>small{font-size:13px;color:var(--muted);padding:12px 10px 4px}
 .dside .on{background:var(--card);box-shadow:var(--lift);font-weight:500}
 .dside i,.dhead i{width:12px;height:12px;border-radius:4px}
-:is(.dhome,.dmine)::before,.ddue::before,.demo .did::before,.feats>div::before{content:"";flex:none;width:17px;height:17px;background:currentColor;mask:var(--icon) center/contain no-repeat;-webkit-mask:var(--icon) center/contain no-repeat}
-.dhome{--icon:url("home.svg")}.dmine{--icon:url("mine.svg")}.ddue{--icon:url("calendar.svg")}.demo .did{--icon:url("tick.svg")}
+:is(.dhome,.dfind,.dmine)::before,.ddue::before,.demo .did::before,.feats>div::before{content:"";flex:none;width:17px;height:17px;background:currentColor;mask:var(--icon) center/contain no-repeat;-webkit-mask:var(--icon) center/contain no-repeat}
+.dhome{--icon:url("home.svg")}.dfind{--icon:url("search.svg")}.dmine{--icon:url("mine.svg")}.ddue{--icon:url("calendar.svg")}.demo .did{--icon:url("tick.svg")}
 .dwork{margin-top:10px;padding:0 14px 14px;background:var(--card);border:1px solid var(--line);border-width:1px 0 0 1px;border-radius:16px 0 0;min-width:0}
 .dhead{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .dhead strong{display:flex;align-items:center;gap:8px;font-size:17px}
@@ -210,6 +210,15 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .asks .ask{background:var(--card)}
 .top-link:hover,.account-link:hover{text-decoration:underline}
 .top-link{margin-left:auto;color:var(--fg);text-decoration:none;padding:8px 0}
+/* Search is only its picture along the top, and has its name down the side */
+#find-link{flex:none;display:flex;align-items:center;min-height:44px}
+#find-link~.top-link{margin-left:0}
+#find-link::before{content:"";flex:none;width:21px;height:21px;background:currentColor;mask:url("search.svg") center/contain no-repeat;-webkit-mask:url("search.svg") center/contain no-repeat}
+@media (max-width:999px){
+  #find-link{justify-content:center;min-width:32px}
+  #find-link span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #find-link[aria-current]{color:var(--primary)}
+}
 .account-link{display:flex;align-items:center;gap:8px;color:var(--fg);text-decoration:none;padding:8px 0}
 .banner,.notice{background:var(--lane);border-bottom:1px solid var(--line);padding-top:10px;padding-bottom:10px;margin:0}
 /* Messages in the corner, above any window. The last one is nearest the edge. */
@@ -236,8 +245,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 
 /* Board: the search and filters, then the columns */
 .tools{display:flex;flex-wrap:wrap;gap:10px;padding:0 var(--gutter) 16px}
-#search{flex:0 1 280px;margin-right:auto;padding-left:38px;background:var(--card) url("search.svg") 12px center/18px no-repeat}
-@media (prefers-color-scheme:dark){#search{background-image:url("search-dark.svg")}}
+#search{flex:0 1 280px;margin-right:auto}
+#search,#find-words{padding-left:38px;background:var(--card) url("search.svg") 12px center/18px no-repeat}
+@media (prefers-color-scheme:dark){#search,#find-words{background-image:url("search-dark.svg")}}
 .tools select{border-color:var(--line);font-weight:500}
 @media (hover:hover){.tools select:hover{background-color:var(--lane)}}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(224px,1fr);gap:16px;overflow-x:auto;padding:0 var(--gutter) 20px}
@@ -338,6 +348,12 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .groupby{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:14px;color:var(--muted)}
 .groupby .steps{display:flex}
 .groupby .steps label{flex:0 0 auto;padding:0 12px}
+
+/* Search */
+#find .page-head{max-width:1080px}
+.find-form{display:grid;gap:10px;max-width:1080px;padding:0 var(--gutter) 16px}
+.find-form p{margin:0;overflow-wrap:anywhere}
+#find-words{width:100%;max-width:560px}
 
 /* Homepage */
 /* Lanes and cards that match a board's columns and tickets */
@@ -508,7 +524,7 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
   :is(#board-view,#home) .page-head>*{padding-bottom:12px}
   #board-view #views{padding:0}
   #views a{padding:14px 12px;margin-bottom:-1px}
-  .sided :is(#mine,#account) .page-head{padding-top:24px}
+  .sided :is(#mine,#find,#account) .page-head{padding-top:24px}
 }
 /* Wide enough that an ordinary name isn't split */
 @media (min-width:761px){.backlog .whose{min-width:140px}}
@@ -756,7 +772,7 @@ legend{padding:0;margin-bottom:5px}
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
 @media (pointer:coarse),(max-width:600px){
   input,select,textarea,button,.steps label,#team-menu a{min-height:44px}
-  label>input,label>select,label>textarea,#search,#filter,#pfilter,#lfilter{font-size:16px}
+  label>input,label>select,label>textarea,#search,#find-words,#filter,#pfilter,#lfilter{font-size:16px}
   .move{width:40px}
   .dots{width:44px;height:44px;margin:-10px -6px -10px 0}
 }
@@ -829,7 +845,7 @@ legend{padding:0;margin-bottom:5px}
   .menu:popover-open,.banner{animation:k-fade .12s ease-out}   /* fade only: menus close if anything scrolls, so their buttons must not move */
   .notice{animation:k-drop .2s ease-out}
   .note{animation:k-rise .2s ease-out}
-  #home,#mine,#board-view,#account,#welcome,#auth,#setup{animation:k-fade .2s ease-out}
+  #home,#mine,#find,#board-view,#account,#welcome,#auth,#setup{animation:k-fade .2s ease-out}
   .dcols>div>div{animation:k-rise .45s cubic-bezier(.2,.8,.2,1) both}
   .dcols>div:nth-child(2)>div{animation-delay:.08s}
   .dcols>div:nth-child(3)>div{animation-delay:.16s}

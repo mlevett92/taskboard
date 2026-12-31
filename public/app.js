@@ -695,9 +695,10 @@ async function joinTeam(id, button) {
   const name = typed("setup-name");
   if (!name) { say($("setup-msg"), "Enter your name.", true); $("setup-name").focus(); return; }
   button.disabled = true;
-  const { error } = await sb.rpc("accept_invite", { invite: id, person_name: name });
+  const { data, error } = await sb.rpc("accept_invite", { invite: id, person_name: name });
   button.disabled = false;
   if (error) return say($("setup-msg"), teamError(error), true);
+  sendJoined(data);
   await settled();
 }
 $("setup-form").onsubmit = async e => {
@@ -878,7 +879,7 @@ function loadAsks() {
 async function joinAnother(i, button) {
   button.disabled = true;
   const { data, error } = await sb.rpc("accept_invite", { invite: i.id, person_name: (myself() || {}).name });
-  if (!error) return openTeam(data, `You've joined ${i.team_name}.`, "#/");
+  if (!error) { await sendJoined(data); return openTeam(data, `You've joined ${i.team_name}.`, "#/"); }
   $("team-menu").hidePopover(); note(teamError(error), { bad: true }); await loadAsks();
 }
 // An invitation to another team. Their name comes with them.
@@ -1027,7 +1028,7 @@ function move(id, place) {
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
-    if (to.status === "done") tellSlack();
+    if (to.status === "done") sendSoon();
   });
 }
 // Puts a column at a place along the board, counting from 0 without it.
@@ -1064,7 +1065,7 @@ function moveTicked(place) {
         if (error) throw error;
       }
     }
-    if (to.status === "done") tellSlack();
+    if (to.status === "done") sendSoon();
   });
   list.forEach(t => { queue[t.id] = run; });   // later changes to these tickets wait for this one
   run.then(err => {
@@ -2465,7 +2466,8 @@ async function saveTicket(title, archive) {
   if (!found) return gone;
   close();
   if (given && changed.assignee_id) sendEmails();
-  else if (changed.assignee_id || finished) tellSlack();
+  else if (finished) sendSoon();
+  else if (changed.assignee_id) tellSlack();
   if (!here()) return "";
   Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status });
   if (changed.archived) {
@@ -3202,12 +3204,16 @@ function sendEmails() {
   if (members.length > 1 || access.slack) sb.functions.invoke("notify", { method: "POST", body: { team: access.team_id } }).catch(() => {});
 }
 
-// The same for changes that only go to Slack. It waits a moment, so that several made
-// together are one message there.
+// The same, after a moment, so that several changes made together are one message in Slack.
 let tellTimer = 0;
-function tellSlack() {
-  if (!access.slack) return;
-  clearTimeout(tellTimer); tellTimer = setTimeout(sendEmails, 2000);
+function sendSoon() { clearTimeout(tellTimer); tellTimer = setTimeout(sendEmails, 2000); }
+// For changes that only go to Slack.
+function tellSlack() { if (access.slack) sendSoon(); }
+// Tells a team's owner that this person has joined. The page may be about to start again, so
+// this waits for the answer, but not for long.
+function sendJoined(team) {
+  const asked = sb.functions.invoke("notify", { method: "POST", body: { team } }).catch(() => {});
+  return Promise.race([asked, new Promise(done => setTimeout(done, 3000))]);
 }
 
 // ------------------------------------------------------------- live updates

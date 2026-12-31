@@ -97,6 +97,9 @@ with sync_playwright() as p:
     until(pg, '__fake.tickets.filter(t=>t.status=="done").length==3'); check('moving several to Done sends one', later(pg, 4) == 4)
     pg.click('.card:has-text("Fresh") .title'); pg.fill('#title', 'Fresher'); pg.click('#save'); pg.wait_for_timeout(2300); check('other changes send nothing', sent(pg) == 4); pg.context.close()
     pg = board(''); pg.click('.card .title >> nth=0'); pg.select_option('#status', label='Done'); pg.click('#save'); pg.wait_for_timeout(2300); check('without Slack nothing is sent', sent(pg) == 0); pg.context.close()
+    pg = board('__fake.addMember("b@x.com","Bo");'); pg.click('.card .title >> nth=0'); pg.select_option('#status', label='Done'); pg.click('#save'); check('without Slack, finishing a ticket in a team asks for its email', later(pg, 1) == 1)
+    pg.locator('.card:has-text("Job 2") input[type=checkbox]').check(); pg.select_option('#pick-to', label='Done'); pg.click('#picked button.primary') if pg.locator('#picked button.primary').count() else None
+    check('so does moving ticked ones', later(pg, 2) == 2); pg.click('#new'); pg.fill('#title', 'Fresh'); pg.click('#save'); pg.wait_for_timeout(2300); check('but adding one sends nothing', sent(pg) == 2); pg.context.close()
     browser.close()
 check('no errors on any page', not errors)
 if errors: print(errors)

@@ -276,7 +276,7 @@ create table public.notifications (
   team_id    uuid not null references public.teams on delete cascade,
   user_id    uuid not null,  -- who to email
   ticket_id  uuid references public.tickets on delete cascade,
-  kind       text not null check (kind in ('assigned', 'comment', 'mention', 'owner')),
+  kind       text not null check (kind in ('assigned', 'comment', 'mention', 'owner', 'finished', 'joined')),
   actor_name text not null,
   body       text not null default '',
   created_at timestamptz not null default now(),
@@ -793,13 +793,14 @@ language sql stable security definer set search_path = public as $$
   select (select count(*) from email_log where created_at > now() - interval '24 hours') >= (select emails_a_day from app_settings);
 $$;
 
--- Adds an email for each person, unless they caused it or have emails off.
-create function public.queue_email(people uuid[], about uuid, what text, words text) returns void
+-- Adds an email for each person, unless they caused it or have emails off. The team is the
+-- ticket's, or `in_team`, or the one that's open.
+create function public.queue_email(people uuid[], about uuid, what text, words text, in_team uuid default null) returns void
 language plpgsql security definer set search_path = public as $$
 declare actor team_members; m team_members; day timestamptz := now() - interval '24 hours';
 begin
   select * into actor from team_members where user_id = auth.uid()
-    and team_id = coalesce((select t.team_id from tickets t where t.id = about), my_team());
+    and team_id = coalesce((select t.team_id from tickets t where t.id = about), in_team, my_team());
   if not found then return; end if;
   perform 1 from teams where id = actor.team_id for no key update;  -- one at a time, so the limits hold
   delete from notifications where team_id = actor.team_id and created_at < now() - interval '7 days';
@@ -836,6 +837,25 @@ begin
 end $$;
 create trigger tickets_email after insert or update of assignee_id on public.tickets
   for each row execute function public.tickets_email();
+-- Whoever made a ticket is told when someone else finishes it. It runs once for each change, so
+-- finishing 50 together is one email about the first, with how many others in its body. Ticking
+-- Finished on a whole column doesn't move its tickets, so that emails nobody.
+create function public.tickets_finished_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare g record;
+begin
+  for g in select n.created_by, (array_agg(n.id order by n.num))[1] as first, count(*) - 1 as others
+      from now_rows n join was_rows w on w.id = n.id
+     where n.status = 'done' and w.status <> 'done' and n.column_id is distinct from w.column_id
+       and n.created_by is not null and n.created_by is distinct from auth.uid()
+       -- Finishing the same ticket again within 10 minutes isn't news.
+       and not exists (select 1 from email_log l where l.kind = 'finished' and l.ticket_id = n.id and l.created_at > now() - interval '10 minutes')
+     group by n.team_id, n.board_id, n.created_by
+  loop perform queue_email(array[g.created_by], g.first, 'finished', case when g.others > 0 then g.others::text else '' end); end loop;
+  return null;
+end $$;
+create trigger tickets_finished_email after update on public.tickets
+  referencing old table as was_rows new table as now_rows for each statement execute function public.tickets_finished_email();
 -- Adds up to 100 tickets at once, for the import from Jira. It runs as the person using
 -- it, so the usual rules decide what they can add. Nobody is emailed about these:
 -- tickets_email() looks for the setting, which only lasts for this call.
@@ -1511,6 +1531,8 @@ begin
    where e.team_id = team and e.email = my_email and t.team_id = team and t.assignee_id is null and lower(t.assignee) = lower(e.name)
      and not exists (select 1 from boards b where b.id = t.board_id and b.private_to is not null);
   delete from expected_people where team_id = team and email = my_email;
+  -- Named, as the team that's open may be another one.
+  perform queue_email(array(select owner_id from teams where id = team), null, 'joined', '', team);
   return team;
 end $$;
 

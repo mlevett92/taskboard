@@ -157,7 +157,7 @@
       if (a.items.length > 100) return no("Up to 100 tickets can be added at a time.");
       if (!canEdit(a.to_board)) return { data: null, error: err("new row violates row-level security policy", "42501") };
       const b = S.boards.find(x => x.id === a.to_board);
-      a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; nameIt(row); tidy(row); settle(row); S.tickets.push(row); });
+      a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; delete row.steps; nameIt(row); tidy(row); settle(row); S.tickets.push(row); (i.steps || []).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: !!s.done, created_at: now() })); }); S.stamp();
       return ok(a.items.length);
     },
     duplicate_ticket: a => {

@@ -120,5 +120,5 @@ function read(text) {
   const projects = [...new Set(rows.map(r => squash(one(r, "project name"))).filter(Boolean))];
   return { tickets, projects: projects.length ? projects : [...new Set(tickets.map(t => part(t)[0]).filter(Boolean))], skipped, badDates };
 }
-return { read };
+return { read, column };
 })();

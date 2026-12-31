@@ -53,6 +53,19 @@ function date(text, monthFirst) {
   return null;
 }
 
+// A comment's cell is "30/Dec/26 9:00 AM;<who>;What they said". The time is taken to be the time here.
+function comment(cell, monthFirst, names) {
+  const m = /^\s*([^;\n]{6,40});([^;\n]*);([\s\S]*)$/.exec(cell), on = m && date(m[1], monthFirst);
+  if (!on) return null;
+  const t = /(?:^|[\sT])(\d{1,2}):(\d{2})(?::\d{2})?(?:[.,]\d+)?\s*([ap])?\.?m?/i.exec(m[1].trim()) || [0, 0, 0], who = squash(m[2]);
+  const hour = t[3] ? t[1] % 12 + (/p/i.test(t[3]) ? 12 : 0) : Number(t[1]), at = new Date(`${on}T00:00:00`);
+  at.setHours(hour, Number(t[2]));
+  // Jira Cloud gives a code for the person, and other columns say whose some of them are.
+  const by = names.get(who) || (/:|^[0-9a-f]{20,}$|^$/i.test(who) ? "" : who);
+  return { stamp: `${on} ${hour}:${t[2]} ${who}`.slice(0, 150), by: by.slice(0, 60), at: at.toISOString(), body: plain(named(m[3], names)) };
+}
+const named = (text, names) => text.replace(/\[~(?:accountid:)?([^\]\n]+)\]/gi, (all, who) => names.get(who.trim()) ? "@" + names.get(who.trim()) : all);
+
 // Which column a Jira status belongs in. People can change it before importing.
 function column(status, category) {
   const s = status.toLowerCase(), c = category.toLowerCase();
@@ -81,7 +94,7 @@ const plain = text => text.replace(/\r\n?/g, "\n")
   .replace(/!([^!|\s][^!|\n]*\.(?:png|jpe?g|gif|webp|svg))(?:\|[^!\n]*)?!/gi, "(picture: $1)")
   .replace(/\n{3,}/g, "\n\n").trim();
 
-// Returns { tickets, projects, skipped, badDates }, or { problem } in words for people.
+// Returns { tickets, projects, skipped, badDates, missed }, or { problem } in words for people.
 function read(text) {
   const [head, ...rows] = split(text);
   if (!head) return { problem: "That file is empty." };
@@ -93,10 +106,13 @@ function read(text) {
     return { problem: "That doesn't look like a Jira export, as it has no Summary column. Choose the CSV file from Jira's Export menu. Jira needs to be in English when you export it." };
 
   // 03/04/2027 could be either way round. Any date in the file with a day over 12 settles it.
-  const seen = rows.flatMap(r => all(r, "due date", "created", "updated", "resolved")).map(s => NUMBERS.exec(s)).filter(Boolean);
+  const seen = rows.flatMap(r => all(r, "due date", "created", "updated", "resolved", "comment", "comments")).map(s => NUMBERS.exec(s)).filter(Boolean);
   const monthFirst = seen.some(m => m[2] > 12) && !seen.some(m => m[1] > 12);
 
-  let skipped = 0, badDates = 0;
+  // Whose each person's code is, from the columns that have both.
+  const names = new Map(rows.flatMap(r => ["assignee", "reporter", "creator"].map(c => [one(r, c + " id"), squash(one(r, c))])).filter(([id, name]) => id && name));
+
+  let skipped = 0, badDates = 0, missed = 0;
   const tickets = [];
   rows.forEach(r => {
     const title = squash(one(r, "summary"));
@@ -104,9 +120,15 @@ function read(text) {
     const id = one(r, "issue key", "work item key", "key"), due = one(r, "due date"), when = due ? date(due, monthFirst) : null;
     if (due && !when) badDates++;
     const status = one(r, "status") || "No status";
+    const key = /^[A-Z][A-Z0-9_]*-\d+$/i.test(id) ? id.toUpperCase() : "", told = all(r, "comment", "comments"), times = new Map();
+    // Comments have no number of their own, so one is known by when it was and who by, and by its place among any the same.
+    const comments = !key ? [] : told.map(c => comment(c, monthFirst, names)).filter(c => c && c.body).map(({ stamp, ...c }) => {
+      const n = (times.get(stamp) || 0) + 1; times.set(stamp, n);
+      return { id: `${stamp} ${n}`, ...c };
+    }).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    missed += told.length - comments.length;
     tickets.push({
-      key: /^[A-Z][A-Z0-9_]*-\d+$/i.test(id) ? id.toUpperCase() : "",
-      title, description: plain(one(r, "description")), parent: squash(one(r, "parent summary")),
+      key, comments, title, description: plain(named(one(r, "description"), names)), parent: squash(one(r, "parent summary")),
       status, column: column(status, one(r, "status category")), priority: priority(one(r, "priority")),
       person: squash(one(r, "assignee")).replace(/^unassigned$/i, "").slice(0, 60), due: when,
       sprint: heads.includes("sprint") ? !!one(r, "sprint") : null,
@@ -118,7 +140,7 @@ function read(text) {
   const part = t => { const m = /^(.+)-(\d+)$/.exec(t.key); return m ? [m[1], Number(m[2])] : ["", 0]; };
   tickets.sort((a, b) => { const [p, n] = part(a), [q, k] = part(b); return p < q ? -1 : p > q ? 1 : n - k; });
   const projects = [...new Set(rows.map(r => squash(one(r, "project name"))).filter(Boolean))];
-  return { tickets, projects: projects.length ? projects : [...new Set(tickets.map(t => part(t)[0]).filter(Boolean))], skipped, badDates };
+  return { tickets, projects: projects.length ? projects : [...new Set(tickets.map(t => part(t)[0]).filter(Boolean))], skipped, badDates, missed };
 }
 return { read, column };
 })();

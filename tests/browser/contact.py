@@ -58,7 +58,7 @@ with sync_playwright() as p:
     pg = opened(); pg.wait_for_selector('#topic-box:not([hidden])')
     check('the list has the choices, as plain words', pg.locator('#topic option').all_inner_texts() == ['Choose one'] + TOPICS)
     check('nothing comes from Cloudflare until someone starts writing', not any('cloudflare' in u for u in asked)); look(pg, 'wide')
-    pg.click('#name'); pg.wait_for_function('window.turnstile'); check('then it does', True)
+    pg.click('#name'); pg.wait_for_function('()=>!!window.turnstile'); check('then it does', True)
     steps = [('name', 'Enter your name', 'Ann'), ('email', 'Enter your email', 'ann@x.com'), ('topic', 'Choose what', None), ('message', 'Write a message', 'Hi')]; ok = []
     for box, words, value in steps:
         pg.click('#send'); said(pg, words); ok.append(pg.evaluate('document.activeElement.id') == box and pg.get_attribute('#' + box, 'aria-invalid') == 'true')

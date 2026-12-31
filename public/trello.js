@@ -3,7 +3,7 @@
 window.Trello = (() => {
 "use strict";
 
-const words = v => typeof v === "string" ? v : "";
+const words = v => typeof v === "string" ? v.replace(/\0/g, "") : "";
 const squash = v => words(v).replace(/\s+/g, " ").trim();
 const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
 const inOrder = (a, b) => (Number(a.pos) || 0) - (Number(b.pos) || 0);
@@ -60,7 +60,18 @@ function read(text) {
   const checks = new Map();
   list(file.checklists).sort(inOrder).forEach(c => checks.set(c.idCard, [...checks.get(c.idCard) || [], c]));
 
-  let skipped = 0, archived = 0, templates = 0, badDates = 0, shared = 0, spareSteps = 0;
+  // What people have said, oldest first. The file only has a board's latest 1,000 changes, but
+  // each card knows how many comments it has, so any that are missing can be counted.
+  const called = new Map(list(file.members).map(m => [words(m.username).toLowerCase(), squash(m.fullName)]));
+  const said = new Map();
+  list(file.actions).filter(a => /^(?:comment|copyComment)Card$/.test(a.type) && a.data && a.data.card).forEach(a => {
+    const at = new Date(words(a.date)), body = marks(a.data.text).replace(/(?<![\w@/.])@(\w{3,})/g, (all, name) => called.get(name.toLowerCase()) ? "@" + called.get(name.toLowerCase()) : all);
+    if (isNaN(at) || !body || !words(a.id)) return;
+    const who = a.memberCreator || {}, c = { id: a.id, by: (squash(who.fullName) || squash(who.username)).slice(0, 60), at: at.toISOString(), body };
+    said.set(a.data.card.id, [...said.get(a.data.card.id) || [], c]);
+  });
+
+  let missed = 0, skipped = 0, archived = 0, templates = 0, badDates = 0, shared = 0, spareSteps = 0;
   const tickets = [], colours = new Map();
   list(file.cards).sort(inOrder).forEach(c => {
     const from = lists.get(c.idList), title = squash(c.name);
@@ -81,8 +92,10 @@ function read(text) {
     const steps = own.flatMap(k => list(k.checkItems).sort(inOrder).map(i => [squash(k.name), step(i.name), i.state === "complete"]))
       .filter(([, body]) => body).map(([name, body, done]) => ({ body: cut(own.length > 1 && name ? `${cut(name, 60)}: ${body}` : body, 200), done }));
     spareSteps += Math.max(0, steps.length - MOST_STEPS);
+    const comments = (said.get(c.id) || []).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+    missed += Math.max(0, (Number((c.badges || {}).comments) || 0) - comments.length);
     tickets.push({
-      key: /^[a-z0-9]{4,20}$/i.test(words(c.shortLink)) ? "https://trello.com/c/" + c.shortLink : "",
+      comments, key: /^[a-z0-9]{4,20}$/i.test(words(c.shortLink)) ? "https://trello.com/c/" + c.shortLink : "",
       title, description: marks(c.desc), parent: "", others,
       status: from.name, at: from.at, column: Jira.column(from.name.replace(/^[^\p{L}\p{N}]+/u, ""), ""), priority: "Medium",
       person, due, sprint: null, finished: !!c.dueComplete, steps: steps.slice(0, MOST_STEPS), labels: [...labels.values()],
@@ -90,7 +103,7 @@ function read(text) {
   });
   if (!tickets.length) return { problem: archived ? "Every card on that board is archived, so there's nothing to import." : "There are no cards on that board." };
   tickets.sort((a, b) => a.at - b.at);
-  return { tickets, projects: [squash(file.name)].filter(Boolean), skipped, badDates, archived, templates, shared, spareSteps, colours };
+  return { tickets, projects: [squash(file.name)].filter(Boolean), skipped, badDates, missed, archived, templates, shared, spareSteps, colours };
 }
 return { read, WRONG };
 })();

@@ -160,6 +160,15 @@
       a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; delete row.steps; nameIt(row); tidy(row); settle(row); S.tickets.push(row); (i.steps || []).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: !!s.done, created_at: now() })); }); S.stamp();
       return ok(a.items.length);
     },
+    // As in the database: marked with where they're from, nobody's here, and never twice.
+    import_comments: a => {
+      if (S.failSaid) return { data: null, error: err("broken", "XX000") };
+      if (a.items.length > 200) return no("Up to 200 comments can be added at a time.");
+      if (!canEdit(a.to_board)) return no("You can't add to that board.");
+      const fresh = a.items.filter(i => S.tickets.some(t => t.id === i.ticket && t.board_id === a.to_board) && !S.comments.some(c => c.ticket_id === i.ticket && c.source === a.come_from && c.source_id === i.id));
+      fresh.forEach(i => S.comments.push({ id: "c" + (++S.n), ticket_id: i.ticket, author_id: null, author_name: i.by || "Someone in " + a.come_from, body: i.body, created_at: i.at, mentions: [], source: a.come_from, source_id: i.id }));
+      return ok(fresh.length);
+    },
     duplicate_ticket: a => {
       const t = S.tickets.find(x => x.id === a.ticket); if (!t) return no("That ticket has been deleted.");
       if (!canEdit(t.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };

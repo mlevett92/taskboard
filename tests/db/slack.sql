@@ -81,7 +81,8 @@ insert into ticket_comments(ticket_id,body) select id,'secret words' from ticket
 reset role; select pg_temp.t('a comment is sent without its words', pg_temp.waiting('Acme')='comment 1' and not exists(select 1 from slack_messages m where to_jsonb(m)::text like '%secret%')); select pg_temp.clear() \g /dev/null
 set role authenticated;
 select import_tickets((select id from boards),'[{"title":"imp","status":"done","priority":"Low","assignee_id":"22222222-2222-2222-2222-222222222222"}]') \g /dev/null
-select pg_temp.t('an import sends nothing', (select pg_temp.waiting('Acme'))='');
+select import_comments((select id from boards),'Jira',(select jsonb_build_array(jsonb_build_object('ticket',id,'id','j1','by','Sam','at','2025-01-01','body','Old news')) from tickets where title='imp')) \g /dev/null
+select pg_temp.t('an import sends nothing', (select count(*)=1 from ticket_comments where source='Jira') and (select pg_temp.waiting('Acme'))='');
 select set_slack(false,false,false,true) \g /dev/null
 insert into tickets(board_id,title,assignee_id) select id,'fresh','22222222-2222-2222-2222-222222222222' from boards; update tickets set status='done' where title='fresh'; insert into ticket_comments(ticket_id,body) select id,'x' from tickets where title='fresh';
 select pg_temp.t('only the chosen kinds are sent', (select pg_temp.waiting('Acme'))='new 1' and (my_slack()->>'new')::boolean and not (my_slack()->>'done')::boolean);

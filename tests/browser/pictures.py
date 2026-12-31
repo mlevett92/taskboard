@@ -51,7 +51,7 @@ with sync_playwright() as p:
         pg.goto(U + '#/login'); pg.fill('#email', 'priya@x.com'); pg.fill('#password', 'password123'); pg.click('#auth-submit'); pg.wait_for_selector('#home:not([hidden])'); pg.wait_for_selector('.bcard')
     pg = page(1280, 720); enter(pg); pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card'); pg.mouse.move(5, 715); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/board.png')
     pg = page(1120, 900); enter(pg); pg.click('#import-open'); pg.set_input_files('#jfile', [{'name': 'jira.csv', 'mimeType': 'text/csv', 'buffer': CSV.encode()}]); pg.wait_for_selector('#jgo'); pg.wait_for_timeout(300); pg.evaluate('document.activeElement.blur()')
-    pg.add_style_tag(content='#jdlg{border-radius:0!important;box-shadow:none!important}')   # the page rounds the corners
+    pg.add_style_tag(content='#jdlg{border-radius:0!important;box-shadow:none!important}#jdlg::backdrop{background:#fff!important}')   # the page rounds the corners
     pg.locator('#jdlg').screenshot(path=OUT + '/jira-import.png'); print('import window', pg.locator('#jdlg').bounding_box())
     pg = page(1200, 630); pg.goto(U); pg.wait_for_selector('#welcome:visible'); pg.add_style_tag(content=SHARE); pg.evaluate(WORDS); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/share.png')
     browser.close()

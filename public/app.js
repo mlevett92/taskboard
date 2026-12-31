@@ -102,7 +102,7 @@ let teamId = "";                       // the team open in this tab, named in ev
 let asks = [];                         // invitations to other teams
 let access = {};                       // the team, its plan and what this person may do (my_access)
 let members = [], invites = [];        // people in the team, and invitations not used yet
-let expected = [], inviting = null;    // people from a Jira import to invite (owner only), and the one being invited
+let expected = [], inviting = null;    // people from an import to invite (owner only), and the one being invited
 let picked = null;                     // the picture in the profile dialog, or null for initials
 let plans = [];                        // loaded the first time they're needed
 let needPassword = false;              // people arriving from an invitation have no password yet
@@ -1383,7 +1383,9 @@ function render() {
       }
       meta.append(flag(t));
       card.append(meta, title);
-      if (t.description && (k === "doing" || !phone.matches)) card.append(el("p", "about", plain(t.description)));
+      // The link back to Trello is only worth showing inside the ticket.
+      const about = plain(t.description).replace(FROM.Trello, "").trim();
+      if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
       if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
       if (dueText(t) || t.steps) {
         const line = el("div", "facts"); if (dueText(t)) line.append(dueLine(t)); if (t.steps) line.append(ticksOf(t));
@@ -1915,11 +1917,11 @@ function renderTeam() {
   $("members").replaceChildren(...rows, ...waiting, ...expected.filter(p => !invites.some(i => i.email === p.email)).map(expectedRow));
   if (typing && $("expect-email")) $("expect-email").focus();
 }
-// Someone named on imported tickets. Jira gives only their name, so inviting asks for an
+// Someone named on imported tickets. Trello and Jira give only their name, so inviting asks for an
 // address. Once they join, accept_invite() makes those tickets theirs.
 function expectedRow(p) {
   const li = el("li", "member waiting"), id = el("div", "id");
-  id.append(el("strong", null, p.name), el("span", "hint", "From Jira. Not invited yet"));
+  id.append(el("strong", null, p.name), el("span", "hint", "From an import. Not invited yet"));
   li.append(id);
   if (inviting && inviting.id === p.id) {
     const form = el("form", "invite"), label = el("label", null, `Email address for ${p.name}`), box = el("input"), go = el("button", "primary", "Send invitation"), back = el("button", null, "Cancel"), msg = el("p", "msg"), ends = el("div", "row");
@@ -2186,16 +2188,18 @@ $("bform").onsubmit = e => {
   }
 };
 
-// -------------------------------------------------------- import from Jira
-// jira.js reads the file on this device. Only the tickets people choose to import are sent.
-const MAX_IMPORT = 2000, MAX_CSV = 30 * 1048576;
-let jira = null;          // what was read from the file, and the new board once it's been made
+// -------------------------------------------------------- import from Trello or Jira
+// trello.js and jira.js read the file on this device. Only the tickets people choose to import are sent.
+const MAX_IMPORT = 2000, MAX_IMPORT_FILE = 30 * 1048576;
+let job = null;           // what was read from the file, where it's `from`, and the new board once it's been made
 let importing = false;
 const importInto = () => boards.filter(b => b.can_edit !== false);
 $("import-open").onclick = () => {
-  jira = null; $("jstart").hidden = false; $("jcheck").hidden = $("jgo").hidden = true;
-  say($("jmsg"), ""); $("jdlg").showModal();
+  job = null; $("jstart").hidden = false; $("jcheck").hidden = $("jgo").hidden = true;
+  $("jtitle").textContent = "Import"; say($("jmsg"), ""); $("jdlg").showModal();
 };
+const cameFrom = () => $("jform").elements.jfrom.value;
+$("jfrom").onchange = () => { $("how-trello").hidden = cameFrom() !== "Trello"; $("how-jira").hidden = !$("how-trello").hidden; say($("jmsg"), ""); };
 $("jcancel").onclick = () => $("jdlg").close();
 $("jdlg").addEventListener("cancel", e => { if (importing) e.preventDefault(); });
 $("jpick").onclick = () => $("jfile").click();
@@ -2203,19 +2207,29 @@ $("jfile").onchange = async () => {
   const file = $("jfile").files[0]; $("jfile").value = "";
   if (!file) return;
   say($("jmsg"), "Reading the file…");
-  let got;
-  try { got = file.size > MAX_CSV ? { problem: "That file is too big. Export one project at a time from Jira." } : Jira.read(await file.text()); }
-  catch { got = { problem: "That file couldn't be read. Export it from Jira again and try once more." }; }
+  let got, from = cameFrom();
+  try {
+    if (file.size > MAX_IMPORT_FILE) got = { problem: `That file is too big. ${from === "Jira" ? "Export one project at a time from Jira." : "Archive or delete some of the board's cards, then export it again."}` };
+    else {
+      // The file says where it's from, whichever was picked. A file from neither is explained for the one that was.
+      const text = await file.text(), isTrello = /^\uFEFF?\s*[{[]/.test(text);
+      got = isTrello ? Trello.read(text) : Jira.read(text);
+      if (got.problem && !isTrello && from === "Trello") got.problem = Trello.WRONG;
+      if (!got.problem) from = isTrello ? "Trello" : "Jira";
+    }
+  } catch { got = { problem: `That file couldn't be read. Export it from ${from} again and try once more.` }; }
   if (!got.problem && got.tickets.length > MAX_IMPORT)
-    got = { problem: `That file has ${got.tickets.length.toLocaleString("en-GB")} tickets, and up to ${MAX_IMPORT.toLocaleString("en-GB")} can be imported at a time. Filter them in Jira and export fewer.` };
+    got = { problem: `That file has ${got.tickets.length.toLocaleString("en-GB")} tickets, and up to ${MAX_IMPORT.toLocaleString("en-GB")} can be imported at a time. ${from === "Jira" ? "Filter them in Jira and export fewer." : "Archive the cards you don't need in Trello, then export it again."}` };
   if (!$("jdlg").open) return;
   if (got.problem) return say($("jmsg"), got.problem, true);
-  jira = got; say($("jmsg"), ""); showImport();
+  job = { ...got, from }; say($("jmsg"), ""); showImport();
 };
-// Each different value of `field`, with how many tickets have it, most used first.
+// Each different value of `field`, with how many tickets have it, most used first. Trello's
+// lists stay in their own order.
 function tally(field) {
   const n = new Map();
-  jira.tickets.forEach(t => { if (t[field]) n.set(t[field], (n.get(t[field]) || 0) + 1); });
+  job.tickets.forEach(t => { if (t[field]) n.set(t[field], (n.get(t[field]) || 0) + 1); });
+  if (field === "status" && job.from === "Trello") return [...n];   // already in the order of its lists
   return [...n].sort((a, b) => b[1] - a[1]);
 }
 function matchRow(value, n, options, pick) {
@@ -2227,16 +2241,22 @@ function matchRow(value, n, options, pick) {
   return row;
 }
 function showImport() {
-  const { tickets: found, projects, skipped, badDates } = jira;
+  const { tickets: found, projects, skipped, badDates, from } = job, trello = from === "Trello";
+  $("jtitle").textContent = "Import from " + from;
+  $("jstatus-name").textContent = trello ? "Where each Trello list goes" : "Where each Jira status goes";
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.private ? `${b.name} (private)` : b.name, b.id)));
-  $("jname").value = (projects[0] || "From Jira").slice(0, 80);
-  jira.columns = STARTERS; jira.order = []; listStatuses();
+  $("jname").value = (projects[0] || "From " + from).slice(0, 80);
+  job.columns = STARTERS; job.order = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length; listImported();
-  $("jsprint").checked = true;
-  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
-  if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
+  $("jsprint").checked = $("jended").checked = true;
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Comments and attached files stay in Trello. Each ticket ends with a link to its card." : "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  if (job.archived) notes.push(`${plural(job.archived, "archived card")} will be left out.`);
+  if (job.templates) notes.push(`${plural(job.templates, "template card")} will be left out.`);
+  if (job.shared) notes.push(`${plural(job.shared, "card")} ${job.shared === 1 ? "has" : "have"} more than one person. The first gets the ticket, and its description names the others.`);
+  if (job.spareSteps) notes.push(`${plural(job.spareSteps, "checklist step")} won't fit, as a ticket can have up to 50.`);
+  if (skipped) notes.push(`${plural(skipped, trello ? "card" : "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
   $("jstart").hidden = true; $("jcheck").hidden = $("jgo").hidden = false;
@@ -2252,7 +2272,7 @@ function listImported() {
       fits.includes(same) ? same.user_id : secret ? KEEP : EXPECT);
   }));
 }
-// The team-mate a Jira name belongs to. Someone here as just "Sam" is taken to be "Sam Lee",
+// The team-mate a name in the file belongs to. Someone here as just "Sam" is taken to be "Sam Lee",
 // unless there's another Sam it could be.
 const EXPECT = "expect";
 function sameMember(who, everyone) {
@@ -2261,13 +2281,13 @@ function sameMember(who, everyone) {
     || (everyone.filter(p => first(p) === first(who)).length === 1 && members.filter(m => first(m.name) === first(who)).length === 1
       && members.find(m => low(m.name) === first(who)));
 }
-// Each Jira status, with the columns it could go to: a new one, or the chosen board's. New
-// is picked for any that don't match a column, most used first, while there's room.
-const NEW = "new", guessFor = s => jira.tickets.find(t => t.status === s).column;
+// Each Trello list or Jira status, with the columns it could go to: a new one, or the chosen board's. New
+// is picked for any that don't match a column, in the order of tally(), while there's room.
+const NEW = "new", guessFor = s => job.tickets.find(t => t.status === s).column;
 const columnName = s => s.replace(/\s+/g, " ").trim().slice(0, 30).trim();
 function listStatuses() {
-  const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(jira.columns, jira.order);
-  let room = MOST_COLUMNS - jira.columns.length;
+  const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(job.columns, job.order);
+  let room = MOST_COLUMNS - job.columns.length;
   $("jstatus").replaceChildren(...tally("status").map(([s, n]) => {
     const same = all.find(p => p.name.toLowerCase() === columnName(s).toLowerCase());
     const options = [...(same ? [] : [[NEW, "New column"]]), ...all.map(p => [p.id, p.name]), ["", "Leave out"]];
@@ -2277,38 +2297,48 @@ function listStatuses() {
     return matchRow(s, n, options, pick);
   }));
 }
-// What a new column counts as comes from the status's name and what Jira says about it.
+// What a new column counts as comes from its name, and what Jira says about it.
 const newColumns = () => new Map(importList().filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), ...starterFor(t.status) }]));
 const starterFor = s => { const { status, colour } = STARTERS.find(c => c.status === guessFor(s)) || STARTERS[0]; return { status, colour }; };
-const todoColumn = () => (bestFor(placesWith(jira.columns, jira.order), "todo") || {}).id;    // where tickets not in a sprint would go
+const todoColumn = () => (bestFor(placesWith(job.columns, job.order), "todo") || {}).id;    // where tickets not in a sprint would go
 const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
+// Trello cards can be marked complete in any list, but here a ticket is finished if its column
+// is. Those go to the first list that's going to a finished column, or the board's own one.
+const endsIn = (s, to) => to[s] === NEW ? starterFor(s).status === "done" : (job.columns.find(c => c.id === to[s]) || {}).status === "done";
+const completeIn = to => job.tickets.filter(t => t.finished && to[t.status] && !endsIn(t.status, to));
 // The tickets being brought in, with the column each goes to.
 function importList() {
-  const to = matched("jstatus"), todo = todoColumn();
-  return jira.tickets.filter(t => to[t.status]).map(t => ({ ...t, column: to[t.status] === todo && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
+  const to = matched("jstatus"), todo = todoColumn(), early = new Set($("jended").checked ? completeIn(to) : []);
+  const ended = early.size && Object.keys(to).find(s => endsIn(s, to));
+  return job.tickets.filter(t => to[t.status]).map(t => early.has(t)
+    ? { ...t, moved: true, status: ended || t.status, column: ended ? to[ended] : bestFor(placesWith(job.columns, job.order), "done").id }
+    : ({ ...t, column: to[t.status] === todo && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
 }
 function paintImport() {
-  const to = matched("jstatus"), todo = todoColumn(), waiting = jira.tickets.filter(t => t.sprint === false && to[t.status] === todo).length, n = importList().length;
+  const to = matched("jstatus"), todo = todoColumn(), waiting = job.tickets.filter(t => t.sprint === false && to[t.status] === todo).length, complete = completeIn(to).length, n = importList().length;
   $("jname-row").hidden = !!$("jboard").value; $("jname").required = !$("jboard").value;
   // Jira shows work that isn't in a sprint in its backlog. A file with no sprints at all says nothing.
-  $("jsprint-row").hidden = !waiting || !jira.tickets.some(t => t.sprint);
+  $("jsprint-row").hidden = !waiting || !job.tickets.some(t => t.sprint);
   if ($("jsprint-row").hidden) $("jsprint").checked = false;
   $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
-  const over = newColumns().size + jira.columns.length - MOST_COLUMNS;
+  $("jended-row").hidden = !complete;
+  $("jended-text").textContent = `Put ${plural(complete, "card")} marked complete in a finished column`;
+  const over = newColumns().size + job.columns.length - MOST_COLUMNS;
   say($("jmsg"), over > 0 ? `A board can have up to ${MOST_COLUMNS} columns. Choose a column that's already there for ${over} more of these.` : "", true);
   $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
 }
 $("jboard").onchange = async () => {
-  const id = $("jboard").value, job = jira; listImported(); paintImport();
+  const id = $("jboard").value, now = job; listImported(); paintImport();
   const { data, order, error } = id ? await columnsOn(id) : { data: STARTERS, order: [] };
-  if (jira !== job || $("jboard").value !== id || error) return;
+  if (job !== now || $("jboard").value !== id || error) return;
   job.columns = data; job.order = order; listStatuses(); paintImport();
 };
-// The Jira key goes at the end of the description, which is how a second import knows
-// what's already here.
-const FROM_JIRA = /^From Jira: (\S+)$/m;
+// The Jira key, or the address of the Trello card, goes at the end of the description, which
+// is how a second import knows what's already here.
+const FROM = { Trello: /^From Trello: (\S+)$/m, Jira: /^From Jira: (\S+)$/m };
 function importRow(t, who, tags) {
-  const end = t.key ? "From Jira: " + t.key : "", top = [t.title.length > 140 && t.title, t.parent && "Part of: " + t.parent].filter(Boolean).join("\n\n").slice(0, 1000);
+  const end = t.key ? `From ${job.from}: ${t.key}` : "", others = t.others || [];
+  const top = [t.title.length > 140 && t.title, t.parent && "Part of: " + t.parent, others.length && "Also for: " + others.join(", ")].filter(Boolean).join("\n\n").slice(0, 1000);
   const body = [top, t.description].filter(Boolean).join("\n\n"), room = 4000 - (end ? end.length + 2 : 0);
   const pick = who[t.person] || "";
   return {
@@ -2317,6 +2347,7 @@ function importRow(t, who, tags) {
     ...t.place, priority: t.priority, due_date: t.due,
     assignee: pick === KEEP || pick === EXPECT ? t.person : "", assignee_id: pick && pick !== KEEP && pick !== EXPECT ? pick : null,
     label_ids: t.labels.map(l => tags.get(l.toLowerCase())).filter(Boolean).slice(0, 5),
+    ...(t.steps && t.steps.length ? { steps: t.steps } : {}),
   };
 }
 // Labels the tickets need, by name in lower case. A board can have 20, so the most used go first.
@@ -2328,7 +2359,7 @@ async function importLabels(id, list) {
   const fresh = [...wanted].filter(([k]) => !tags.has(k)).sort((a, b) => b[1].n - a[1].n);
   const room = Math.max(0, 20 - data.length);
   for (const [k, { name }] of fresh.slice(0, room)) {
-    const { data: made, error: bad } = await sb.from("labels").insert({ board_id: id, name, colour: COLOURS[tags.size % COLOURS.length] }).select().single();
+    const { data: made, error: bad } = await sb.from("labels").insert({ board_id: id, name, colour: job.colours && job.colours.get(k) || COLOURS[tags.size % COLOURS.length] }).select().single();
     if (bad) throw bad;
     tags.set(k, made.id);
   }
@@ -2336,7 +2367,7 @@ async function importLabels(id, list) {
 }
 // Makes the new columns, and gives each ticket its place. One with the same name is used again.
 async function importColumns(id, list) {
-  const { data, error } = await columnsOn(id), fresh = jira.columns === STARTERS;   // a new board, made just now
+  const { data, error } = await columnsOn(id), fresh = job.columns === STARTERS;   // a new board, made just now
   if (error) throw error;
   for (const [name, col] of newColumns()) {
     if (data.some(c => c.name.toLowerCase() === name)) continue;
@@ -2350,7 +2381,7 @@ async function importColumns(id, list) {
   });
 }
 // A new board starts with the usual columns. Once its tickets are in, the ones none of them
-// use are taken away, so it matches Jira. There's always one finished column and one that
+// use are taken away, so it matches the file. There's always one finished column and one that
 // isn't, and To do stays if anything is in the backlog, as that's where it goes next.
 async function dropUnused(id) {
   const [{ data: all, error }, rows] = await Promise.all([columnsOn(id), allRows(() => sb.from("tickets").select("id,column_id").eq("board_id", id).order("id", { ascending: true }))]);
@@ -2365,9 +2396,26 @@ async function dropUnused(id) {
     left = left.filter(x => x !== c);
   }
 }
+// Puts a new board's columns in the order of the Trello lists they came from.
+async function orderLikeLists(id, list) {
+  const { data, order, error } = await columnsOn(id);
+  if (error) return;                                      // the order can be changed by hand
+  const at = c => Math.min(MAX_IMPORT, ...list.filter(t => !t.moved && t.place && t.place.column_id === c.id).map(t => t.at));
+  await sb.from("boards").update({ column_order: placesWith(data, order).slice(1).sort((a, b) => at(a) - at(b)).map(c => c.id) }).eq("id", id);
+}
+// Tickets are sent 100 at a time, or fewer if they have long checklists, as each step takes the database a moment.
+function batches(list) {
+  const out = []; let steps = Infinity;
+  list.forEach(t => {
+    const n = (t.steps || []).length;
+    if (steps + n > 250 || out[out.length - 1].length === 100) { out.push([]); steps = 0; }
+    out[out.length - 1].push(t); steps += n;
+  });
+  return out;
+}
 $("jform").onsubmit = async e => {
   e.preventDefault();
-  if (!jira || importing) return;
+  if (!job || importing) return;
   const list = importList(), who = matched("jpeople"), name = $("jname").value.trim();
   if (!list.length) return;
   if (!$("jboard").value && !name) { $("jname").value = ""; $("jname").reportValidity(); return; }
@@ -2380,13 +2428,13 @@ $("jform").onsubmit = async e => {
     if (!id) {
       const { data, error } = await sb.from("boards").insert({ name }).select().single();
       if (error) throw error;
-      id = data.id; jira.made = data;
+      id = data.id; job.made = data;
     }
     const old = await allRows(() => sb.from("tickets").select("id,num,description").eq("board_id", id).order("num", { ascending: true }));
     if (old.error) throw old.error;
-    const here = new Set(old.data.map(t => (FROM_JIRA.exec(t.description) || [])[1]).filter(Boolean));
+    const here = new Set(old.data.map(t => (FROM[job.from].exec(t.description) || [])[1]).filter(Boolean));
     const todo = list.filter(t => !t.key || !here.has(t.key)); had = list.length - todo.length;
-    await importColumns(id, todo);
+    await importColumns(id, list);
     const { tags, left: over } = await importLabels(id, todo); left = over;
     const names = [...new Set(list.map(t => t.person))].filter(p => who[p] === EXPECT);
     if (names.length) {
@@ -2394,27 +2442,27 @@ $("jform").onsubmit = async e => {
       if (error) throw error;
       invitees = names.length;
     }
-    for (let i = 0; i < todo.length; i += 100) {
-      say($("jmsg"), `Adding tickets: ${i} of ${todo.length}…`);
-      const { error } = await sb.rpc("import_tickets", { to_board: id, items: todo.slice(i, i + 100).map(t => importRow(t, who, tags)) });
+    for (const some of batches(todo)) {
+      say($("jmsg"), `Adding tickets: ${added} of ${todo.length}…`);
+      const { error } = await sb.rpc("import_tickets", { to_board: id, items: some.map(t => importRow(t, who, tags)) });
       if (error) throw error;
-      added += Math.min(100, todo.length - i);
+      added += some.length;
     }
-    if (jira.made && id === jira.made.id) await dropUnused(id);
+    if (job.made && id === job.made.id) { await dropUnused(id); if (job.from === "Trello") await orderLikeLists(id, list); }
   });
   importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
   if (err) {
     // The board may have been made already, so trying again uses it.
-    if (jira.made && id === jira.made.id && !$("jboard").value) { $("jboard").add(new Option(jira.made.name, id)); $("jboard").value = id; }
+    if (job.made && id === job.made.id && !$("jboard").value) { $("jboard").add(new Option(job.made.name, id)); $("jboard").value = id; }
     paintImport();
-    say($("jmsg"), whyNot(err).replace("That change wasn't saved", "The import didn't finish") + (added ? ` ${plural(added, "ticket")} ${added === 1 ? "was" : "were"} added. Importing again adds the rest, except that tickets without a Jira key would be added twice.` : ""), true);
+    say($("jmsg"), whyNot(err).replace("That change wasn't saved", "The import didn't finish") + (added ? ` ${plural(added, "ticket")} ${added === 1 ? "was" : "were"} added. Importing again adds the rest${list.every(t => t.key) ? "" : `, except that tickets without a ${job.from === "Jira" ? "Jira key" : "link to Trello"} would be added twice`}.` : ""), true);
     return;
   }
-  carryNote = `${added ? plural(added, "ticket") + " imported from Jira." : "Nothing new to import."}`
+  carryNote = `${added ? plural(added, "ticket") + ` imported from ${job.from}.` : "Nothing new to import."}`
     + (had ? ` ${plural(had, "ticket")} ${had === 1 ? "was" : "were"} already on this board.` : "")
     + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "")
-    + (invitees ? (access.is_owner ? " Invite the people from Jira in Account, under Team." : " The team's owner can invite the people from Jira.") : "");
-  $("jdlg").close(); jira = null;
+    + (invitees ? (access.is_owner ? ` Invite the people from ${job.from} in Account, under Team.` : ` The team's owner can invite the people from ${job.from}.`) : "");
+  $("jdlg").close(); job = null;
   location.hash = "#/b/" + id;
 };
 

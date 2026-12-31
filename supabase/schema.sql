@@ -257,7 +257,7 @@ create index ticket_history_ticket_idx on public.ticket_history (ticket_id, crea
 create index ticket_history_team_idx on public.ticket_history (team_id, created_at);
 alter table public.ticket_history enable row level security;
 
--- People named on tickets imported from Jira who aren't in the team yet, for the owner to
+-- People named on tickets imported from Trello or Jira who aren't in the team yet, for the owner to
 -- invite. email is filled in when they're invited, so accept_invite() knows who has joined.
 create table public.expected_people (
   id         uuid primary key default gen_random_uuid(),
@@ -873,25 +873,36 @@ begin
 end $$;
 create trigger tickets_finished_email after update on public.tickets
   referencing old table as was_rows new table as now_rows for each statement execute function public.tickets_finished_email();
--- Adds up to 100 tickets at once, for the import from Jira. It runs as the person using
--- it, so the usual rules decide what they can add. Nobody is emailed about these:
--- tickets_email() looks for the setting, which only lasts for this call.
+-- Adds up to 100 tickets at once, for the imports from Trello and Jira, with their
+-- checklists. It runs as the person using it, so the usual rules decide what they can add.
+-- Nobody is emailed about these: tickets_email() looks for the setting, which only lasts
+-- for this call.
 create function public.import_tickets(to_board uuid, items jsonb) returns int
 language plpgsql set search_path = public as $$
-declare added int;
+declare ids uuid[]; s record; made_step uuid;
 begin
   if jsonb_typeof(items) is distinct from 'array' or jsonb_array_length(items) > 100 then
     raise exception 'Up to 100 tickets can be added at a time.';
   end if;
   perform set_config('kanbarn.importing', 'yes', true);
-  insert into tickets (board_id, title, description, status, priority, assignee, assignee_id, due_date, column_id, label_ids)
-    select to_board, i->>'title', coalesce(i->>'description', ''), i->>'status', i->>'priority', coalesce(i->>'assignee', ''),
-           (i->>'assignee_id')::uuid, (i->>'due_date')::date, (i->>'column_id')::uuid,
-           array(select x::uuid from jsonb_array_elements_text(coalesce(i->'label_ids', '[]')) x)
-      from jsonb_array_elements(items) with ordinality as list(i, at) order by at;
-  get diagnostics added = row_count;
+  with made as (
+    insert into tickets (board_id, title, description, status, priority, assignee, assignee_id, due_date, column_id, label_ids)
+      select to_board, i->>'title', coalesce(i->>'description', ''), i->>'status', i->>'priority', coalesce(i->>'assignee', ''),
+             (i->>'assignee_id')::uuid, (i->>'due_date')::date, (i->>'column_id')::uuid,
+             array(select x::uuid from jsonb_array_elements_text(coalesce(i->'label_ids', '[]')) x)
+        from jsonb_array_elements(items) with ordinality as list(i, at) order by at
+      returning id, num)
+  select array_agg(id order by num) into ids from made;
+  -- Tickets are numbered in the order they came, which is how each finds its checklist.
+  for s in select ids[at] as ticket, step->>'body' as body, coalesce((step->>'done')::boolean, false) as done
+             from jsonb_array_elements(items) with ordinality as list(i, at),
+                  jsonb_array_elements(coalesce(i->'steps', '[]')) with ordinality as steps(step, n) order by at, n
+  loop
+    insert into ticket_steps (ticket_id, body) values (s.ticket, s.body) returning id into made_step;
+    if s.done then update ticket_steps set done = true where id = made_step; end if;
+  end loop;
   perform set_config('kanbarn.importing', '', true);
-  return added;
+  return coalesce(cardinality(ids), 0);
 end $$;
 -- Anyone mentioned is told so. Otherwise a comment goes to whoever the ticket is for,
 -- whoever made it, and everyone who has already commented on it. Nobody gets both.

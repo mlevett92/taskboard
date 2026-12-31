@@ -620,7 +620,7 @@ delete from auth.users where id in ('88888888-8888-8888-8888-888888888888','7777
 reset role; reset search_path;
 select pg_temp.t('checklists: deleting the owner takes the team''s steps too', not exists(select 1 from ticket_steps));
 select pg_temp.t('checklists: the server functions can use them', has_table_privilege('service_role','public.ticket_steps','select') and has_table_privilege('service_role','public.ticket_steps','delete'));
--- Importing from Jira: a team of two and a board, and another team's board
+-- Importing: a team of two and a board, and another team's board
 reset role; insert into auth.users(id,email) values ('99999999-9999-9999-9999-999999999991','imp@x.com'),('99999999-9999-9999-9999-999999999992','mate@x.com'),('99999999-9999-9999-9999-999999999993','other@x.com');
 set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999993';
 select create_team('Others','Olu') \g /dev/null
@@ -639,6 +639,11 @@ insert into tickets(board_id,title,assignee_id) values (current_setting('i.b')::
 reset role; select pg_temp.t('import: but they are for tickets made afterwards', (select count(*) from notifications where user_id='99999999-9999-9999-9999-999999999992')=1); set role authenticated;
 select pg_temp.t('import: one bad ticket means none are added', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[{"title":"Fine","status":"todo","priority":"Low"},{"title":"Bad","status":"nope","priority":"Low"}]')$q$) and not exists(select 1 from tickets where title='Fine'));
 select pg_temp.t('import: 100 at a time, as a list', pg_temp.says($q$select import_tickets(current_setting('i.b')::uuid,(select jsonb_agg('{"title":"x","status":"todo","priority":"Low"}'::jsonb) from generate_series(1,101)))$q$,'Up to 100') and pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'{}')$q$));
+-- Checklists, which only Trello's file has
+select import_tickets(current_setting('i.b')::uuid,'[{"title":"No list","status":"todo","priority":"Low"},{"title":"Has list","status":"todo","priority":"Low","steps":[{"body":"b first","done":true},{"body":" a  second "},{"body":"b first","done":false}]},{"title":"Has one","status":"todo","priority":"Low","steps":[{"body":"only","done":true}]}]') \g /dev/null
+select pg_temp.t('import: checklists go on the right tickets, in order and ticked', (select string_agg(t.title||':'||s.body||':'||s.done, ',' order by t.num, s.created_at) from tickets t join ticket_steps s on s.ticket_id=t.id)='Has list:b first:true,Has list:a second:false,Has list:b first:false,Has one:only:true' and (select string_agg(steps||'/'||steps_done, ',' order by num) from tickets where title in ('No list','Has list','Has one'))='0/0,3/1,1/1');
+select pg_temp.t('import: a checklist over 50 steps means none are added', pg_temp.says($q$select import_tickets(current_setting('i.b')::uuid,(select jsonb_build_array(jsonb_build_object('title','Long','status','todo','priority','Low','steps',jsonb_agg('{"body":"x"}'::jsonb))) from generate_series(1,51)))$q$,'up to 50') and not exists(select 1 from tickets where title='Long'));
+delete from tickets where title in ('No list','Has list','Has one');
 select pg_temp.t('import: not onto another team''s board', pg_temp.fails($q$select import_tickets(current_setting('i.theirs')::uuid,'[{"title":"Sneaky","status":"todo","priority":"Low"}]')$q$));
 select pg_temp.t('import: nor given to someone in another team', pg_temp.fails($q$select import_tickets(current_setting('i.b')::uuid,'[{"title":"x","status":"todo","priority":"Low","assignee_id":"99999999-9999-9999-9999-999999999993"}]')$q$));
 reset role; update teams set suspended_at=now() where name='Importers'; set role authenticated;

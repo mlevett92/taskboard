@@ -712,7 +712,7 @@ with sync_playwright() as p:
     home()
     give=lambda data,name='jira.csv': pg.set_input_files('#jfile',[{'name':name,'mimeType':'text/csv','buffer':data}])
     fields=lambda q: pg.evaluate('q=>Object.fromEntries([...document.querySelectorAll(q+" select")].map(s=>[s.dataset.value,s.selectedOptions[0].text]))',q)
-    pg.click('#import-open'); check('import: starts with what to do in Jira', pg.is_visible('#jpick') and not pg.is_visible('#jgo')); pg.screenshot(path='shot-import-start.png')
+    pg.click('#import-open'); pg.check('#jfrom [value=Jira]'); check('import: starts with what to do in Jira', pg.is_visible('#how-jira') and not pg.is_visible('#how-trello') and pg.is_visible('#jpick') and not pg.is_visible('#jgo')); pg.screenshot(path='shot-import-start.png')
     give(b'name,age\r\nBob,3\r\n'); msg('#jmsg','no Summary column'); give(b''); msg('#jmsg','empty'); give(b'Summary\n'); msg('#jmsg','no tickets'); check('import: a wrong file is explained, and another can be chosen', pg.is_visible('#jpick'))
     give(('Summary\n'+'x\n'*2001).encode()); msg('#jmsg','2,001 tickets'); check('import: too many at once is refused', not pg.is_visible('#jgo'))
     give(csv(jira)); pg.wait_for_selector('#jgo'); check('import: says what it found', pg.inner_text('#jfound')=='Found 5 tickets in Website.' and pg.input_value('#jname')=='Website')

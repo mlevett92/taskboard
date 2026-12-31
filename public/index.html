@@ -52,7 +52,7 @@
     "Comments, mentions and files",
     "Private boards",
     "Slack updates",
-    "Import from Jira"
+    "Import from Trello and Jira"
    ]
   }
  ]
@@ -117,7 +117,7 @@
       <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
       <div class="f-mine"><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out, and we'll email you when something's nearly due.</p></div>
       <div class="f-people"><h3>More than one team</h3><p>Belong to several teams with one account. Each has its own boards, people and files.</p></div>
-      <div class="f-upload"><h3>Easy to move from Jira</h3><p>Bring in your tickets from a Jira export, with their priorities, due dates and labels.</p></div>
+      <div class="f-upload"><h3>Easy to move from Trello or Jira</h3><p>Bring in your work from an exported file, with its descriptions, due dates and labels.</p></div>
       <div class="f-undo"><h3>Room to change your mind</h3><p>Deleted boards wait in a bin for 30 days, and you can download your tickets at any time.</p></div>
     </div>
   </section>
@@ -233,7 +233,7 @@
         <p id="home-summary" class="hint"></p>
       </div>
       <div class="row">
-        <button type="button" id="import-open">Import from Jira</button>
+        <button type="button" id="import-open">Import</button>
         <button id="new-board" class="primary">New board</button>
       </div>
     </div>
@@ -652,25 +652,37 @@
   </form>
 </dialog>
 
-<!-- Import from Jira: choose a file, then check where everything goes -->
+<!-- Import from Trello or Jira: choose a file, then check where everything goes -->
 <dialog id="jdlg" aria-labelledby="jtitle">
   <form id="jform" class="stack">
-    <strong id="jtitle" tabindex="-1" autofocus>Import from Jira</strong>
+    <strong id="jtitle" tabindex="-1" autofocus>Import</strong>
     <div id="jstart" class="stack">
-      <ol class="how">
+      <fieldset id="jfrom"><legend class="field">Where is your work now?</legend>
+        <div class="steps">
+          <label><input type="radio" name="jfrom" value="Trello" checked>Trello</label>
+          <label><input type="radio" name="jfrom" value="Jira">Jira</label>
+        </div>
+      </fieldset>
+      <ol id="how-trello" class="how">
+        <li>In Trello, open the board, then its menu.</li>
+        <li>Choose Print, export and share, then Export as JSON. If it opens as a page of code, save that page as a file.</li>
+        <li>Choose that file here. You can check everything before it's added.</li>
+      </ol>
+      <ol id="how-jira" class="how" hidden>
         <li>In Jira, open the list of all your work and filter it to one project.</li>
         <li>Open the Export menu and choose the CSV file with all fields.</li>
         <li>Choose that file here. You can check everything before it's added.</li>
       </ol>
-      <button type="button" id="jpick" class="icon primary">Choose CSV file</button>
-      <input type="file" id="jfile" accept=".csv,text/csv" hidden>
+      <button type="button" id="jpick" class="icon primary">Choose file</button>
+      <input type="file" id="jfile" accept=".json,.csv,.txt,application/json,text/csv" hidden>
     </div>
     <div id="jcheck" class="stack" hidden>
       <p id="jfound"></p>
       <label>Add them to<select id="jboard"></select></label>
       <label id="jname-row">Board name<input id="jname" maxlength="80"></label>
-      <fieldset><legend class="field">Where each Jira status goes</legend><div id="jstatus" class="match"></div></fieldset>
+      <fieldset><legend class="field" id="jstatus-name"></legend><div id="jstatus" class="match"></div></fieldset>
       <label id="jsprint-row" class="check"><input type="checkbox" id="jsprint" checked><span id="jsprint-text"></span></label>
+      <label id="jended-row" class="check"><input type="checkbox" id="jended" checked><span id="jended-text"></span></label>
       <fieldset id="jpeople-row"><legend class="field">Who each person is</legend><div id="jpeople" class="match"></div></fieldset>
       <ul id="jnotes" class="hint how"></ul>
     </div>
@@ -803,6 +815,7 @@
 <script src="report.js"></script>
 <script src="human.js"></script>
 <script src="jira.js"></script>
+<script src="trello.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

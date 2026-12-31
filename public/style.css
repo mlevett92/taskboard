@@ -390,7 +390,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 @media (prefers-color-scheme:dark){.bcard{border-color:var(--line)}}
 @media (min-width:601px){#home .page-head>.row{justify-content:flex-end}}
 #others-private{margin:0;padding:0 var(--gutter) 24px;overflow-wrap:anywhere}
-#bwho .steps label{flex:1 1 auto;min-width:0;padding:7px 12px;text-align:center;overflow-wrap:anywhere}
+#bwho .steps label,#jfrom .steps label{flex:1 1 auto;min-width:0;padding:7px 12px;text-align:center;overflow-wrap:anywhere}
 #bwho .hint,#bshare-row .hint{margin:6px 0 0}
 /* A padlock before the words */
 .lock::before{content:"";flex:none;display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("lock.svg") center/contain no-repeat;-webkit-mask:url("lock.svg") center/contain no-repeat}
@@ -689,7 +689,7 @@ dialog p{margin:0}
 .tside .panel{padding:12px 14px}
 .icon{display:inline-flex;align-items:center;justify-content:center;gap:6px;justify-self:start;border-color:var(--field)}
 .icon::before{content:"";width:16px;height:16px;flex:none;background:currentColor;mask:var(--icon) center/contain no-repeat;-webkit-mask:var(--icon) center/contain no-repeat}
-/* Import from Jira */
+/* Import from Trello or Jira */
 #jdlg{width:min(560px,calc(100% - 32px))}
 #jdlg p{margin:0}
 #cdlg{width:min(700px,calc(100% - 32px))}

@@ -1942,7 +1942,7 @@ function showImport() {
     return matchRow(who, n, [[EXPECT, "New person to invite"], [KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : EXPECT);
   }));
   $("jsprint").checked = true;
-  const notes = ["You can drag columns into any order afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
@@ -2046,6 +2046,22 @@ async function importColumns(id, list) {
     t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
   });
 }
+// A new board starts with the usual columns. Once its tickets are in, the ones none of them
+// use are taken away, so it matches Jira. There's always one finished column and one that
+// isn't, and To do stays if anything is in the backlog, as that's where it goes next.
+async function dropUnused(id) {
+  const [{ data: all, error }, rows] = await Promise.all([columnsOn(id), allRows(() => sb.from("tickets").select("id,column_id").eq("board_id", id).order("id", { ascending: true }))]);
+  if (error || rows.error) return;                       // spare columns do no harm
+  const used = new Set(rows.data.map(t => t.column_id)), ended = c => c.status === "done";
+  if (used.has(null)) used.add((all.find(c => c.name === STARTERS[0].name) || {}).id);
+  let left = all;
+  for (const { name } of [...STARTERS].reverse()) {
+    const c = left.find(x => x.name === name);
+    if (!c || used.has(c.id) || !left.some(x => x !== c && ended(x) === ended(c))) continue;
+    if ((await sb.from("board_columns").delete().eq("id", c.id)).error) return;
+    left = left.filter(x => x !== c);
+  }
+}
 $("jform").onsubmit = async e => {
   e.preventDefault();
   if (!jira || importing) return;
@@ -2081,6 +2097,7 @@ $("jform").onsubmit = async e => {
       if (error) throw error;
       added += Math.min(100, todo.length - i);
     }
+    if (jira.made && id === jira.made.id) await dropUnused(id);
   });
   importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
   if (err) {

@@ -614,7 +614,7 @@ select pg_temp.t('import: not by visitors', pg_temp.fails($q$select import_ticke
 reset role; update teams set suspended_at=null where name='Importers';
 -- Columns and people from an import. Ida's team (Importers) and Olu's (Others) are from above
 set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999993';
-insert into board_columns(board_id,name,status) values (current_setting('i.theirs')::uuid,'Theirs','doing'); select set_config('i.tc',(select id::text from board_columns),false) \g /dev/null
+insert into board_columns(board_id,name,status) values (current_setting('i.theirs')::uuid,'Theirs','doing'); select set_config('i.tc',(select id::text from board_columns where name='Theirs'),false) \g /dev/null
 set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999991';
 insert into boards(name) values ('C1'); select set_config('i.c',(select id::text from boards where name='C1'),false) \g /dev/null
 insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'  Next   Up ','todo'),(current_setting('i.c')::uuid,'Deployed','done');
@@ -624,10 +624,12 @@ select pg_temp.t('columns: a ticket in one takes its status', (select status='to
 update tickets set column_id=current_setting('i.dep')::uuid, archived=true where title='c1';
 select pg_temp.t('columns: moving to one that counts as done allows archiving', (select status='done' and archived from tickets where title='c1'));
 update tickets set status='doing' where title='c1';
-select pg_temp.t('columns: changing only the status leaves the column', (select status='doing' and column_id is null and not archived from tickets where title='c1'));
-update tickets set column_id=current_setting('i.next')::uuid where title='c1'; update board_columns set status='review' where name='Next Up';
-select pg_temp.t('columns: its tickets follow when it counts as something else', (select status='review' and column_id is not null from tickets where title='c1'));
-select pg_temp.t('columns: names are tidied, and can''t repeat or copy the usual ones', exists(select 1 from board_columns where name='Next Up') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'next up','todo')$q$,'already has') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'In Progress','doing')$q$,'already has'));
+select pg_temp.t('columns: changing only the status puts it in the column for that', (select status='doing' and not archived and column_id=(select id from board_columns where board_id=current_setting('i.c')::uuid and name='In progress') from tickets where title='c1'));
+update tickets set column_id=current_setting('i.next')::uuid where title='c1'; update board_columns set status='done', colour='pink' where name='Next Up';
+select pg_temp.t('columns: its tickets are finished when it is', (select status='done' and column_id::text=current_setting('i.next') from tickets where title='c1'));
+update board_columns set status='doing' where name='Next Up';
+select pg_temp.t('columns: and not when it isn''t', (select status='doing' and column_id::text=current_setting('i.next') from tickets where title='c1'));
+select pg_temp.t('columns: names are tidied, and can''t repeat', exists(select 1 from board_columns where name='Next Up') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'next up','todo')$q$,'already has') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'In Progress','doing')$q$,'already has'));
 select pg_temp.t('columns: the backlog can''t have any', pg_temp.fails($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'Later','backlog')$q$));
 select pg_temp.t('columns: a ticket can''t use another board''s', pg_temp.fails($q$insert into tickets(board_id,title,column_id) values (current_setting('i.b')::uuid,'x',current_setting('i.next')::uuid)$q$) and pg_temp.fails($q$update tickets set column_id=current_setting('i.tc')::uuid where title='c1'$q$));
 update board_columns set name='Hacked' where id=current_setting('i.tc')::uuid; delete from board_columns where id=current_setting('i.tc')::uuid;
@@ -636,17 +638,25 @@ reset role; select pg_temp.t('columns: nor changed', exists(select 1 from board_
 select import_tickets(current_setting('i.c')::uuid, jsonb_build_array(jsonb_build_object('title','c2','status','todo','priority','Low','assignee','Sam Lee','column_id',current_setting('i.dep')), jsonb_build_object('title','c3','status','todo','priority','Low','assignee','SAM LEE'), jsonb_build_object('title','c4','status','todo','priority','Low','assignee','Someone Else'))) \g /dev/null
 select pg_temp.t('columns: the import can use them', (select status='done' and column_id::text=current_setting('i.dep') from tickets where title='c2'));
 delete from board_columns where name='Deployed';
-select pg_temp.t('columns: deleting one keeps its tickets', (select status='done' and column_id is null from tickets where title='c2'));
-insert into board_columns(board_id,name,status) select current_setting('i.c')::uuid,'N'||i,'todo' from generate_series(1,9) i;
-select pg_temp.t('columns: 10 extra at most', pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'N10','todo')$q$,'up to 10'));
+select pg_temp.t('columns: deleting one moves its tickets to another like it', (select status='done' and column_id=(select id from board_columns where board_id=current_setting('i.c')::uuid and name='Done') from tickets where title='c2'));
+select pg_temp.t('columns: a new board has four, each with a colour, in order', (select array_agg(c.name||' '||c.colour order by array_position(b.column_order,c.id::text))='{To do orange,In progress blue,Review teal,Done purple}' from boards b join board_columns c on c.board_id=b.id where b.id=current_setting('i.b')::uuid and c.status in ('todo','doing','review','done') and c.name in ('To do','In progress','Review','Done')));
+select pg_temp.t('columns: a new one goes beside those like it', (select b.column_order[2]=current_setting('i.next') from boards b where b.id=current_setting('i.c')::uuid));
+select pg_temp.t('columns: only the shared colours', pg_temp.fails($q$update board_columns set colour='red;x' where name='Next Up'$q$));
+select pg_temp.t('columns: the last finished one stays, and stays finished', pg_temp.says($q$delete from board_columns where board_id=current_setting('i.c')::uuid and name='Done'$q$,'at least one finished') and pg_temp.says($q$update board_columns set status='doing' where board_id=current_setting('i.c')::uuid and name='Done'$q$,'at least one finished'));
+update board_columns set name='Doing now' where board_id=current_setting('i.c')::uuid and name='In progress'; delete from board_columns where board_id=current_setting('i.c')::uuid and name in ('To do','Doing now');
+select pg_temp.t('columns: the usual ones can be renamed and deleted, keeping their tickets', not exists(select 1 from board_columns where board_id=current_setting('i.c')::uuid and name in ('To do','Doing now','In progress')) and (select count(*)=2 and bool_and(status<>'done' and column_id is not null) from tickets where board_id=current_setting('i.c')::uuid and title in ('c3','c4')));
+select pg_temp.t('columns: the last one that isn''t finished stays', pg_temp.says($q$delete from board_columns where board_id=current_setting('i.c')::uuid and status<>'done'$q$,'isn''t finished'));
+select pg_temp.t('columns: the homepage gets their names, colours and counts', (select bool_and((select sum((x->>'tickets')::int) from jsonb_array_elements(m.columns) x)=m.total-m.backlog) and count(*)=1 and bool_and(m.columns->0 ? 'colour') from my_boards() m where m.id=current_setting('i.c')::uuid));
+insert into board_columns(board_id,name,status) select current_setting('i.c')::uuid,'N'||i,'todo' from generate_series(1,14-(select count(*)::int from board_columns where board_id=current_setting('i.c')::uuid)) i;
+select pg_temp.t('columns: 14 at most', pg_temp.says($q$insert into board_columns(board_id,name,status) values (current_setting('i.c')::uuid,'More','todo')$q$,'up to 14'));
 update boards set column_order=array['done',current_setting('i.next'),'todo'] where name='C1';
 select pg_temp.t('columns: a board keeps their order', (select column_order[1]='done' and cardinality(column_order)=3 from boards where name='C1'));
 select pg_temp.t('columns: the order can''t be used to store other things', pg_temp.fails($q$update boards set column_order=array[repeat('x',900)] where name='C1'$q$) and pg_temp.fails($q$update boards set column_order=(select array_agg('x') from generate_series(1,21)) where name='C1'$q$));
 update boards set column_order=array['done'] where id=current_setting('i.theirs')::uuid;
-reset role; select pg_temp.t('columns: another team''s order can''t be changed', (select column_order='{}' from boards where id=current_setting('i.theirs')::uuid)); set role authenticated;
+reset role; select pg_temp.t('columns: another team''s order can''t be changed', (select cardinality(column_order)>1 from boards where id=current_setting('i.theirs')::uuid)); set role authenticated;
 select pg_temp.t('columns: the board and team can''t be changed', pg_temp.fails('update board_columns set team_id=gen_random_uuid()') and pg_temp.fails('update board_columns set board_id=gen_random_uuid()'));
 select delete_board(current_setting('i.c')::uuid) \g /dev/null
-select pg_temp.t('columns: hidden while their board is in the bin', not exists(select 1 from board_columns));
+select pg_temp.t('columns: hidden while their board is in the bin', not exists(select 1 from board_columns where board_id=current_setting('i.c')::uuid));
 select restore_board(current_setting('i.c')::uuid) \g /dev/null
 
 select expect_people(array['Sam Lee',' sam  lee ','','Ida','Kay']) \g /dev/null
@@ -897,7 +907,7 @@ update tickets set status='doing', due_date='2030-01-02', assignee_id=current_se
 select pg_temp.t('history: moving, giving and dating are each noted', (select string_agg(kind||' '||was||'>'||became,', ' order by created_at,kind) from ticket_history)='moved To do>In progress, assigned >Bo, due >2030-01-02' and (select bool_and(actor_name='Ann' and actor_id=auth.uid()) from ticket_history));
 update tickets set title='Job two', priority='High', description='x';
 select pg_temp.t('history: other changes aren''t', (select count(*) from ticket_history)=3);
-update tickets set column_id=(select id from board_columns); update board_columns set name='QA'; delete from board_columns;
+update tickets set column_id=(select id from board_columns where name='Testing'); update board_columns set name='QA' where name='Testing'; delete from board_columns where name='QA';
 select pg_temp.t('history: a board''s own columns, by the name they had', (select string_agg(was||'>'||became,', ' order by created_at) from ticket_history where kind='moved' and was<>'To do')='In progress>Testing, a deleted column>Review');
 update tickets set due_date=null, assignee_id=null, assignee='';
 select pg_temp.t('history: taking them off', (select string_agg(kind||' '||was||'>'||became,', ' order by kind) from ticket_history where became='')='assigned Bo>, due 2030-01-02>');

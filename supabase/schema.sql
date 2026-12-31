@@ -198,24 +198,27 @@ create unique index labels_name_idx on public.labels (board_id, lower(name));
 create index labels_team_idx on public.labels (team_id);
 alter table public.labels enable row level security;
 
--- Extra columns on a board, up to 10, beside To do, In progress, Review and Done. Each
--- counts as one of those four (status), so everything else can go on using tickets.status.
+-- A board's columns, up to 14. A new board starts with To do, In progress, Review and Done
+-- (boards_after_insert), and people can change any of them. All they choose is whether tickets
+-- in it are finished: status 'done'. The others only say what it was made as, for the homepage.
 create table public.board_columns (
   id         uuid primary key default gen_random_uuid(),
   board_id   uuid not null references public.boards on delete cascade,
   team_id    uuid not null references public.teams on delete cascade,  -- copied from the board
   name       text not null check (char_length(name) between 1 and 30),
   status     text not null check (status in ('todo', 'doing', 'review', 'done')),
+  colour     text not null default 'blue'
+             check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
   created_at timestamptz not null default now()
 );
 create unique index board_columns_name_idx on public.board_columns (board_id, lower(name));
 create index board_columns_team_idx on public.board_columns (team_id);
 alter table public.board_columns enable row level security;
--- The extra column a ticket is in, if any. tickets_before_write keeps it and status in step.
+-- The column a ticket is in, or null for the backlog. tickets_before_write keeps it and status in step.
 alter table public.tickets add column column_id uuid references public.board_columns on delete set null;
 create index tickets_column_idx on public.tickets (column_id);
--- The order of a board's columns, once someone has moved one: 'todo', 'doing', 'review' and
--- 'done', and the IDs of its own. The website ignores any it doesn't know and slots in any missing.
+-- The IDs of a board's columns, in order. The website ignores any it doesn't know and puts any
+-- that are missing last.
 alter table public.boards add column column_order text[] not null default '{}'
   check (cardinality(column_order) <= 20 and char_length(array_to_string(column_order, ',')) <= 800);
 
@@ -622,7 +625,6 @@ create trigger boards_before_write before insert or update on public.boards
 -- can only be added to a board that belongs to the team of the person adding it.
 create function public.tickets_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare counts_as text;
 begin
   if tg_op = 'INSERT' then
     update boards set ticket_counter = ticket_counter + 1
@@ -648,12 +650,16 @@ begin
     new.label_ids := array(select l.id from labels l where l.board_id = new.board_id and l.id = any(new.label_ids) order by l.created_at, l.id);
     if cardinality(new.label_ids) > 5 then raise exception 'A ticket can have up to 5 labels.'; end if;
   end if;
-  -- A column decides the status. Changing only the status takes the ticket out of it.
-  if new.column_id is not null then
-    select status into counts_as from board_columns where id = new.column_id and board_id = new.board_id;
+  -- A ticket is in the backlog or in a column, which decides its status. One that's given only
+  -- a status, or whose column has been deleted, goes in the column that suits it best.
+  if new.column_id is not null and (tg_op = 'INSERT' or new.column_id is distinct from old.column_id) then
+    select status into new.status from board_columns where id = new.column_id and board_id = new.board_id;
     if not found then raise exception 'That column isn''t on this board.'; end if;
-    if tg_op = 'INSERT' or new.column_id is distinct from old.column_id then new.status := counts_as;
-    elsif new.status <> counts_as then new.column_id := null; end if;
+  elsif new.status = 'backlog' then
+    new.column_id := null;
+  elsif new.status in ('todo', 'doing', 'review', 'done') and not exists (select 1 from board_columns where id = new.column_id and status = new.status) then
+    new.column_id := column_for(new.board_id, new.status);
+    new.status := coalesce((select status from board_columns where id = new.column_id), new.status);
   end if;
   -- Only finished tickets stay archived, so reopening one brings it back.
   new.archived := new.archived and new.status = 'done';
@@ -1092,17 +1098,19 @@ language plpgsql security definer set search_path = public as $$
 begin
   new.name := trim(regexp_replace(new.name, '\s+', ' ', 'g'));
   if tg_op = 'INSERT' then
-    select team_id into new.team_id from boards where id = new.board_id and team_id = my_team() for update;
+    -- A new board's own columns are added by boards_after_insert, inside another trigger.
+    select team_id into new.team_id from boards where id = new.board_id and (team_id = my_team() or pg_trigger_depth() > 1) for update;
     if not found then raise exception 'Board not found'; end if;
-    if (select count(*) from board_columns where board_id = new.board_id) >= 10 then
-      raise exception 'A board can have up to 10 extra columns.';
+    if (select count(*) from board_columns where board_id = new.board_id) >= 14 then
+      raise exception 'A board can have up to 14 columns.';
     end if;
     new.created_at := clock_timestamp();
   else
     new.board_id := old.board_id; new.team_id := old.team_id; new.created_at := old.created_at;
     perform 1 from boards where id = new.board_id for update;
+    if (new.status = 'done') <> (old.status = 'done') then perform keep_column(old); end if;
   end if;
-  if lower(new.name) in ('backlog', 'to do', 'in progress', 'review', 'done')
+  if lower(new.name) = 'backlog'
      or exists (select 1 from board_columns where board_id = new.board_id and lower(name) = lower(new.name) and id <> new.id) then
     raise exception 'This board already has a column with that name.';
   end if;
@@ -1111,7 +1119,68 @@ end $$;
 create trigger columns_before_write before insert or update on public.board_columns
   for each row execute function public.columns_before_write();
 
--- When a column counts as something else, so do its tickets.
+-- The column a ticket belongs in when only its status is known, or its own has been deleted:
+-- one with that status, or else the first that's finished or unfinished to match.
+create function public.column_for(board uuid, wanted text) returns uuid
+language sql stable security definer set search_path = public as $$
+  select c.id from board_columns c join boards b on b.id = c.board_id
+   where c.board_id = board and (c.status = 'done') = (wanted = 'done')
+   order by c.status = wanted desc, coalesce(array_position(b.column_order, c.id::text), 99), c.created_at, c.id
+   limit 1;
+$$;
+
+-- Every board needs somewhere for finished tickets and somewhere for the rest, so the last
+-- column of either kind can't be deleted or changed to the other.
+create function public.keep_column(c public.board_columns) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from board_columns o where o.board_id = c.board_id and o.id <> c.id and (o.status = 'done') = (c.status = 'done')) then return; end if;
+  if c.status = 'done' then raise exception 'A board needs at least one finished column.'; end if;
+  raise exception 'A board needs at least one column that isn''t finished.';
+end $$;
+
+create function public.columns_before_delete() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  -- When the whole board or team is going, its columns go too.
+  perform 1 from boards b join teams t on t.id = b.team_id where b.id = old.board_id for update of b;
+  if found then perform keep_column(old); end if;
+  return old;
+end $$;
+create trigger columns_before_delete before delete on public.board_columns
+  for each row execute function public.columns_before_delete();
+
+-- A new column goes beside those like it: after the last with its status, or before the last
+-- finished one. People can move it from there.
+create function public.columns_after_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare ids text[]; kinds text[]; at int;
+begin
+  select array_agg(c.id::text order by c.rank, c.created_at, c.id), array_agg(c.status order by c.rank, c.created_at, c.id) into ids, kinds
+    from (select o.*, coalesce(array_position(b.column_order, o.id::text), 99) as rank
+            from board_columns o join boards b on b.id = o.board_id where o.board_id = new.board_id and o.id <> new.id) c;
+  ids := coalesce(ids, '{}'); kinds := coalesce(kinds, '{}');
+  at := case when new.status = 'done' then (array_positions(kinds, 'done'))[cardinality(array_positions(kinds, 'done'))] - 1
+             else coalesce((array_positions(kinds, new.status))[cardinality(array_positions(kinds, new.status))], array_position(kinds, 'done') - 1) end;
+  at := coalesce(at, cardinality(ids));
+  update boards set column_order = ids[1:at] || new.id::text || ids[at + 1:] where id = new.board_id;
+  return null;
+end $$;
+create trigger columns_after_insert after insert on public.board_columns
+  for each row execute function public.columns_after_insert();
+
+-- What a new board starts with.
+create function public.boards_after_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into board_columns (board_id, name, status, colour)
+    values (new.id, 'To do', 'todo', 'orange'), (new.id, 'In progress', 'doing', 'blue'), (new.id, 'Review', 'review', 'teal'), (new.id, 'Done', 'done', 'purple');
+  return null;
+end $$;
+create trigger boards_after_insert after insert on public.boards
+  for each row execute function public.boards_after_insert();
+
+-- When a column becomes finished, or stops being, so do its tickets.
 create function public.columns_after_update() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -1576,9 +1645,10 @@ $$;
 create function public.my_boards() returns table (
   id uuid, name text, created_at timestamptz, last_activity timestamptz,
   total int, backlog int, todo int, doing int, review int, done int,
-  can_edit boolean, can_delete boolean, colour text, archived int
+  can_edit boolean, can_delete boolean, colour text, archived int, columns jsonb
 )
 language sql stable security invoker set search_path = public as $$
+  with filled as (select t.column_id, count(*) as n from tickets t where t.column_id is not null and not t.archived group by 1)
   select b.id, b.name, b.created_at,
          greatest(b.updated_at, max(t.updated_at)),
          (count(t.id) filter (where not t.archived))::int,
@@ -1590,7 +1660,11 @@ language sql stable security invoker set search_path = public as $$
          can_edit_board(b.id),
          is_owner() or coalesce(b.created_by = auth.uid(), false),
          b.colour,
-         (count(*) filter (where t.archived))::int
+         (count(*) filter (where t.archived))::int,
+         -- those with tickets in, in order: name, colour and how many
+         (select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'colour', c.colour, 'tickets', f.n)
+                                    order by coalesce(array_position(b.column_order, c.id::text), 99), c.created_at, c.id), '[]')
+            from board_columns c join filled f on f.column_id = c.id where c.board_id = b.id)
   from boards b
   left join tickets t on t.board_id = b.id
   group by b.id
@@ -1870,8 +1944,8 @@ grant insert (board_id, name, colour) on public.labels to authenticated;
 grant update (name, colour) on public.labels to authenticated;
 grant select, insert, update, delete on public.labels to service_role;
 grant select, delete on public.board_columns to authenticated;
-grant insert (board_id, name, status) on public.board_columns to authenticated;
-grant update (name, status) on public.board_columns to authenticated;
+grant insert (board_id, name, status, colour) on public.board_columns to authenticated;
+grant update (name, status, colour) on public.board_columns to authenticated;
 grant select, insert, update, delete on public.board_columns to service_role;
 grant select on public.expected_people to authenticated;
 grant select, insert, update, delete on public.expected_people to service_role;

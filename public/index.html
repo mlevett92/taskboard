@@ -56,7 +56,7 @@
     <h2>Everything a small team needs</h2>
     <div class="feats">
       <div class="f-board"><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
-      <div class="f-columns"><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Add up to 10 of your own and put them in any order.</p></div>
+      <div class="f-columns"><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Rename them, pick their colours, and add more in any order.</p></div>
       <div class="f-list"><h3>A backlog for later</h3><p>Keep future jobs off the board until you're ready, then move several over at once.</p></div>
       <div class="f-tick"><h3>Checklists and labels</h3><p>Split a job into small steps to tick off, and use labels to find related tickets.</p></div>
       <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
@@ -512,15 +512,15 @@
   </div>
 </dialog>
 
-<!-- A board's extra columns -->
+<!-- A board's columns -->
 <dialog id="cdlg" aria-labelledby="coltitle">
   <div class="stack">
     <strong id="coltitle">Columns on this board</strong>
-    <p class="hint">Every board has To do, In progress, Review and Done. You can add up to 10 more, and drag them into any order on the board. Tickets in a column that counts as Done are finished. Deleting a column keeps its tickets.</p>
+    <p class="hint">Tick Finished on any column where the work is done. Those tickets stop being overdue and can be archived. Deleting a column keeps its tickets.</p>
     <ul id="collist" class="llist"></ul>
     <form id="colform" class="ladd" novalidate>
       <label>New column<input id="colname" maxlength="30" autocomplete="off" placeholder="For example: Testing"></label>
-      <label>What it counts as<select id="colwhere"></select></label>
+      <label>Colour<select id="colcolour"></select></label>
       <button class="primary" id="coladd">Add column</button>
     </form>
     <p id="colmsg" class="msg" role="status" hidden></p>

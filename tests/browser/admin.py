@@ -92,7 +92,7 @@ def api(route):
     if name == 'admin_fix_error': next(e for e in S['errors'] if e['id'] == sent['report'])['fixed_at'] = now() if sent['fixed'] else None; return route.fulfill(status=204, headers=cors)
     if name == 'admin_activity': return done(S['log'])
     if name == 'my_access': return done(dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user()['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=not S['suspended'], status=None, suspended=S['suspended'], site_admin=S['site_admin'], banned=S['banned'], free_for_life=S['free']))
-    if name == 'my_boards': return done([dict(id=BOARD, name='Work', created_at=now(9), last_activity=now(1), total=0, backlog=0, todo=0, doing=0, review=0, done=0, can_edit=not S['suspended'], can_delete=True, colour='blue', archived=0)])
+    if name == 'my_boards': return done([dict(id=BOARD, name='Work', created_at=now(9), last_activity=now(1), total=0, backlog=0, todo=0, doing=0, review=0, done=0, can_edit=not S['suspended'], can_delete=True, colour='blue', archived=0, columns=[])])
     done([])
 
 with sync_playwright() as p:

@@ -26,7 +26,16 @@
    "@id": "https://kanbarn.com/#website",
    "name": "Kanbarn",
    "url": "https://kanbarn.com/",
-   "inLanguage": "en-GB"
+   "inLanguage": "en-GB",
+   "publisher": { "@id": "https://kanbarn.com/#organization" }
+  },
+  {
+   "@type": "Organization",
+   "@id": "https://kanbarn.com/#organization",
+   "name": "Kanbarn",
+   "url": "https://kanbarn.com/",
+   "logo": "https://kanbarn.com/icons/icon-512.png",
+   "email": "support@kanbarn.com"
   },
   {
    "@type": "WebApplication",
@@ -38,6 +47,7 @@
    "operatingSystem": "Any, in a web browser",
    "image": "https://kanbarn.com/pictures/share.png",
    "inLanguage": "en-GB",
+   "publisher": { "@id": "https://kanbarn.com/#organization" },
    "isAccessibleForFree": true,
    "offers": {
     "@type": "Offer",
@@ -51,6 +61,8 @@
     "Checklists and labels",
     "Comments, mentions and files",
     "Private boards",
+    "Search across every board",
+    "Reminders of due dates by email",
     "Slack updates",
     "Import from Trello and Jira"
    ]
@@ -117,7 +129,10 @@
       <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
       <div class="f-mine"><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out, and we'll email you when something's nearly due.</p></div>
       <div class="f-people"><h3>More than one team</h3><p>Belong to several teams with one account. Each has its own boards, people and files.</p></div>
-      <div class="f-upload"><h3>Easy to move from Trello or Jira</h3><p>Bring in your work from an exported file, with its descriptions, due dates and labels.</p></div>
+      <div class="f-upload"><h3>Easy to move from Trello or Jira</h3><p>Bring in your work from an exported file, with its descriptions, due dates, labels and comments.</p></div>
+      <div class="f-find"><h3>Find any ticket</h3><p>Search every board at once, by words, person, label or ticket number.</p></div>
+      <div class="f-lock"><h3>Boards just for you</h3><p>Keep a board private while you work something out, then share it with your team when you're ready.</p></div>
+      <div class="f-link"><h3>Updates in Slack</h3><p>Connect a channel to hear when tickets are given to someone, commented on or finished.</p></div>
       <div class="f-undo"><h3>Room to change your mind</h3><p>Deleted boards wait in a bin for 30 days, and you can download your tickets at any time.</p></div>
     </div>
   </section>
@@ -133,7 +148,19 @@
     <h2>Moving from another tool?</h2>
     <div class="guides">
       <a href="trello-alternative.html"><h3>Kanbarn and Trello</h3><p>How the free plans compare, and when Trello is the better choice.</p></a>
+      <a href="move-from-trello.html"><h3>Moving from Trello</h3><p>Import a board with its lists, checklists and comments.</p></a>
       <a href="move-from-jira.html"><h3>Moving from Jira</h3><p>Bring your tickets over in a few steps, and see what comes with them.</p></a>
+    </div>
+  </section>
+  <section>
+    <h2>Common questions</h2>
+    <div class="asked">
+      <div><h3>Is Kanbarn free?</h3><p>Yes. There are no paid plans and no adverts, and donations are optional. If we offer paid plans in future, we'll email you first, and you'll never be charged unless you choose one.</p></div>
+      <div><h3>How much can a team have?</h3><p>Up to 20 people, 50 boards and 5,000 tickets, with 100 MB for files. You can belong to several teams.</p></div>
+      <div><h3>Is there a phone app?</h3><p>Not yet. Kanbarn works in your phone's browser, and you can add it to your home screen. It needs an internet connection.</p></div>
+      <div><h3>Who can see our boards?</h3><p>Only people in your team, and only you can see a board you make private. Boards can't be made public.</p></div>
+      <div><h3>Can we bring our work from Trello or Jira?</h3><p>Yes. Export it as a file, then import it here. See the steps for <a href="move-from-trello.html">Trello</a> and <a href="move-from-jira.html">Jira</a>.</p></div>
+      <div><h3>Where is our work kept?</h3><p>Our database is in Frankfurt, Germany. The <a href="privacy.html">privacy policy</a> says what we store and which companies handle it.</p></div>
     </div>
   </section>
   <section class="free">

@@ -247,8 +247,9 @@
         const placed = t => t.column_id ? (S.columns.find(c => c.id === t.column_id) || { name: "a deleted column" }).name : "Backlog";
         if (table === "tickets") hit.forEach(r => { const was = [placed(r), r.assignee_id, r.assignee, r.due_date || ""]; setTimeout(() => { const add = (kind, was, became) => S.history.push({ id: "h" + (S.history.length + 1), ticket_id: r.id, actor_id: me(), actor_name: S.members.find(m => m.user_id === me())?.name || "", kind, was, became, created_at: now() });
           if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); }, 0); });
-        hit.forEach(r => { Object.assign(r, payload, table === "labels" ? {} : { updated_at: now() }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; });
-        return { data: hit.map(r => ({ id: r.id })), count: hit.length, error: null };
+        const when = now();
+        hit.forEach(r => { Object.assign(r, payload, table === "labels" ? {} : { updated_at: when }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; if (table === "tickets" && last) last.set(r.id, shape(r)); });
+        return { data: hit.slice(0, 1000).map(r => ({ id: r.id, updated_at: r.updated_at })), count: hit.length, error: null };
       }
       if (op === "delete") {
         const [gone] = rows().splice(i, 1);

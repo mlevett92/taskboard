@@ -134,7 +134,42 @@ function say(node, text, bad) {
   node.hidden = !text;
   node.classList.toggle("bad", !!bad);
 }
-const note = t => say($("notice"), t);
+// Messages pop up in the corner (#notice): the latest ordinary one, and the latest problem,
+// which stays until it's closed. The others go by themselves, but not while they're pointed
+// at, in use or in a hidden tab. Problems with loading a page (`page`) go when it does.
+// `undo` adds a button for taking back what was just done.
+const cards = { ok: null, bad: null };
+function dropNote(kind) {
+  const card = cards[kind];
+  if (!card) return;
+  clearTimeout(card.timer); cards[kind] = null;
+  const inside = card.contains(document.activeElement);
+  card.remove();
+  if (!cards.ok && !cards.bad && $("notice").matches(":popover-open")) $("notice").hidePopover();
+  if (inside && !$("board-view").hidden) $("on-board").focus({ preventScroll: true });
+}
+function note(text, { bad = false, stay = bad, page = false, undo = null } = {}) {
+  dropNote("ok");
+  if (bad || !text) dropNote("bad");
+  if (!text) return;
+  const kind = bad ? "bad" : "ok", box = $("notice"), card = el("div", "note" + (bad ? " bad" : "")), close = el("button", "shut", "×");
+  card.append(el("p", null, text)); card.page = page;
+  if (undo) { const b = el("button", "undo", "Undo"); b.type = "button"; b.onclick = () => { dropNote(kind); undo(); }; card.append(b); }
+  close.type = "button"; close.title = "Close"; close.setAttribute("aria-label", "Close message"); close.onclick = () => dropNote(kind); card.append(close);
+  if (bad) card.setAttribute("role", "alert"); else $("moved").textContent = text;    // read out
+  cards[kind] = card; box.append(card);
+  // Above any window that's open
+  if (box.matches(":popover-open") && document.querySelector("dialog[open]")) box.hidePopover();
+  if (!box.matches(":popover-open")) box.showPopover();
+  if (stay) return;
+  const wait = () => {
+    clearTimeout(card.timer);
+    card.timer = setTimeout(() => { if (document.hidden || card.matches(":hover") || card.contains(document.activeElement)) wait(); else dropNote(kind); }, Math.max(undo ? 10000 : 6000, text.length * 80));
+  };
+  card.onmouseleave = wait; wait();
+}
+// Moving to another page leaves only problems people may not have read.
+function clearNotes() { dropNote("ok"); if (cards.bad && cards.bad.page) dropNote("bad"); }
 function show(view) {
   $("boot").hidden = view !== "boot";
   $("welcome").hidden = view !== "welcome"; $("auth").hidden = view !== "auth";
@@ -262,7 +297,7 @@ async function route(event) {
   if (!$("newpw-form").hidden && session) return;
   if (session && needPassword) { showNewPassword(); return; }
   if (!session) {
-    inAs = null; teamId = ""; asks = []; mainTry++; paintMain(); say($("mains-msg"), "");
+    inAs = null; teamId = ""; asks = []; note(""); mainTry++; paintMain(); say($("mains-msg"), "");
     keep(sessionStorage, "team"); keep(localStorage, "team"); $("asks").replaceChildren();
     access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
@@ -321,7 +356,8 @@ window.addEventListener("hashchange", () => {
   if (!session && $("boot").hidden && $("newpw-form").hidden) return showSignedOut(true);
   if (!session || $("app").hidden) return;
   const keep = carryNote; carryNote = "";
-  note(keep); showRoute();
+  clearNotes(); if (keep) note(keep);
+  showRoute();
 });
 
 // ------------------------------------------------------------------ routing
@@ -519,7 +555,7 @@ async function openAccount(tab) {
   renderAccess(); renderTeam();
   const [, ok] = await Promise.all([loadAccess(), loadPeople(), tab === "team" && loadSlack()]);
   if (seq !== navSeq) return;
-  if (!ok) note("Your team couldn't be loaded. Reload the page to try again.");
+  if (!ok) note("Your team couldn't be loaded. Reload the page to try again.", { bad: true, page: true });
   renderTeam();
   if (tab === "plan") await Promise.all([loadInvoices(seq), showStorage()]);
 }
@@ -783,7 +819,7 @@ async function joinAnother(i, button) {
   button.disabled = true;
   const { data, error } = await sb.rpc("accept_invite", { invite: i.id, person_name: (myself() || {}).name });
   if (!error) return openTeam(data, `You've joined ${i.team_name}.`, "#/");
-  $("team-menu").hidePopover(); note(teamError(error)); await loadAsks();
+  $("team-menu").hidePopover(); note(teamError(error), { bad: true }); await loadAsks();
 }
 // An invitation to another team. Their name comes with them.
 function askBox(i) {
@@ -792,7 +828,7 @@ function askBox(i) {
   join.onclick = () => joinAnother(i, join);
   twoStep(no, "Confirm: decline", async () => {
     const { error } = await sb.rpc("decline_invite", { invite: i.id });
-    note(error ? teamError(error) : `You've turned down the invitation to ${i.team_name}.`); await loadAsks();
+    note(error ? teamError(error) : `You've turned down the invitation to ${i.team_name}.`, { bad: !!error }); await loadAsks();
   });
   row.append(join, no); box.append(el("p", null, `${i.invited_by} invited you to join ${i.team_name}.`), row);
   return box;
@@ -850,7 +886,7 @@ function avatar(p, size) {
 // undefined if there isn't one, or null if the list couldn't be loaded.
 async function loadBoards(id) {
   const { data, error } = await sb.rpc("my_boards");
-  if (error) { note(offline(error) ? "Your boards couldn't be loaded. Check your connection and reload the page." : "Your boards couldn't be loaded" + OUR_SIDE); return null; }
+  if (error) { note(offline(error) ? "Your boards couldn't be loaded. Check your connection and reload the page." : "Your boards couldn't be loaded" + OUR_SIDE, { bad: true, page: true }); return null; }
   boards = data; boardsLoaded = true; renderSide();
   if (id) {
     const found = boards.find(b => b.id === id);
@@ -876,7 +912,7 @@ async function loadTickets(boardId) {
   const [{ data, error }, tags, own] = await Promise.all([boardTickets(boardId), labelsOn(boardId), columnsOn(boardId)]);
   if (!own.error && board && board.id === boardId) { columns = own.data; columnOrder = own.order; }
   if (!tags.error && board && board.id === boardId) setLabels(tags.data);
-  if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE); return; }
+  if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE, { bad: true, page: true }); return; }
   tickets = data; loaded = true; seenAt = newest(data);
 }
 const canWrite = () => !board || board.can_edit !== false;
@@ -906,7 +942,7 @@ function whyNot(err) {
 }
 function failed(err) {
   if (err && err.code === "42501") loadAccess().then(render);
-  note(whyNot(err));
+  note(whyNot(err), { bad: true });
   return showRoute();
 }
 // One write at a time per item so quick drags and edits land in order.
@@ -923,9 +959,9 @@ function attempt(id, fn) {
 function move(id, place) {
   const t = tickets.find(x => x.id === id), to = placeAt(place);
   if (!t || !canWrite() || placeOf(t) === to.id) return;
-  const at = goingTo(to);
+  const at = goingTo(to), was = [{ id, place: placeOf(t) }];
   Object.assign(t, at, { status: to.status }); render();
-  $("moved").textContent = `${key(t)} moved to ${to.name}`;
+  note(`${key(t)} moved to ${to.name}`, { undo: () => undoMove(was, to) });
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
@@ -951,11 +987,12 @@ function moveTicked(place) {
   const to = placeAt(place), list = tickedNow().filter(t => placeOf(t) !== to.id);
   if (!canWrite()) return;
   const at = goingTo(to);
+  const from = list.map(t => ({ id: t.id, place: placeOf(t) }));
   const was = list.map(t => ({ t, status: t.status, column_id: t.column_id })), before = list.map(t => queue[t.id]);
   tickedNow().forEach(t => ticked.delete(t.id));
   list.forEach(t => Object.assign(t, at, { status: to.status })); render();
   if (!list.length) return;
-  $("moved").textContent = `${plural(list.length, "ticket")} moved to ${to.name}`;
+  note(`${plural(list.length, "ticket")} moved to ${to.name}`, { undo: () => undoMove(from, to) });
   const run = attempt("ticked:" + board.id, async () => {
     await Promise.all(before);
     for (const from of new Set(was.map(w => w.status))) {
@@ -973,6 +1010,26 @@ function moveTicked(place) {
     was.forEach(({ t, status, column_id }) => { Object.assign(t, { status, column_id }); ticked.add(t.id); });   // still ticked, to try again
     return failed(err);
   });
+}
+// Puts tickets back where they were (`was`, with the place each came from). Any that someone
+// has moved on from `to` since are left alone.
+function undoMove(was, to) {
+  if (!board || !canWrite()) return;
+  const back = was.map(w => ({ ...w, t: tickets.find(t => t.id === w.id) })).filter(w => w.t && placeOf(w.t) === to.id);
+  if (!back.length) return note(was.length === 1 ? "That ticket has been moved again since, so it was left where it is." : "Those tickets have been moved again since, so they were left where they are.");
+  const before = back.map(w => queue[w.id]), groups = new Map();
+  back.forEach(w => { const from = placeAt(w.place); groups.set(from, [...(groups.get(from) || []), w.id]); Object.assign(w.t, goingTo(from), { status: from.status }); });
+  render();
+  $("moved").textContent = back.length === 1 ? `${key(back[0].t)} is back in ${placeAt(back[0].place).name}` : `${plural(back.length, "ticket")} put back`;
+  const run = attempt("ticked:" + board.id, async () => {
+    await Promise.all(before);
+    for (const [from, ids] of groups) for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await sb.from("tickets").update(goingTo(from)).in("id", ids.slice(i, i + 100)).eq(...(to.id === "backlog" ? ["status", "backlog"] : ["column_id", to.id]));
+      if (error) throw error;
+    }
+  });
+  back.forEach(w => { queue[w.id] = run; });
+  run.then(err => { if (err) return failed(err); });
 }
 // Where a dragged ticket is dropped. A ticked one takes the other ticked ones with it.
 const dropTicket = (id, place) => ticked.has(id) ? moveTicked(place) : move(id, place);
@@ -1414,13 +1471,26 @@ function archiveDone() {
   const id = board.id, saving = Object.values(queue);
   return serial("archive:" + id, async () => {
     await Promise.all(saving);           // a ticket just moved to Done should go too
-    const { count, error } = await sb.from("tickets").update({ archived: true }, { count: "exact" })
-      .eq("board_id", id).eq("status", "done").eq("archived", false);
+    const { data, count, error } = await sb.from("tickets").update({ archived: true }, { count: "exact" })
+      .eq("board_id", id).eq("status", "done").eq("archived", false).select("updated_at");
     if (error) throw error;
     if (!board || board.id !== id) return;
     tickets = tickets.filter(t => statusOf(t) !== "done");
     board.archived = (board.archived || 0) + count;
-    render(); note(`${plural(count, "ticket")} archived.`);
+    // They all have the same time, and there can be more than the 1,000 rows sent back.
+    render(); note(`${plural(count, "ticket")} archived.`, { undo: count ? () => undoArchive(id, count, ["updated_at", data[0].updated_at]) : null });
+  });
+}
+// Puts back tickets that were just archived: the ones that match, unless they've changed since.
+function undoArchive(id, n, match) {
+  return serial("archive:" + id, async () => {
+    const { count, error } = await sb.from("tickets").update({ archived: false }, { count: "exact" }).eq("board_id", id).eq("archived", true).eq(...match);
+    if (error) throw error;
+    if (!board || board.id !== id) return;
+    board.archived = Math.max(0, (board.archived || 0) - count);
+    await loadTickets(id);
+    if (!board || board.id !== id) return;
+    render(); note(`${plural(count, "ticket")} put back.` + (count < n ? ` ${plural(n - count, "ticket")} changed since, so look in View archived.` : ""));
   });
 }
 async function openArchive() {
@@ -1523,7 +1593,7 @@ function twoStep(button, ask, act) {
 // Runs a team action, then shows the result.
 async function teamAction(name, args, done) {
   const { error } = await sb.rpc(name, args);
-  note(error ? teamError(error) : done);
+  note(error ? teamError(error) : done, { bad: !!error });
   if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
 }
@@ -1590,7 +1660,7 @@ $("tgone-go").onclick = async () => {
 async function leaveTeam() {
   const name = access.team_name, next = myTeams().find(t => t.id !== access.team_id), { error } = await sb.rpc("leave_team");
   if (!error && next) return openTeam(next.id, `You've left ${name}.`, "#/");
-  note(error ? teamError(error) : "");
+  note(error ? teamError(error) : "", { bad: !!error });
   await enter();
 }
 // People plus invitations that still work: both count towards the plan.
@@ -1942,7 +2012,7 @@ function showImport() {
     return matchRow(who, n, [[EXPECT, "New person to invite"], [KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : EXPECT);
   }));
   $("jsprint").checked = true;
-  const notes = ["You can drag columns into any order afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
@@ -2046,6 +2116,22 @@ async function importColumns(id, list) {
     t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
   });
 }
+// A new board starts with the usual columns. Once its tickets are in, the ones none of them
+// use are taken away, so it matches Jira. There's always one finished column and one that
+// isn't, and To do stays if anything is in the backlog, as that's where it goes next.
+async function dropUnused(id) {
+  const [{ data: all, error }, rows] = await Promise.all([columnsOn(id), allRows(() => sb.from("tickets").select("id,column_id").eq("board_id", id).order("id", { ascending: true }))]);
+  if (error || rows.error) return;                       // spare columns do no harm
+  const used = new Set(rows.data.map(t => t.column_id)), ended = c => c.status === "done";
+  if (used.has(null)) used.add((all.find(c => c.name === STARTERS[0].name) || {}).id);
+  let left = all;
+  for (const { name } of [...STARTERS].reverse()) {
+    const c = left.find(x => x.name === name);
+    if (!c || used.has(c.id) || !left.some(x => x !== c && ended(x) === ended(c))) continue;
+    if ((await sb.from("board_columns").delete().eq("id", c.id)).error) return;
+    left = left.filter(x => x !== c);
+  }
+}
 $("jform").onsubmit = async e => {
   e.preventDefault();
   if (!jira || importing) return;
@@ -2081,6 +2167,7 @@ $("jform").onsubmit = async e => {
       if (error) throw error;
       added += Math.min(100, todo.length - i);
     }
+    if (jira.made && id === jira.made.id) await dropUnused(id);
   });
   importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
   if (err) {
@@ -2200,7 +2287,7 @@ $("copy-one").onclick = async () => {
   });
   if (!board || board.id !== boardId) return;
   const still = $("dlg").open && editing === from;
-  if (err || !made) { const why = whyNot(err); if (still) { say($("tmsg"), why.replace("That change wasn't saved", "The ticket wasn't duplicated"), true); paintTicket(); } else note(why); return; }
+  if (err || !made) { const why = whyNot(err); if (still) { say($("tmsg"), why.replace("That change wasn't saved", "The ticket wasn't duplicated"), true); paintTicket(); } else note(why, { bad: true }); return; }
   if (!tickets.some(t => t.id === made.id)) tickets.push(made);
   render(); tellSlack();
   if (!still) return;
@@ -2281,7 +2368,7 @@ async function saveTicket(title, archive) {
   Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status });
   if (changed.archived) {
     tickets = tickets.filter(x => x.id !== id); board.archived = (board.archived || 0) + 1;
-    note(key(t) + " archived. You can put it back from the three dots at the top of the last finished column.");
+    note(key(t) + " archived.", { undo: () => undoArchive(boardId, 1, ["id", id]) });
   }
   render();
   return "";
@@ -2947,7 +3034,7 @@ async function sendFiles(id, files) {
     else { stale = true; if (onTicket(id)) await loadFiles(); }
   }
   if (onTicket(id)) say($("fmsg"), bad.join(" "), true);
-  else { if (bad.length) note(`On ${label}: ` + bad.join(" ")); refreshSoon(); }
+  else { if (bad.length) note(`On ${label}: ` + bad.join(" "), { bad: true }); refreshSoon(); }
 }
 // Returns what went wrong, or nothing if the file was added.
 async function sendFile(id, file) {
@@ -3286,7 +3373,7 @@ async function every(table, order) {
 $("export").onclick = async () => {
   let b, t, c, f, l, s, o;
   try { [b, t, c, f, l, s, o] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at"), every("board_columns", "created_at")]); }
-  catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE); }
+  catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE, { bad: true }); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
@@ -3324,7 +3411,7 @@ function describePlan() {
 async function choosePlan() {
   if (!plans.length) {
     const { data, error } = await sb.from("plans").select("id,seats,boards,price_pence,storage_mb").order("price_pence", { ascending: true });
-    if (error) return note(offline(error) ? "The plans couldn't be loaded. Check your connection and try again." : "The plans couldn't be loaded" + OUR_SIDE);
+    if (error) return note(offline(error) ? "The plans couldn't be loaded. Check your connection and try again." : "The plans couldn't be loaded" + OUR_SIDE, { bad: true });
     plans = data.filter(p => p.price_pence > 0);
   }
   await loadPeople();
@@ -3354,20 +3441,20 @@ $("pay-go").onclick = async () => {
 };
 $("manage").onclick = async () => {
   try { const { url } = await callFunction("billing-portal"); location.href = url; }
-  catch (err) { note(err.message); }
+  catch (err) { note(err.message, { bad: true }); }
 };
 
 // After paying, Stripe tells our server in the background. Wait for it briefly.
 async function waitForSubscription(plan) {
-  note(plan ? "Changing your plan…" : "Thanks. Confirming your payment…");
+  note(plan ? "Changing your plan…" : "Thanks. Confirming your payment…", { stay: true });
   for (let i = 0; i < 15; i++) {
     await loadAccess();
     if (plan ? access.plan === plan : access.status === "active" || access.status === "trialing") {
-      await showRoute(); note(plan ? "Your plan has changed." : "Your team's plan is ready. Thank you!"); setTimeout(() => note(""), 5000); return;
+      await showRoute(); note(plan ? "Your plan has changed." : "Your team's plan is ready. Thank you!"); return;
     }
     await new Promise(r => setTimeout(r, 2000));
   }
-  note("Your payment is still being confirmed. Reload this page in a minute.");
+  note("Your payment is still being confirmed. Reload this page in a minute.", { stay: true });
 }
 
 $("delete-account").onclick = $("setup-delete").onclick = async () => {

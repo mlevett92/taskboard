@@ -1,7 +1,8 @@
 // Sends the emails waiting for the caller's teams, through Resend, and the updates for
 // their Slack channels. The database decides what's sent (see queue_email and queue_slack
 // in schema.sql). The website calls this after someone assigns a ticket, comments,
-// mentions someone or hands over the team, and with Slack, adds or finishes a ticket too.
+// mentions someone, finishes a ticket, joins a team or hands one over, and with Slack,
+// adds a ticket too.
 import { esc, layout, para, ticketBox, plain } from "../_shared/email.ts";
 import { canEmail, type Message, sendAll } from "../_shared/resend.ts";
 import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
@@ -15,19 +16,26 @@ type Waiting = {
 };
 
 function email(n: Waiting): Message {
-  const said = plain(n.body);
+  // For finished tickets, the body is how many others were finished at the same time.
+  const others = n.kind === "finished" ? Number(n.body) || 0 : 0, said = n.kind === "finished" ? "" : plain(n.body);
   const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
   const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
     : n.kind === "mention" ? `${n.actor_name} mentioned you on ${ticket}`
     : n.kind === "comment" ? `${n.actor_name} commented on ${ticket}`
+    : n.kind === "finished" ? (others ? `${n.actor_name} finished ${others + 1} tickets you added` : `${n.actor_name} finished a ticket you added: ${ticket}`)
+    : n.kind === "joined" ? `${n.actor_name} has joined ${n.teams.name} on Kanbarn`
     : `You now own ${n.teams.name} on Kanbarn`;
   // What they did, to follow their name.
-  const did = n.kind === "assigned" ? "gave you a ticket" : n.kind === "mention" ? "mentioned you in a comment on a ticket" : "commented on a ticket";
+  const did = n.kind === "assigned" ? "gave you a ticket" : n.kind === "mention" ? "mentioned you in a comment on a ticket"
+    : n.kind === "finished" ? (others ? `finished ${others + 1} tickets you added` : "finished a ticket you added") : "commented on a ticket";
+  const where = t && `${t.boards.name}${others ? ", including this one" : ""}:`;
   const lines = [`Hello ${n.team_members.name},`, ""];
   if (t) {
-    lines.push(`${n.actor_name} ${did} on ${t.boards.name}:`, "", ticket!);
+    lines.push(`${n.actor_name} ${did} on ${where}`, "", ticket!);
     if (said) lines.push("", said);
     lines.push("", `Open the ticket: ${siteUrl}/#/b/${t.board_id}/${t.num}`);
+  } else if (n.kind === "joined") {
+    lines.push(`${n.actor_name} has accepted your invitation and joined ${n.teams.name}. You can now give them tickets.`, "", `See your team: ${siteUrl}/#/account/team`);
   } else {
     lines.push(`${n.actor_name} has made you the owner of ${n.teams.name}. You can now add and remove people and manage its plan.`,
       "", "If the team has a paid plan, check which card it uses. Open Account, then the Plan tab, and choose Manage subscription.", "", `${siteUrl}/#/account/plan`);
@@ -37,10 +45,18 @@ function email(n: Waiting): Message {
   const who = `<strong>${esc(n.actor_name)}</strong>`, off = (words: string) => `<a href="${siteUrl}/#/account/profile" style="color:#55616f">${words}</a>`;
   const html = t
     ? layout({
-      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned" : "New comment", preview: said || ticket!,
-      body: para(`${who} ${did} on ${esc(t.boards.name)}:`) + ticketBox(ticket!, said),
+      site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned"
+        : n.kind === "finished" ? (others ? "Your tickets are finished" : "Your ticket is finished") : "New comment", preview: said || ticket!,
+      body: para(`${who} ${did} on ${esc(where!)}`) + ticketBox(ticket!, said),
       button: "Open the ticket", url: `${siteUrl}/#/b/${t.board_id}/${t.num}`,
       foot: `Don't want these? ${off("Turn off emails about tickets and comments")}.`,
+    })
+    : n.kind === "joined"
+    ? layout({
+      site: siteUrl, title: "Someone has joined your team", preview: `${n.actor_name} has joined ${n.teams.name}.`,
+      body: para(`${who} has accepted your invitation and joined <strong>${esc(n.teams.name)}</strong>. You can now give them tickets.`),
+      button: "See your team", url: `${siteUrl}/#/account/team`,
+      foot: `Don't want these? ${off("Turn off emails about your team and tickets")}.`,
     })
     : layout({
       site: siteUrl, title: "You're now the owner", preview: `You now own ${n.teams.name} on Kanbarn.`,

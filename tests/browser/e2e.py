@@ -208,7 +208,7 @@ with sync_playwright() as p:
     # the invited person joins
     pg.evaluate('__fake.users["bob@x.com"]="password123"; __fake.meta["bob@x.com"]={person_name:"Bob",team_name:"Bobs own"}'); sign_out(); sign_in('bob@x.com'); pg.wait_for_selector('#setup:not([hidden])')
     check('invited person is asked before joining', 'Olive invited you to Acme Studio' in pg.inner_text('#setup-invites') and pg.input_value('#setup-name')=='Bob' and pg.evaluate('__fake.members.length')==1)
-    pg.screenshot(path='shot-setup.png'); pg.click('text=Join Acme Studio'); pg.wait_for_selector('.bcard')
+    pg.screenshot(path='shot-setup.png'); pg.click('text=Join Acme Studio'); pg.wait_for_selector('.bcard'); check('joining asks for the owner to be emailed', pg.evaluate('__fake.calls.filter(c=>c[1]=="notify").length')==1)
     check('member sees the team boards', 'Shared' in pg.inner_text('#boards'))
     pg.click('.bcard h3 a'); pg.wait_for_selector('.card'); pg.click('#board-settings'); check("member cannot delete someone else's board", not pg.is_visible('#bdel') and not pg.is_disabled('#bsave')); pg.click('#bcancel')
     tab('team'); pg.wait_for_selector('#member-of:not([hidden])'); msg('#member-text','owned by Olive')

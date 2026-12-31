@@ -17,7 +17,8 @@ if [ "$(sql -At -c "select to_regclass('public.teams') is not null or exists (se
 fi
 # Backups don't hold the rules on stored files or the live updates list, so those come from schema.sql.
 awk '/^create policy .* on storage\.objects/{on=1} on{print} on&&/;[ \t]*$/{on=0}' "$here/../schema.sql" > "$open/files.sql"
-sql -q --single-transaction -f /backup/roles.sql -f /backup/schema.sql -c 'set session_replication_role = replica' \
+# roles.sql is left out: it only holds settings that every project has and only Supabase may change.
+sql -q --single-transaction -f /backup/schema.sql -c 'set session_replication_role = replica' \
   -f /backup/data.sql -c 'set session_replication_role = origin' -f /backup/files.sql \
   -c "do \$\$ begin if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'teams') then alter publication supabase_realtime add table public.teams; end if; end \$\$" > /dev/null
 sql -At -c "select 'Restored ' || (select count(*) from auth.users) || ' accounts, ' || (select count(*) from public.teams) || ' teams, ' || (select count(*) from public.boards) || ' boards and ' || (select count(*) from public.tickets) || ' tickets.'"

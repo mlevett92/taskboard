@@ -103,7 +103,7 @@ select pg_temp.t('comment saved with its author', (select author_name='Bobby' an
 select pg_temp.t('comment author, team and edits are closed', pg_temp.fails($q$insert into ticket_comments(ticket_id,body,author_name) values (current_setting('a.id')::uuid,'x','Ann')$q$) and pg_temp.fails($q$update ticket_comments set author_name='x'$q$) and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'  ')$q$));
 select pg_temp.t('email queue is closed to the website', pg_temp.fails('select * from notifications') and pg_temp.fails($q$insert into notifications(team_id,user_id,kind,actor_name) select my_team(),'11111111-1111-1111-1111-111111111111','owner','x'$q$) and pg_temp.fails($q$select queue_email(array['11111111-1111-1111-1111-111111111111']::uuid[],null,'owner','')$q$));
 reset role;
-select pg_temp.t('emails queued for A only, not for B''s own actions', (select string_agg(kind||':'||actor_name||':'||body,',' order by kind)='assigned:Bob:,comment:Bobby:Hello Ann' and bool_and(user_id='11111111-1111-1111-1111-111111111111') from notifications));
+select pg_temp.t('emails queued for A only, not for B''s own actions', (select string_agg(kind||':'||actor_name||':'||body,',' order by kind)='assigned:Bob:,comment:Bobby:Hello Ann,joined:Bob:' and bool_and(user_id='11111111-1111-1111-1111-111111111111') from notifications));
 update teams set changed_at='2020-01-01', people_at='2020-01-01'; delete from notifications; set role authenticated;
 set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
 select pg_temp.t('another team cannot read or add comments', (select count(*) from ticket_comments)=0 and pg_temp.fails($q$insert into ticket_comments(ticket_id,body) values (current_setting('a.id')::uuid,'spam')$q$)); delete from ticket_comments;
@@ -928,7 +928,7 @@ select pg_temp.t('edit comment: not to nothing, or too long', pg_temp.fails($q$u
 update ticket_comments set mentions=array[current_setting('e.b')::uuid,current_setting('e.c')::uuid], body='Hi @Bo';
 select pg_temp.t('edit comment: only team-mates can be mentioned', (select mentions=array[current_setting('e.b')::uuid] from ticket_comments));
 update ticket_comments set mentions=array[current_setting('e.b')::uuid], body='Hi again @Bo';
-reset role; select pg_temp.t('edit comment: a new mention is emailed once, and nothing else is', (select count(*)=1 and bool_and(kind='mention' and user_id=current_setting('e.b')::uuid) from notifications)); set role authenticated;
+reset role; select pg_temp.t('edit comment: a new mention is emailed once, and nothing else is', (select count(*)=1 and bool_and(kind='mention' and user_id=current_setting('e.b')::uuid) from notifications where kind<>'joined')); set role authenticated;
 select pg_temp.as_(2) \g /dev/null
 update ticket_comments set body='Changed by Bo';
 select pg_temp.t('edit comment: a team-mate can''t change it', (select body from ticket_comments)='Hi again @Bo');

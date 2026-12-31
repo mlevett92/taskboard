@@ -151,6 +151,16 @@ await test("a comment's formatting marks are left out of its email, and a link s
   await call("notify"); const sent = JSON.stringify(emails.at(-1));
   return sent.includes("Big job <b>\\n- see the page (https://x.com/a_(b)) my_file_name 2**3") && sent.includes("Big job &lt;b&gt;") && !sent.includes('href=\\"https://x.com');
 });
+await test("finished tickets: one, or several together, with the title made safe", async () => {
+  const done = (body: string) => ({ ...mail, kind: "finished", body, tickets: { num: 1, title: "<b>Hall</b>", board_id: "B", boards: { name: "R&D" } } });
+  waiting = [done(""), done("2")]; await call("notify"); const [a, b] = emails;
+  return a.subject === "Ann finished a ticket you added: TKT-001 <b>Hall</b>" && a.text.includes("Ann finished a ticket you added on R&D:") && a.text.includes("https://site.test/#/b/B/1") && a.html.includes("Your ticket is finished") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall")
+    && b.subject === "Ann finished 3 tickets you added" && b.text.includes("Ann finished 3 tickets you added on R&D, including this one:") && b.html.includes("Your tickets are finished") && !/\n2\n/.test(b.text);
+});
+await test("joining: the owner is told who and which team, and sent to the Team tab", async () => {
+  waiting = [{ ...mail, kind: "joined", actor_name: "<i>Bo", teams: { name: "A&B" } }]; await call("notify"); const [m] = emails;
+  return m.subject === "<i>Bo has joined A&B on Kanbarn" && m.html.includes("&lt;i&gt;Bo") && m.html.includes("A&amp;B") && !m.html.includes("<i>Bo") && m.html.includes('href="https://site.test/#/account/team"') && !m.text.includes("owner");
+});
 const due = (n: number, late: boolean, title = `Job ${n}`) => ({ late, num: n, title, board_id: "B", board: "R&D" });
 await test("reminders: one email each, late ones first, with links and nothing typed left raw", async () => {
   reminders = [{ id: "r1", email: "a@x.com", name: "Ann", total: 22, items: [due(1, true, "<b>Hall</b>"), due(2, false)] }, { id: "r2", email: "b@x.com", name: "Bo", total: 1, items: [due(3, false)] }];

@@ -27,10 +27,17 @@ Fix the contact form,WEB-2,In Development,Website,Highest,Tom Reed,14/May/27 12:
 Write the news page,WEB-3,To Do,Website,Medium,Sam Cole,,,,Sprint 1,To Do
 Check the prices,WEB-4,Peer Review,Website,Medium,Priya Shah,,,,Sprint 1,In Progress
 '''
-# The sharing picture: the homepage's own words and example board, at the size sites ask for.
-SHARE = '''body{overflow:hidden}#front-top,#site-foot,.front>section:not(.hero),.hero .row{display:none!important}
-.front>.hero{height:630px;padding:52px 72px 0!important;overflow:hidden}.hero::before{content:"Kanbarn: a free kanban board for small teams";display:block;font-weight:600;font-size:28px;color:#1e6b34;margin-bottom:10px}
-.hero h1{font-size:56px!important;max-width:none!important}.hero>p{display:none}.demo{margin-top:36px!important}'''
+# The sharing picture, at the size sites ask for. Some, such as Slack, cut it to a square from the
+# middle, so the logo and words stay inside the middle 630px, with the homepage's example board behind.
+SHARE = '''body{overflow:hidden}#front-top,#site-foot,.front>section:not(.hero),.hero>:is(h1,p,.row){display:none!important}
+.front>.hero{position:relative;height:630px;padding:0!important;overflow:hidden;background:#dff0e3}
+.demo{position:absolute;inset:36px 40px auto;margin:0!important;opacity:.3}
+.hero::after{content:"";position:absolute;inset:0;background:radial-gradient(closest-side,#dff0e3 62%,transparent)}
+#words{position:absolute;z-index:1;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#14472a}
+#words img{width:168px;height:168px}
+#words b{font-size:92px;line-height:1;letter-spacing:-.03em;margin:22px 0 18px}
+#words span{font-size:42px;line-height:1.2;font-weight:600;width:480px}'''
+WORDS = 'document.querySelector(".hero").insertAdjacentHTML("beforeend", `<div id="words"><img src="favicon.svg" alt=""><b>Kanbarn</b><span>Free kanban board for small teams</span></div>`)'
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
@@ -46,5 +53,5 @@ with sync_playwright() as p:
     pg = page(1120, 900); enter(pg); pg.click('#import-open'); pg.set_input_files('#jfile', [{'name': 'jira.csv', 'mimeType': 'text/csv', 'buffer': CSV.encode()}]); pg.wait_for_selector('#jgo'); pg.wait_for_timeout(300); pg.evaluate('document.activeElement.blur()')
     pg.add_style_tag(content='#jdlg{border-radius:0!important;box-shadow:none!important}')   # the page rounds the corners
     pg.locator('#jdlg').screenshot(path=OUT + '/jira-import.png'); print('import window', pg.locator('#jdlg').bounding_box())
-    pg = page(1200, 630); pg.goto(U); pg.wait_for_selector('#welcome:visible'); pg.add_style_tag(content=SHARE); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/share.png')
+    pg = page(1200, 630); pg.goto(U); pg.wait_for_selector('#welcome:visible'); pg.add_style_tag(content=SHARE); pg.evaluate(WORDS); pg.wait_for_timeout(300); pg.screenshot(path=OUT + '/share.png')
     browser.close()

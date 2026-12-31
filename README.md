@@ -41,6 +41,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `015_storage_limit.sql` cuts file storage from 10 GB to 100 MB a team while payments are off. The website works without it.
    - `022_limits.sql` limits how much a team can store and how many emails everyone together can send. The website works with or without it.
    - `023_mentions.sql` lets people mention a team-mate with `@` in a comment, which emails them. Deploy `notify` first, then run it, then put the new website online.
+   - `029_numbers.sql` adds the Numbers tab on the admin page. Only that tab needs it, so it can go before or after the new website.
    - `028_search.sql` adds searching every board at once. Run it before you put the new website online: the old website works with it, but the new one's Search page doesn't work without it.
    - `027_private_boards.sql` adds private boards. Run it before you put the new website online: the old website works with it, but the new one can't make a private board without it. Boards you already have stay shared.
    - `026_simple_columns.sql` makes every column work the same way, with a colour you choose. Run it just before you put the new website online: the new one can't show boards without it, and the old one lists the four usual columns twice once it has been run.
@@ -159,7 +160,7 @@ To try it on your own computer first: `cd public && python3 -m http.server 8000`
 
 ## The admin page
 
-`admin.html` is for the people who run the website. It lists every team, the errors people ran into, and what admins have changed. Nobody can become an admin from the website. To add one, they first create a normal account, then you run this in Supabase **SQL Editor** with their email address:
+`admin.html` is for the people who run the website. It lists every team, totals for sign-ups and how many teams keep using it, the errors people ran into, and what admins have changed. Nobody can become an admin from the website. To add one, they first create a normal account, then you run this in Supabase **SQL Editor** with their email address:
 
 ```sql
 insert into site_admins (user_id) select id from auth.users where email = 'you@example.com';
@@ -171,6 +172,7 @@ It should say one row was added. **Then open `/admin.html`, sign in and set up a
 - If an admin loses their phone: `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');` They set up a new app the next time they open the admin page, so do this only when they're ready to.
 - Codes need **Authentication > Multi-Factor** to allow app codes (TOTP) in Supabase. It's on unless you've turned it off.
 - Admins can't see board names, tickets, comments or files. The person who owns the Supabase project can still see everything there.
+- **Numbers** is totals only, worked out from what's already in the database, so nothing extra is recorded about anyone. "Active 7 days on" means someone in the team changed something at least 7 days after it started. Your own teams and test accounts are counted too, and deleted ones aren't.
 - The three dots next to a person have these choices. Each asks for a reason and is listed under **Activity**. Plans belong to teams, so only the owner's menu has the first two.
   - **Make free for life** gives the team a plan of the size you choose, for nothing. If they were paying, their Stripe plan is cancelled at once. To end it, choose **Downgrade plan**.
   - **Downgrade plan** moves a paying team to a smaller size now, or to the free plan when their year ends. It never refunds anything, and never deletes anything.

@@ -11,7 +11,7 @@ const moment = iso => new Date(iso).toLocaleString("en-GB", { day: "numeric", mo
 const size = b => b < 1048576 ? Math.ceil(b / 1024) + " KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + " MB" : (b / 1073741824).toFixed(1) + " GB";
 const STATUS = { active: "Paid", trialing: "Trial", past_due: "Payment failed", canceled: "Ended", unpaid: "Unpaid" };
 const planName = p => p === "free" ? "Free" : "Up to " + p.replace("team", "") + " people";
-const TABS = { teams: "Teams", errors: "Errors", activity: "Activity" };
+const TABS = { teams: "Teams", numbers: "Numbers", errors: "Errors", activity: "Activity" };
 const SIZES = [2, 8, 15, 20];                  // the paid plans are team2, team8...
 const paying = t => ["active", "trialing", "past_due"].includes(t.status);
 const payment = t => t.free_for_life ? (paying(t) ? "Free for life, but still paying in Stripe" : "Free for life") : paying(t) && t.ending ? "Paid, not renewing" : STATUS[t.status] || "Not paying";
@@ -19,8 +19,8 @@ let sb, factor = null, page = 0, errors = [], open = null, seq = 0, chosen = nul
 
 function say(node, text, bad) { node.textContent = text || ""; node.hidden = !text; node.classList.toggle("bad", !!bad); }
 const note = (t, bad) => say($("notice"), t, bad);
-const problem = e => e.code === "P0001" ? e.message : /fetch|network|load failed/i.test(e.message || "") ? "Couldn't reach the server. Check your connection and try again."
-  : /^(PGRST20[25]|42883)$/.test(e.code || "") ? "The database isn't ready for this page. Run supabase/migrations/012_admin.sql, then 013_manage_accounts.sql, in Supabase." : "That didn't work. Please try again.";
+const problem = (e, files = "012_admin.sql, then 013_manage_accounts.sql") => e.code === "P0001" ? e.message : /fetch|network|load failed/i.test(e.message || "") ? "Couldn't reach the server. Check your connection and try again."
+  : /^(PGRST20[25]|42883)$/.test(e.code || "") ? `The database isn't ready for this page. Run supabase/migrations/${files}, in Supabase.` : "That didn't work. Please try again.";
 function gate(which) {
   $("boot").hidden = true; $("app").hidden = true; $("gate").hidden = false;
   ["pdlg", "tdlg"].forEach(id => { if ($(id).open) $(id).close(); });
@@ -94,7 +94,7 @@ $("code-form").onsubmit = async e => {
 $("signout").onclick = $("gate-out").onclick = () => sb.auth.signOut();
 function clear() {
   seq++; errors = []; open = chosen = null; page = 0; $("search").value = ""; note("");
-  ["teams", "errors", "activity", "t-people", "t-facts"].forEach(id => $(id).replaceChildren());
+  ["teams", "totals", "weeks", "errors", "activity", "t-people", "t-facts"].forEach(id => $(id).replaceChildren());
 }
 
 // ------------------------------------------------------------------ the tabs
@@ -105,7 +105,7 @@ function route() {
   $("heading").textContent = TABS[now];
   document.querySelectorAll("[data-panel]").forEach(p => { p.hidden = p.dataset.panel !== now; });
   document.querySelectorAll("[data-tab]").forEach(a => { if (a.dataset.tab === now) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  return { teams: loadTeams, errors: loadErrors, activity: loadActivity }[now]();
+  return { teams: loadTeams, numbers: loadNumbers, errors: loadErrors, activity: loadActivity }[now]();
 }
 addEventListener("hashchange", route);
 
@@ -115,7 +115,7 @@ async function ask(name, args) {
   const mine = ++seq, { data, error } = await sb.rpc(name, args);
   if (mine !== seq) return null;
   if (error && error.code === "42501") { await enter(); return null; }
-  if (error) { note(problem(error), true); return null; }
+  if (error) { note(problem(error, name === "admin_numbers" ? "029_numbers.sql" : undefined), true); return null; }
   return data;
 }
 // Columns are [heading, class]. Cells are text, or a node.
@@ -275,6 +275,17 @@ $("p-form").onsubmit = async e => {
   note({ free: `${t.name} is free for life.` + slow, downgrade: `${t.name} has been downgraded.` + slow, ban: `${who} is banned.`, unban: `${who} can log in again.`, delete: `${who}'s account is deleted.` }[what]);
   $("heading").focus();
 };
+
+// Totals only: the database never says whose they are. Null means it's too early to tell.
+async function loadNumbers() {
+  const n = await ask("admin_numbers");
+  if (!n) return;
+  const count = v => v.toLocaleString("en-GB"), soon = v => v == null ? el("span", "hint", "Too soon") : count(v);
+  $("totals").replaceChildren(...[["Accounts", n.signups], ["Teams", n.teams], ["Teams that added tickets", n.used], ["Teams active in the last 7 days", n.active_week], ["Teams active in the last 30 days", n.active_month]]
+    .map(([k, v]) => { const d = el("div"); d.append(el("dt", null, k), el("dd", null, count(v))); return d; }));
+  table($("weeks"), [["Week starting"], ["Sign-ups", "num"], ["New teams", "num"], ["Added tickets", "num"], ["Active 7 days on", "num"], ["Active 30 days on", "num"]],
+    n.weeks.map(w => [day(w.week), count(w.signups), count(w.teams), count(w.used), soon(w.week_on), soon(w.month_on)]), "Nobody has signed up yet.");
+}
 
 async function loadErrors() { const list = await ask("admin_errors"); if (list) { errors = list; paintErrors(); } }
 function paintErrors() {

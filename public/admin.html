@@ -49,6 +49,7 @@
   <div class="page-head"><h1 id="heading" tabindex="-1">Teams</h1></div>
   <nav id="tabs" class="tabnav" aria-label="Site admin">
     <a href="#/teams" data-tab="teams">Teams</a>
+    <a href="#/numbers" data-tab="numbers">Numbers</a>
     <a href="#/errors" data-tab="errors">Errors</a>
     <a href="#/activity" data-tab="activity">Activity</a>
   </nav>
@@ -60,6 +61,11 @@
     </form>
     <div id="teams"></div>
     <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button></div>
+  </section>
+  <section data-panel="numbers" class="apanel" hidden>
+    <dl id="totals" class="totals"></dl>
+    <div id="weeks"></div>
+    <p class="hint">Weeks start on Monday, and the last 12 are shown. Sign-ups are accounts with a confirmed email address, including people who were invited. The other columns are about the teams started that week. A team is active when anyone in it changes something: just looking doesn't count. Deleted accounts and teams aren't counted.</p>
   </section>
   <section data-panel="errors" class="apanel" hidden>
     <p class="hint">Problems people ran into, newest first. They're deleted 30 days after they last happened.</p>

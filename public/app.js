@@ -300,7 +300,7 @@ async function route(event) {
     inAs = null; teamId = ""; asks = []; note(""); mainTry++; paintMain(); say($("mains-msg"), "");
     keep(sessionStorage, "team"); keep(localStorage, "team"); $("asks").replaceChildren();
     access = {}; members = []; invites = []; expected = []; inviting = null;
-    $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
+    $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("own-boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
     boards = []; boardsLoaded = false; renderSide(); doing = null; board = null; tickets = []; loaded = false;
@@ -371,19 +371,23 @@ async function showRoute() {
 }
 
 const showPage = id => { ["home", "mine", "board-view", "account"].forEach(p => { $(p).hidden = p !== id; }); renderSide(); };
+// Private boards are only ever in the list of the person they're private to.
+const shared = () => boards.filter(b => !b.private), own = () => boards.filter(b => b.private);
 // The links down the side on a wide screen: which page is open, and every board.
 function renderSide() {
   const mark = (a, on) => { if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); };
   mark($("boards-link"), !$("home").hidden); mark($("mine-link"), !$("mine").hidden); mark($("account-link"), !$("account").hidden);
-  const open = !$("board-view").hidden && board ? board.id : "", shown = JSON.stringify([open, boards.map(b => [b.id, b.name, b.colour])]);
+  const open = !$("board-view").hidden && board ? board.id : "", shown = JSON.stringify([open, boards.map(b => [b.id, b.name, b.colour, b.private])]);
   $("side").hidden = !boards.length;
   if ($("side-list").dataset.shown === shown) return;      // so a live update doesn't move the keyboard
   $("side-list").dataset.shown = shown;
-  $("side-list").replaceChildren(...boards.map(b => {
+  const links = list => list.map(b => {
     const a = el("a"); a.href = "#/b/" + b.id; a.title = b.name;
     a.append(el("i", tint(b)), el("span", null, b.name)); mark(a, b.id === open);
     return a;
-  }));
+  });
+  $("side-list").replaceChildren(...links(shared())); $("side-own").replaceChildren(...links(own()));
+  $("side-title").hidden = !shared().length; $("side-own-title").hidden = !own().length;
 }
 const teamLink = id => "#/t/" + id;
 async function openHome(id) {
@@ -509,7 +513,7 @@ async function openBoard(id, part) {
     if (seq !== navSeq) return;
     if (data && data !== access.team_id) return openTeam(data, `This board is in ${myTeams().find(t => t.id === data).name}, so that team is now open.`);
   }
-  if (!found) { carryNote = "That board has been deleted."; note(carryNote); location.hash = "#/"; return; }
+  if (!found) { carryNote = members.length > 1 ? "That board has been deleted, or it's private to someone else." : "That board has been deleted."; note(carryNote); location.hash = "#/"; return; }
   render();
   if (!num || !loaded) return;
   // Open the ticket once. The address goes back to the board's, so closing the
@@ -864,8 +868,10 @@ const nameOf = t => (personOf(t) || { name: t.assignee || "" }).name;
 const KEEP = "keep";
 // Two people with the same name are told apart by their email address.
 const listName = p => members.some(m => m !== p && m.name === p.name) ? `${p.name} (${p.email})` : p.name;
+// On a private board that's only the person it's private to.
+const canSee = () => board && board.private ? members.filter(p => p === myself()) : members;
 function listAssignees(t, pick) {
-  const list = [new Option("Unassigned", ""), ...members.map(p => new Option(listName(p), p.user_id))];
+  const list = [new Option("Unassigned", ""), ...canSee().map(p => new Option(listName(p), p.user_id))];
   const gone = t && !personOf(t) && nameOf(t);
   if (gone) list.push(new Option(gone + (members.length ? " (not in your team)" : ""), KEEP));
   $("assignee").replaceChildren(...list);
@@ -1065,14 +1071,18 @@ function renderHome() {
   $("import-open").disabled = !importInto().length && !canAddBoard();
   $("home-empty").hidden = boards.length > 0 || !boardsLoaded;
 
-  $("home-title").textContent = "Your boards";
   const open = boards.reduce((n, b) => n + b.total - b.done, 0);
   const done = boards.reduce((n, b) => n + b.done, 0);
   $("home-summary").textContent = boards.length
     ? `${plural(boards.length, "board")} · ${open} open ${open === 1 ? "ticket" : "tickets"} · ${done} done`
     : "";
 
-  $("boards").replaceChildren(...boards.map(b => {
+  const mixed = own().length > 0, hidden = access.others_private || 0;
+  $("shared-title").hidden = $("own-title").hidden = !mixed;
+  $("shared-none").hidden = !mixed || shared().length > 0;
+  $("others-private").hidden = !hidden;
+  $("others-private").textContent = `Other people in your team have ${plural(hidden, "private board")}. You can't open ${hidden === 1 ? "it, but it counts" : "them, but they count"} towards your team's ${plural(access.max_boards || 0, "board")} and file space.`;
+  const cards = list => list.map(b => {
     // The whole card opens the board (the link is stretched over it), except the
     // button, which sits on top.
     const a = el("article", "bcard"), name = el("h2"), link = el("a", null, b.name);
@@ -1091,7 +1101,8 @@ function renderHome() {
     );
     a.append(el("div", "strip " + tint(b)), info, nowOn(b));
     return a;
-  }));
+  });
+  $("boards").replaceChildren(...cards(shared())); $("own-boards").replaceChildren(...cards(own()));
 }
 
 // ------------------------------------------------------------ deleted boards
@@ -1112,9 +1123,9 @@ function renderBin() {
     const when = `${plural(b.tickets, "ticket")}. Deleted ${b.deleted_by ? "by " + b.deleted_by + " " : ""}${ago(b.deleted_at)}, kept until ${fmtDate(b.ends_at)}`;
     text.append(el("strong", null, b.name), el("span", "hint", when));
     back.type = "button"; back.append(el("span", "sr", " " + b.name));
-    back.onclick = async () => { back.disabled = true; await binAction("restore_board", b, `${b.name} is back on your homepage.`); back.disabled = false; };
+    back.onclick = async () => { back.disabled = true; await binAction("restore_board", b, `${b.name} is back with your boards.`); back.disabled = false; };
     acts.append(back);
-    if (access.is_owner) {
+    if (access.is_owner || b.private) {
       const go = el("button", "danger", "Delete for good"); go.type = "button"; go.append(el("span", "sr", " " + b.name));
       twoStep(go, "Confirm: can't be undone", async () => { await binAction("purge_board", b, `${b.name} has been deleted for good.`); clearStrays(); });
       acts.append(go);
@@ -1183,14 +1194,14 @@ const whoFor = t => personOf(t) ? t.assignee_id : nameOf(t) ? "left:" + nameOf(t
 function listPeople() {
   const me = session && session.user.id, left = [...new Set(tickets.map(whoFor).filter(w => w.startsWith("left:")))].sort();
   const list = [["", "Everyone"], ...members.filter(p => p.user_id === me).map(p => [p.user_id, "Assigned to me"]), ["none", "Unassigned"],
-    ...members.filter(p => p.user_id !== me).map(p => [p.user_id, listName(p)]),
+    ...canSee().filter(p => p.user_id !== me).map(p => [p.user_id, listName(p)]),
     ...left.map(w => [w, w.slice(5) + (members.length ? " (not in your team)" : "")])];
   const box = $("pfilter"), shown = JSON.stringify(list);
   if (box.dataset.shown === shown) return;   // leave it alone if it's open
   const pick = box.value;
   box.replaceChildren(...list.map(([v, name]) => new Option(name, v)));
   box.value = list.some(([v]) => v === pick) ? pick : "";
-  box.hidden = members.length + left.length < 2;
+  box.hidden = canSee().length + left.length < 2;
   if (box.hidden) box.value = "";
   box.dataset.shown = shown;
 }
@@ -1597,7 +1608,7 @@ async function teamAction(name, args, done) {
   if (await loadAccess() && !access.team_id) return enter();
   await loadPeople(); renderTeam();
 }
-const homeLinks = document.querySelectorAll("#app .brand, #app .back, #boards-link");      // the logo and "All boards"
+const homeLinks = document.querySelectorAll("#app .brand, #app .back, #boards-link");      // the logo and "Boards"
 // The menu beside the logo: changing team, joining one and making one.
 function renderTeams() {
   const list = myTeams(), menu = $("team-menu"), many = list.length > 1;
@@ -1695,7 +1706,7 @@ function renderTeam() {
         sendEmails();
       });
       li.append(up);
-      twoStep(b, "Confirm: remove " + p.name, () => teamAction("remove_member", { member: p.user_id }, `${p.name} has been removed. Their boards and tickets are still here.`));
+      twoStep(b, "Confirm: remove " + p.name, () => teamAction("remove_member", { member: p.user_id }, `${p.name} has been removed. Their boards and tickets are still here, and any private boards they had are now private to you.`));
       li.append(b);
     }
     return li;
@@ -1903,9 +1914,35 @@ $("tform").onsubmit = e => {
 };
 
 // ------------------------------------------------------------- board dialog
-function paintBoardName() { renderSide(); $("board-name").textContent = board.name; $("board-colour").className = tint(board); }
+function paintBoardName() { renderSide(); $("board-name").textContent = board.name; $("board-colour").className = tint(board); $("board-private").hidden = !board.private; }
+// Sharing takes two clicks, as it can't be taken back.
+let shareArmed = false;
+function paintShare() {
+  $("bshare").textContent = shareArmed ? `Confirm: show it to everyone in ${access.team_name}` : `Share with ${access.team_name}`;
+  $("bshare-hint").textContent = "Only you can see this board. Sharing it shows the team everything on it, including comments, files and history, and can't be undone.";
+}
+function paintWho() {
+  const me = $("bform").elements.bwho.value === "me";
+  $("bwho-hint").textContent = me ? `Nobody else can open it, not even the team's owner.${access.is_owner ? "" : " If you leave the team, the board passes to its owner."} You can share it later.`
+    : "Everyone can open it and change it. You can't make it private later.";
+}
+document.querySelectorAll("input[name=bwho]").forEach(i => { i.onchange = paintWho; });
+$("bshare").onclick = () => {
+  if (!shareArmed) { shareArmed = true; return paintShare(); }
+  const { id, name } = board; $("bdlg").close();
+  serial("board:" + id, async () => {
+    const { error } = await sb.rpc("share_board", { board: id });
+    if (error) throw error;
+    const mine = boards.find(b => b.id === id); if (mine) mine.private = false;
+    if (board && board.id === id) { board.private = false; paintBoardName(); render(); }
+    if (!$("home").hidden) renderHome();
+    note(`Everyone in ${access.team_name} can now see ${name}.`);
+  });
+};
 function openBoardDialog(m) {
-  boardMode = m; boardArmed = false;
+  boardMode = m; boardArmed = shareArmed = false;
+  $("bwho").hidden = m !== "new"; $("bform").elements.bwho.value = "team"; $("bwho-team").textContent = `Everyone in ${access.team_name}`; paintWho();
+  $("bshare-row").hidden = m === "new" || !board.private || !canWrite(); paintShare();
   $("bdtitle").textContent = m === "new" ? "New board" : "Board settings";
   $("bname").value = m === "new" ? "" : board.name;
   pickColour("bcolour", m === "new" ? "grey" : board.colour);
@@ -1936,13 +1973,13 @@ $("bdel").onclick = () => {
 };
 $("bform").onsubmit = e => {
   e.preventDefault();
-  const name = $("bname").value.trim(), colour = pickedColour("bcolour");
+  const name = $("bname").value.trim(), colour = pickedColour("bcolour"), secret = $("bform").elements.bwho.value === "me";
   if (!name) { $("bname").value = ""; $("bname").reportValidity(); return; }
   if (boardMode === "new" ? !canAddBoard() : !canWrite()) return;
   $("bdlg").close();
   if (boardMode === "new") {
     serial("board:new", async () => {
-      const { data, error } = await sb.from("boards").insert({ name, ...(colour !== "grey" && { colour }) }).select().single();
+      const { data, error } = await sb.from("boards").insert({ name, ...(colour !== "grey" && { colour }), ...(secret && { private_to: session.user.id }) }).select().single();
       if (error) throw error;
       location.hash = "#/b/" + data.id;     // opens the new board
     });
@@ -2002,15 +2039,11 @@ function matchRow(value, n, options, pick) {
 function showImport() {
   const { tickets: found, projects, skipped, badDates } = jira;
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
-  $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.name, b.id)));
+  $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.private ? `${b.name} (private)` : b.name, b.id)));
   $("jname").value = (projects[0] || "From Jira").slice(0, 80);
   jira.columns = STARTERS; jira.order = []; listStatuses();
   const people = tally("person");
-  $("jpeople-row").hidden = !people.length;
-  $("jpeople").replaceChildren(...people.map(([who, n]) => {
-    const same = sameMember(who, people.map(([p]) => p));
-    return matchRow(who, n, [[EXPECT, "New person to invite"], [KEEP, "Just keep the name"], ...members.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]], same ? same.user_id : EXPECT);
-  }));
+  $("jpeople-row").hidden = !people.length; listImported();
   $("jsprint").checked = true;
   const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (skipped) notes.push(`${plural(skipped, "row")} without a title will be left out.`);
@@ -2018,6 +2051,16 @@ function showImport() {
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
   $("jstart").hidden = true; $("jcheck").hidden = $("jgo").hidden = false;
   paintImport(); $("jboard").focus(); $("jdlg").scrollTop = 0;
+}
+// Who each person in the file could be. Only its maker can have tickets on a private board,
+// and there's nobody to invite to one.
+function listImported() {
+  const people = tally("person"), secret = own().some(b => b.id === $("jboard").value);
+  $("jpeople").replaceChildren(...people.map(([who, n]) => {
+    const same = sameMember(who, people.map(([p]) => p)), fits = members.filter(m => !secret || m === myself());
+    return matchRow(who, n, [...(secret ? [] : [[EXPECT, "New person to invite"]]), [KEEP, "Just keep the name"], ...fits.map(m => [m.user_id, listName(m)]), ["", "Leave unassigned"]],
+      fits.includes(same) ? same.user_id : secret ? KEEP : EXPECT);
+  }));
 }
 // The team-mate a Jira name belongs to. Someone here as just "Sam" is taken to be "Sam Lee",
 // unless there's another Sam it could be.
@@ -2066,7 +2109,7 @@ function paintImport() {
   $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
 }
 $("jboard").onchange = async () => {
-  const id = $("jboard").value, job = jira; paintImport();
+  const id = $("jboard").value, job = jira; listImported(); paintImport();
   const { data, order, error } = id ? await columnsOn(id) : { data: STARTERS, order: [] };
   if (jira !== job || $("jboard").value !== id || error) return;
   job.columns = data; job.order = order; listStatuses(); paintImport();
@@ -2487,8 +2530,8 @@ function splitNames(body, people) {
   return [...parts, body.slice(from)];
 }
 function mentionedIn(body) {
-  const said = new Set(splitNames(body, members).filter((s, i) => i % 2).map(s => s.slice(1).toLowerCase()));
-  return members.filter(m => said.has(m.name.toLowerCase())
+  const said = new Set(splitNames(body, canSee()).filter((s, i) => i % 2).map(s => s.slice(1).toLowerCase()));
+  return canSee().filter(m => said.has(m.name.toLowerCase())
     && (mentioned.has(m.user_id) || !members.some(o => mentioned.has(o.user_id) && o.name.toLowerCase() === m.name.toLowerCase()))).map(m => m.user_id);
 }
 function closeWho() { $("names").hidden = true; $("names").replaceChildren(); $("ctext").removeAttribute("aria-activedescendant"); }
@@ -2503,7 +2546,7 @@ function offerWho() {
   const q = m[1].toLowerCase(); whoAt = c.before.length - m[1].length - 1;
   if (whoShut && whoShut.block === c.block && whoShut.at === whoAt && c.text.startsWith(whoShut.text, whoAt)) return closeWho();
   whoShut = null;
-  const fits = members.filter(p => p.user_id !== session.user.id && (" " + p.name.toLowerCase()).includes(" " + q));
+  const fits = canSee().filter(p => p.user_id !== session.user.id && (" " + p.name.toLowerCase()).includes(" " + q));
   if (!fits.length) return closeWho();
   $("names").replaceChildren(...fits.map((p, i) => {
     const li = el("li"); li.id = "names-" + i; li.setAttribute("role", "option"); li.append(avatar(p), el("span", null, p.name));
@@ -3464,7 +3507,7 @@ $("delete-account").onclick = $("setup-delete").onclick = async () => {
   $("gone-text").textContent = others ? "You own this team, so remove the other people from it first, or make someone else the owner on the Team tab. Deleting your account then deletes the team with all its boards and tickets."
     : owned.length > 1 ? `This permanently deletes your login and the teams you own (${owned.join(", ")}), with all their boards and tickets. Active subscriptions are cancelled straight away. This cannot be undone.`
     : access.is_owner || owned.length ? `This permanently deletes your login, ${owned.length && myTeams().length > 1 ? "your team " + owned[0] : "your team"} and all its boards and tickets. An active subscription is cancelled straight away. This cannot be undone.`
-    : access.team_id ? "This permanently deletes your login. Boards, tickets and comments you made stay with your team. This cannot be undone."
+    : access.team_id ? "This permanently deletes your login. Boards, tickets and comments you made stay with your team, and any private boards pass to its owner. This cannot be undone."
     : "This permanently deletes your login. This cannot be undone.";
   $("gone-go").disabled = !!others; $("gone").showModal();
 };

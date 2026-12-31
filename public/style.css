@@ -340,6 +340,15 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 /* Homepage */
 .boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px;padding:0 var(--gutter) 24px}
 .bcard{position:relative;display:grid;gap:16px;align-content:start;background:var(--card);border:1px solid var(--line);box-shadow:var(--lift);border-radius:12px;padding:18px;color:var(--fg);text-decoration:none;min-width:0}
+.group{margin:0;padding:0 var(--gutter) 12px;overflow-wrap:anywhere}
+h2.group{font-size:16px}
+#others-private{padding-bottom:24px}
+#bwho .steps label{flex:1 1 auto;min-width:0;padding:7px 12px;text-align:center;overflow-wrap:anywhere}
+#bwho .hint,#bshare-row .hint{margin:6px 0 0}
+/* A padlock before the words */
+.lock::before{content:"";flex:none;display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("lock.svg") center/contain no-repeat;-webkit-mask:url("lock.svg") center/contain no-repeat}
+#board-private{flex:none;font-size:14px;color:var(--muted);white-space:nowrap}
+@media (max-width:600px){#board-private span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#board-private::before{margin:0}}   /* only the padlock */
 .strip{height:6px;border-radius:11px 11px 0 0;margin:-18px -18px -4px}
 .bcard:hover{border-color:var(--field)}
 .bcard h2 a{color:inherit;text-decoration:none}
@@ -479,6 +488,7 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
   .sided>.top>#side{flex:none;margin:18px -16px 0;padding:0 16px}
   .sided>.top>#side:has(a:nth-child(3)){flex:0 1 auto;min-height:130px;overflow-y:auto}
   #side h2{font-size:14px;font-weight:400;color:var(--muted);padding:0 12px 6px}
+  #side-own-title{margin-top:14px}
   #side i{flex:none;width:12px;height:12px;margin:0 4px;border-radius:4px}
   #side span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #bin-open{display:none}

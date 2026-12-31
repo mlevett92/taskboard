@@ -87,7 +87,10 @@ alter table public.subscriptions enable row level security;
 
 -- ------------------------------------------------------- boards and tickets
 -- They belong to the team. created_by is kept for information and goes blank if
--- that person deletes their account, so the team keeps its work.
+-- that person deletes their account, so the team keeps its work. A board with private_to
+-- set is private: only that person can see it, or anything on it. Not even the owner can.
+-- members_before_delete passes it to the owner if that person leaves, and share_board()
+-- shows it to the team.
 create table public.boards (
   id             uuid primary key default gen_random_uuid(),
   team_id        uuid not null references public.teams on delete cascade,
@@ -99,7 +102,9 @@ create table public.boards (
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
   deleted_at     timestamptz,                    -- in the bin since then
-  deleted_by     uuid references auth.users on delete set null
+  deleted_by     uuid references auth.users on delete set null,
+  private_to     uuid,                           -- the only person who can see it, or null for the whole team
+  constraint boards_private_to_fkey foreign key (team_id, private_to) references public.team_members (team_id, user_id)
 );
 create index boards_team_idx on public.boards (team_id, created_at);
 alter table public.boards enable row level security;
@@ -182,6 +187,17 @@ create table public.ticket_attachments (
 create index ticket_attachments_ticket_idx on public.ticket_attachments (ticket_id, created_at);
 create index ticket_attachments_team_idx on public.ticket_attachments (team_id);
 alter table public.ticket_attachments enable row level security;
+
+-- Files on private boards, stored or on their way, and who can see them. Storage has only a
+-- file's path to go on, and a file outlives its ticket until it's cleared away, so this is
+-- what keeps it from the rest of the team. No policies: the website can't see this table.
+create table public.private_files (
+  path    text primary key,
+  team_id uuid not null references public.teams on delete cascade,
+  user_id uuid not null
+);
+create index private_files_team_idx on public.private_files (team_id);
+alter table public.private_files enable row level security;
 
 -- Labels, such as "Bug" or "Client A". Each board has its own, up to 20. A ticket lists
 -- the ones it has in tickets.label_ids, which the database keeps tidy.
@@ -432,15 +448,18 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- On the free plan only the owner can make changes, and only on the oldest
--- board. That matters when a paid plan ends: nothing is deleted, the rest
--- becomes read-only.
+-- board, not counting other people's private ones. That matters when a paid plan ends:
+-- nothing is deleted, the rest becomes read-only. Nobody can edit a private board but
+-- the person it's private to.
 create function public.can_edit_board(board uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from boards b join teams t on t.id = b.team_id
     where b.id = board and b.team_id in (select my_teams()) and b.deleted_at is null and t.suspended_at is null
+      and (b.private_to is null or b.private_to = auth.uid())
       and ((team_plan(b.team_id)).id <> 'free'
            or (t.owner_id = auth.uid() and b.id = (select o.id from boards o where o.team_id = b.team_id and o.deleted_at is null
+                                        and (o.private_to is null or o.private_to = t.owner_id)
                                       order by o.created_at, o.id limit 1))));
 $$;
 create function public.can_add_board() returns boolean
@@ -461,24 +480,28 @@ create policy "owner reads expected people" on public.expected_people
 create policy "owner reads subscription" on public.subscriptions
   for select to authenticated using (team_id = (select public.my_team()) and (select public.is_owner()));
 
--- Boards in the bin. Their tickets are hidden everywhere until the board is put back.
-create function public.binned_boards() returns uuid[]
+-- Boards whose tickets are hidden everywhere: those in the bin, until they're put back, and
+-- other people's private ones.
+create function public.hidden_boards() returns uuid[]
 language sql stable security definer set search_path = public as $$
-  select coalesce(array_agg(id), '{}') from boards where team_id = my_team() and deleted_at is not null;
+  select coalesce(array_agg(id), '{}') from boards
+   where team_id = my_team() and (deleted_at is not null or private_to <> auth.uid());
 $$;
 
 -- Reading always works, so people can download their data after a plan ends.
 create policy "read team boards" on public.boards
-  for select to authenticated using (team_id = (select public.my_team()) and deleted_at is null);
+  for select to authenticated using (team_id = (select public.my_team()) and deleted_at is null
+    and (private_to is null or private_to = (select auth.uid())));
 create policy "add team boards" on public.boards
-  for insert to authenticated with check (team_id = (select public.my_team()) and created_by = (select auth.uid()));
+  for insert to authenticated with check (team_id = (select public.my_team()) and created_by = (select auth.uid())
+    and (private_to is null or private_to = (select auth.uid())));
 create policy "rename team boards" on public.boards
   for update to authenticated using (public.can_edit_board(id)) with check (team_id = (select public.my_team()));
 -- There's no delete policy: boards are deleted through delete_board(), below.
 
 create policy "read team tickets" on public.tickets
   for select to authenticated
-  using (team_id = (select public.my_team()) and board_id <> all ((select public.binned_boards())::uuid[]));
+  using (team_id = (select public.my_team()) and board_id <> all ((select public.hidden_boards())::uuid[]));
 create policy "add team tickets" on public.tickets
   for insert to authenticated with check (public.can_edit_board(board_id));
 create policy "edit team tickets" on public.tickets
@@ -486,9 +509,9 @@ create policy "edit team tickets" on public.tickets
 create policy "delete team tickets" on public.tickets
   for delete to authenticated
   using (team_id = (select public.my_team()) and (public.can_edit_board(board_id) or (select public.is_owner()))
-         and board_id <> all ((select public.binned_boards())::uuid[]));
+         and board_id <> all ((select public.hidden_boards())::uuid[]));
 
--- Looking for the ticket hides these too while its board is in the bin.
+-- Looking for the ticket hides these too while its board is in the bin or private.
 create policy "read team comments" on public.ticket_comments
   for select to authenticated
   using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
@@ -528,7 +551,7 @@ create policy "delete team steps" on public.ticket_steps
 -- Labels follow their board: hidden while it's in the bin, changed by anyone who can edit it.
 create policy "read team labels" on public.labels
   for select to authenticated
-  using (team_id = (select public.my_team()) and board_id <> all ((select public.binned_boards())::uuid[]));
+  using (team_id = (select public.my_team()) and board_id <> all ((select public.hidden_boards())::uuid[]));
 create policy "add team labels" on public.labels
   for insert to authenticated with check (public.can_edit_board(board_id));
 create policy "edit team labels" on public.labels
@@ -538,7 +561,7 @@ create policy "delete team labels" on public.labels
 
 create policy "read team columns" on public.board_columns
   for select to authenticated
-  using (team_id = (select public.my_team()) and board_id <> all ((select public.binned_boards())::uuid[]));
+  using (team_id = (select public.my_team()) and board_id <> all ((select public.hidden_boards())::uuid[]));
 create policy "add team columns" on public.board_columns
   for insert to authenticated with check (public.can_edit_board(board_id));
 create policy "edit team columns" on public.board_columns
@@ -563,16 +586,19 @@ create function public.delete_board(board uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   update boards set deleted_at = now(), deleted_by = auth.uid()
-   where id = board and team_id = my_team() and deleted_at is null and (is_owner() or created_by = auth.uid());
+   where id = board and team_id = my_team() and deleted_at is null
+     and case when private_to is null then is_owner() or created_by = auth.uid() else private_to = auth.uid() end;
   if not found then raise exception 'That board has already been deleted, or it isn''t yours to delete.'; end if;
 end $$;
--- The owner sees every board in the bin. Other people see the ones they made.
-create function public.my_bin() returns table (id uuid, name text, colour text, tickets int, deleted_at timestamptz, deleted_by text, ends_at timestamptz)
+-- The owner sees every shared board in the bin, and other people the ones they made. A
+-- private one is only seen by the person it's private to.
+create function public.my_bin() returns table (id uuid, name text, colour text, tickets int, deleted_at timestamptz, deleted_by text, ends_at timestamptz, private boolean)
 language sql stable security definer set search_path = public as $$
   select b.id, b.name, b.colour, (select count(*) from tickets t where t.board_id = b.id)::int,
-         b.deleted_at, coalesce(m.name, ''), b.deleted_at + interval '30 days'
+         b.deleted_at, coalesce(m.name, ''), b.deleted_at + interval '30 days', b.private_to is not null
   from boards b left join team_members m on m.user_id = b.deleted_by and m.team_id = b.team_id
-  where b.team_id = my_team() and b.deleted_at > now() - interval '30 days' and (is_owner() or b.created_by = auth.uid())
+  where b.team_id = my_team() and b.deleted_at > now() - interval '30 days'
+    and case when b.private_to is null then is_owner() or b.created_by = auth.uid() else b.private_to = auth.uid() end
   order by b.deleted_at desc, b.id;
 $$;
 create function public.restore_board(board uuid) returns void
@@ -580,18 +606,33 @@ language plpgsql security definer set search_path = public as $$
 begin
   perform 1 from teams where id = my_team() for update;  -- one at a time, so the limit holds
   perform 1 from boards where id = board and team_id = my_team() and deleted_at > now() - interval '30 days'
-    and (is_owner() or created_by = auth.uid());
+    and case when private_to is null then is_owner() or created_by = auth.uid() else private_to = auth.uid() end;
   if not found then raise exception 'That board isn''t in the bin any more.'; end if;
   if not can_add_board() then raise exception 'Your team''s plan doesn''t have room for another board.'; end if;
   update boards set deleted_at = null, deleted_by = null where id = board;
 end $$;
--- Only the owner can skip the 30 days.
+-- Only the owner can skip the 30 days, or for a private board the person it's private to.
 create function public.purge_board(board uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_owner() then raise exception 'Only the team owner can do that.'; end if;
-  delete from boards where id = board and team_id = my_team() and deleted_at is not null;
+  if not is_owner() and not exists (select 1 from boards where id = board and private_to = auth.uid()) then
+    raise exception 'Only the team owner can do that.';
+  end if;
+  delete from boards where id = board and team_id = my_team() and deleted_at is not null
+    and (private_to is null or private_to = auth.uid());
   if not found then raise exception 'That board isn''t in the bin any more.'; end if;
+end $$;
+
+-- Shows a private board to the whole team. There's no way back: people may be using it.
+create function public.share_board(board uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from teams where id = my_team() for update;  -- so a file being added now isn't left hidden
+  if not can_edit_board(board) then raise exception 'That board can''t be shared.'; end if;
+  update boards set private_to = null where id = board and team_id = my_team() and private_to = auth.uid();
+  if not found then raise exception 'That board is already shared with your team.'; end if;
+  delete from private_files f using ticket_attachments a join tickets t on t.id = a.ticket_id
+   where t.board_id = board and f.path = a.team_id || '/' || a.id;
 end $$;
 
 -- Most of each thing a team can have, so nobody can fill the database, which every team
@@ -644,6 +685,9 @@ begin
   if new.assignee_id is not null and (tg_op = 'INSERT' or new.assignee_id is distinct from old.assignee_id) then
     select name into new.assignee from team_members where user_id = new.assignee_id and team_id = new.team_id;
     if not found then raise exception 'That person isn''t in your team.'; end if;
+    if exists (select 1 from boards where id = new.board_id and private_to <> new.assignee_id) then
+      raise exception 'Nobody else can see this board, so its tickets can only be given to you.';
+    end if;
   end if;
   -- Labels must be this board's, each once, five at most.
   if tg_op = 'INSERT' or new.label_ids is distinct from old.label_ids then
@@ -670,6 +714,12 @@ create trigger tickets_before_write before insert or update on public.tickets
   for each row execute function public.tickets_before_write();
 
 -- ------------------------------------------------- comments, emails, updates
+-- Whether a ticket's board is shared with the team, or private to this person.
+create function public.can_see_ticket(person uuid, ticket uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from tickets t join boards b on b.id = t.board_id
+                  where t.id = ticket and (b.private_to is null or b.private_to = person));
+$$;
 create function public.comments_before_insert() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -678,8 +728,9 @@ begin
   perform 1 from teams where id = new.team_id for no key update;  -- one at a time, so the limit holds
   perform keep_room((select count(*) from ticket_comments where team_id = new.team_id), 10000, 'comments');
   select user_id, name into new.author_id, new.author_name from team_members where user_id = auth.uid() and team_id = new.team_id;
-  -- Only people in the team can be mentioned, each once.
-  new.mentions := array(select m.user_id from team_members m where m.team_id = new.team_id and m.user_id = any(new.mentions) order by m.user_id);
+  -- Only people in the team who can see the ticket can be mentioned, each once.
+  new.mentions := array(select m.user_id from team_members m where m.team_id = new.team_id and m.user_id = any(new.mentions)
+      and can_see_ticket(m.user_id, new.ticket_id) order by m.user_id);
   new.created_at := now();
   return new;
 end $$;
@@ -754,6 +805,7 @@ begin
   delete from notifications where team_id = actor.team_id and created_at < now() - interval '7 days';
   for m in select * from team_members x
     where x.user_id = any (people) and x.team_id = actor.team_id and x.user_id <> actor.user_id and x.email_me
+      and (about is null or can_see_ticket(x.user_id, about))
   loop
     -- Over a limit, only the email is skipped. The ticket or comment is still saved.
     continue when emails_used_up();
@@ -825,7 +877,8 @@ language plpgsql security definer set search_path = public as $$
 begin
   if new.body is distinct from old.body then new.edited_at := now(); end if;
   if new.mentions is distinct from old.mentions then
-    new.mentions := array(select m.user_id from team_members m where m.team_id = new.team_id and m.user_id = any(new.mentions) order by m.user_id);
+    new.mentions := array(select m.user_id from team_members m where m.team_id = new.team_id and m.user_id = any(new.mentions)
+      and can_see_ticket(m.user_id, new.ticket_id) order by m.user_id);
   end if;
   return new;
 end $$;
@@ -853,8 +906,8 @@ begin
   perform 1 from teams where id = team for no key update;  -- one at a time, so the limit holds
   delete from slack_messages where team_id = team and created_at < now() - interval '2 days';
   if (select count(*) from slack_messages where team_id = team and created_at > now() - interval '24 hours') >= 200 then return; end if;
-  -- The same thing again within 10 minutes isn't news.
-  fresh := array(select x from unnest(about) x where not exists (select 1 from slack_messages m
+  -- The same thing again within 10 minutes isn't news. Private boards are never mentioned.
+  fresh := array(select x from unnest(about) x where can_see_ticket(null, x) and not exists (select 1 from slack_messages m
     where m.team_id = team and m.kind = what and m.actor_id = actor.user_id and m.whom = whom_name
       and x = any (m.tickets) and m.created_at > now() - interval '10 minutes'));
   if cardinality(fresh) = 0 then return; end if;
@@ -973,6 +1026,7 @@ begin
         from tickets t join boards b on b.id = t.board_id join teams g on g.id = t.team_id
         join team_members m on m.team_id = t.team_id and m.user_id = t.assignee_id
        where t.due_date in (today - 1, today + 1) and t.status <> 'done' and b.deleted_at is null
+         and (b.private_to is null or b.private_to = m.user_id)
          and g.suspended_at is null and m.email_me and not exists (select 1 from banned_people x where x.user_id = m.user_id))
     select d.user_id, (array_agg(d.email order by d.joined_at))[1] as email, (array_agg(d.name order by d.joined_at))[1] as name,
            (array_agg(d.team_id order by d.joined_at))[1] as team_id, count(*)::int as total,
@@ -1034,6 +1088,9 @@ begin
   end if;
   select user_id, name into new.uploaded_by, new.uploader_name from team_members where user_id = auth.uid() and team_id = new.team_id;
   new.id := gen_random_uuid(); new.ready := false; new.created_at := now();
+  insert into private_files (path, team_id, user_id)
+    select new.team_id || '/' || new.id, new.team_id, b.private_to from tickets t join boards b on b.id = t.board_id
+     where t.id = new.ticket_id and b.private_to is not null;
   return new;
 end $$;
 create trigger attachments_before_insert before insert on public.ticket_attachments
@@ -1201,17 +1258,27 @@ begin
   if not found then raise exception 'That file didn''t arrive. Please add it again.'; end if;
 end $$;
 
+-- Whether a file is from someone else's private board.
+create function public.hidden_file(path text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from private_files f where f.path = $1 and f.user_id is distinct from auth.uid());
+$$;
+
 -- Deleting a ticket, board or attachment leaves its files behind, because the
 -- database can't delete stored files itself. This lists the ones that no longer
--- belong to anything in the caller's team, and the website then deletes them.
+-- belong to anything in the caller's team, and the website then deletes them. Those from a
+-- private board wait for the person it was private to.
 create function public.stray_files() returns setof text
 language plpgsql security definer set search_path = public as $$
 begin
   if suspended() then return; end if;
   delete from boards where team_id = my_team() and deleted_at <= now() - interval '30 days';  -- their time in the bin is up
   delete from ticket_attachments where team_id = my_team() and not ready and created_at < now() - interval '1 hour';
+  delete from private_files f where f.team_id = my_team()
+    and not exists (select 1 from ticket_attachments a where f.path = a.team_id || '/' || a.id)
+    and not exists (select 1 from storage.objects o where o.bucket_id = 'attachments' and o.name = f.path);
   return query select o.name from storage.objects o
-    where o.bucket_id = 'attachments' and o.name like my_team() || '/%'
+    where o.bucket_id = 'attachments' and o.name like my_team() || '/%' and not hidden_file(o.name)
       and not exists (select 1 from ticket_attachments a where o.name = a.team_id || '/' || a.id)
     limit 500;
 end $$;
@@ -1237,11 +1304,13 @@ $$;
 -- looks past row level security, which hides files on boards in the bin and in other teams.
 create function public.is_stray(path text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select split_part(path, '/', 1) in (select my_teams()::text)
+  select split_part(path, '/', 1) in (select my_teams()::text) and not hidden_file(path)
     and not exists (select 1 from ticket_attachments a where path = a.team_id || '/' || a.id);
 $$;
 
 -- When someone leaves, their tickets, comments, files and history keep their last name.
+-- Their private boards, including any in the bin, become private to the team's owner. If the
+-- owner's going, so is the team.
 create function public.members_before_delete() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -1249,6 +1318,10 @@ begin
   update ticket_comments set author_name = old.name where author_id = old.user_id and team_id = old.team_id;
   update ticket_attachments set uploader_name = old.name where uploaded_by = old.user_id and team_id = old.team_id;
   update ticket_history set actor_name = old.name where actor_id = old.user_id and team_id = old.team_id;
+  update boards b set private_to = t.owner_id from teams t
+   where t.id = old.team_id and b.team_id = t.id and b.private_to = old.user_id and t.owner_id <> old.user_id;
+  update private_files f set user_id = t.owner_id from teams t
+   where t.id = old.team_id and f.team_id = t.id and f.user_id = old.user_id;
   return old;
 end $$;
 create trigger members_before_delete before delete on public.team_members
@@ -1433,9 +1506,10 @@ begin
   end if;
   perform add_member(team, person_name, my_email);
   delete from team_invites where id = invite;
-  -- Someone named on imported tickets now gets those tickets.
+  -- Someone named on imported tickets now gets those tickets, except on private boards.
   update tickets t set assignee_id = auth.uid() from expected_people e
-   where e.team_id = team and e.email = my_email and t.team_id = team and t.assignee_id is null and lower(t.assignee) = lower(e.name);
+   where e.team_id = team and e.email = my_email and t.team_id = team and t.assignee_id is null and lower(t.assignee) = lower(e.name)
+     and not exists (select 1 from boards b where b.id = t.board_id and b.private_to is not null);
   delete from expected_people where team_id = team and email = my_email;
   return team;
 end $$;
@@ -1584,7 +1658,7 @@ language sql security definer set search_path = public as $$
   select d.team_id, d.to_url, jsonb_agg(jsonb_build_object('id', d.id, 'kind', d.kind, 'actor', d.actor_name, 'whom', d.whom,
       'tickets', (select coalesce(jsonb_agg(jsonb_build_object('id', k.id, 'num', k.num, 'title', k.title, 'board_id', b.id, 'board', b.name) order by k.num), '[]')
                   from tickets k join boards b on b.id = k.board_id
-                  where k.id = any (d.tickets) and b.deleted_at is null and (d.kind <> 'done' or k.status = 'done'))) order by d.created_at, d.id)
+                  where k.id = any (d.tickets) and b.deleted_at is null and b.private_to is null and (d.kind <> 'done' or k.status = 'done'))) order by d.created_at, d.id)
     from due d group by d.team_id, d.to_url;
 $$;
 -- Slack was busy or unreachable: try again after this many seconds. Only if the team
@@ -1624,6 +1698,9 @@ language sql stable security definer set search_path = public as $$
     'seats',                p.seats,
     'max_boards',           p.boards,
     'can_add_board',        can_add_board(),
+    -- How many private boards the owner can't see, as they count towards the plan's limit.
+    'others_private',       case when t.owner_id = auth.uid() then (select count(*) from boards b
+                              where b.team_id = t.id and b.deleted_at is null and b.private_to <> auth.uid()) else 0 end,
     'status',               s.status,
     'current_period_end',   s.current_period_end,
     'cancel_at_period_end', coalesce(s.cancel_at_period_end, false)
@@ -1637,7 +1714,8 @@ $$;
 -- Which of the caller's teams a board is in, for links to a team that isn't open.
 create function public.board_team(board uuid) returns uuid
 language sql stable security definer set search_path = public as $$
-  select team_id from boards where id = board and deleted_at is null and team_id in (select my_teams());
+  select team_id from boards where id = board and deleted_at is null and team_id in (select my_teams())
+    and (private_to is null or private_to = auth.uid());
 $$;
 
 -- One row per board with ticket counts, newest activity first. Runs as the
@@ -1645,7 +1723,7 @@ $$;
 create function public.my_boards() returns table (
   id uuid, name text, created_at timestamptz, last_activity timestamptz,
   total int, backlog int, todo int, doing int, review int, done int,
-  can_edit boolean, can_delete boolean, colour text, archived int, columns jsonb
+  can_edit boolean, can_delete boolean, colour text, archived int, columns jsonb, private boolean
 )
 language sql stable security invoker set search_path = public as $$
   with filled as (select t.column_id, count(*) as n from tickets t where t.column_id is not null and not t.archived group by 1)
@@ -1658,13 +1736,14 @@ language sql stable security invoker set search_path = public as $$
          (count(*) filter (where t.status = 'review'))::int,
          (count(*) filter (where t.status = 'done' and not t.archived))::int,
          can_edit_board(b.id),
-         is_owner() or coalesce(b.created_by = auth.uid(), false),
+         is_owner() or b.private_to is not null or coalesce(b.created_by = auth.uid(), false),
          b.colour,
          (count(*) filter (where t.archived))::int,
          -- those with tickets in, in order: name, colour and how many
          (select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'colour', c.colour, 'tickets', f.n)
                                     order by coalesce(array_position(b.column_order, c.id::text), 99), c.created_at, c.id), '[]')
-            from board_columns c join filled f on f.column_id = c.id where c.board_id = b.id)
+            from board_columns c join filled f on f.column_id = c.id where c.board_id = b.id),
+         b.private_to is not null   -- to the person asking: nobody else gets the row
   from boards b
   left join tickets t on t.board_id = b.id
   group by b.id
@@ -1919,14 +1998,14 @@ end $$;
 -- People may only set the columns listed here. Numbers, owners, teams and
 -- timestamps are always set by the database.
 revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
-  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.ticket_history, public.labels, public.board_columns, public.expected_people, public.notifications, public.email_log,
+  public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.private_files, public.ticket_history, public.labels, public.board_columns, public.expected_people, public.notifications, public.email_log,
   public.slack_connections, public.slack_codes, public.slack_messages,
   public.site_admins, public.banned_people, public.admin_log, public.error_reports, public.error_people from anon, authenticated;
 grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
 grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
 grant select on public.boards to authenticated;
 grant select, delete on public.tickets to authenticated;
-grant insert (name, colour) on public.boards to authenticated;
+grant insert (name, colour, private_to) on public.boards to authenticated;
 grant update (name, colour, column_order) on public.boards to authenticated;
 grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids, column_id) on public.tickets to authenticated;
 grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids, column_id) on public.tickets to authenticated;
@@ -1960,7 +2039,7 @@ grant execute on function public.my_team(), public.my_teams(), public.is_stray(t
   public.my_storage(), public.finish_attachment(uuid), public.stray_files(), public.can_store_file(text) to authenticated;
 grant execute on function public.import_tickets(uuid, jsonb), public.duplicate_ticket(uuid) to authenticated;
 grant execute on function public.expect_people(text[]), public.expect_at(uuid, text), public.forget_person(uuid) to authenticated;
-grant execute on function public.binned_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid) to authenticated;
+grant execute on function public.hidden_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid), public.share_board(uuid), public.hidden_file(text) to authenticated;
 grant execute on function public.my_slack(), public.set_slack(boolean, boolean, boolean, boolean), public.disconnect_slack() to authenticated;
 -- Each admin_ function checks for itself that the caller is an admin.
 grant execute on function public.my_admin(), public.admin_teams(text, int), public.admin_team(uuid), public.admin_suspend(uuid, boolean, text),
@@ -1981,7 +2060,7 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
   ('attachments', 'attachments', false, 10485760, array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/octet-stream']);
 create policy "team reads its files" on storage.objects
   for select to authenticated
-  using (bucket_id = 'attachments' and split_part(name, '/', 1) in (select public.my_teams()::text));
+  using (bucket_id = 'attachments' and split_part(name, '/', 1) in (select public.my_teams()::text) and not public.hidden_file(name));
 create policy "team adds files" on storage.objects
   for insert to authenticated with check (bucket_id = 'attachments' and public.can_store_file(name));
 create policy "team clears away stray files" on storage.objects

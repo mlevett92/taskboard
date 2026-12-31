@@ -101,6 +101,19 @@
     my_access: () => !inTeam() ? ok({ billing_enabled: S.billing, team_id: null, is_owner: false, can_add_board: false }) : ok({ billing_enabled: S.billing, team_id: S.id, team_name: S.team.name, teams: everyTeam().filter(mineOf).map(t => ({ id: t.id, name: t.team.name, is_owner: t.team.owner === me() })).sort((a, b) => a.name.localeCompare(b.name)), owner_id: S.team.owner, people_at: "p" + S.peopleAt,
       is_owner: owner(), slack: !!(S.slack && S.slack.connected), plan: plan().id, seats: plan().seats, max_boards: plan().boards, can_add_board: canAdd(), others_private: owner() ? S.boards.filter(b => !seen(b)).length : 0, cancel_at_period_end: false, status: null, current_period_end: null, ...S.sub, ...(S.sub ? { plan: plan().id } : {}) }),
     my_boards: () => ok(inTeam() ? myBoards() : []),
+    // Every word, in any order, or a ticket's number. The bin isn't in S.boards.
+    search_tickets: a => {
+      S.calls.push(["search", a.words]); if (S.noSearch) return { data: null, error: err("no", "X") };
+      const asked = a.words.slice(0, 100).toLowerCase().replace(/\btkt[\s-]*(?=\d)/g, "tkt-").split(/\s+/).filter(Boolean).map(w => [w, +(w.match(/^(?:tkt-|#)?0*(\d{1,9})$/) || [])[1]]);
+      S.fill();
+      const hit = !asked.length || !inTeam() ? [] : S.tickets.filter(t => seenId(t.board_id)).filter(t => {
+        const said = [t.title, t.description, (S.members.find(m => m.user_id === t.assignee_id) || { name: t.assignee }).name, ...S.labels.filter(l => (t.label_ids || []).includes(l.id)).map(l => l.name)].join("\n").toLowerCase();
+        return asked.every(([w, n]) => n === t.num || said.includes(w));
+      });
+      const rank = t => [asked.some(x => x[1] === t.num), asked.every(x => t.title.toLowerCase().includes(x[0])), t.status !== "done", !t.archived].map(x => x ? 0 : 1).join("");
+      return ok(hit.sort((x, y) => rank(x).localeCompare(rank(y)) || String(y.updated_at).localeCompare(String(x.updated_at)) || x.id.localeCompare(y.id)).slice(0, 100)
+        .map(t => ({ id: t.id, board_id: t.board_id, num: t.num, title: t.title, status: t.status, column_name: (S.columns.find(c => c.id === t.column_id) || {}).name || null, priority: t.priority, due_date: t.due_date || null, archived: !!t.archived, total: hit.length })));
+    },
     my_invites: () => ok(everyTeam().flatMap(t => (t.invites || []).filter(i => S.session && i.email === S.session.user.email).map(i => ({ id: i.id, team_name: t.team.name, invited_by: t.members.find(m => m.user_id === t.team.owner).name })))),
     decline_invite: a => { everyTeam().forEach(t => { t.invites = (t.invites || []).filter(i => i.id !== a.invite); }); return ok(null); },
     board_team: a => ok((everyTeam().filter(mineOf).find(t => (t.boards || []).some(b => b.id === a.board && seen(b))) || { id: null }).id),
@@ -282,7 +295,7 @@
       async download(path) { return S.stored[path] ? ok(S.stored[path]) : { data: null, error: { message: "Object not found" } }; },
       async remove(paths) { paths.forEach(p => { delete S.stored[p]; }); S.calls.push(["removed", paths]); return ok(paths); },
     }) },
-    async rpc(name, args) { use(); S.stamp(); S.asked[name] = (S.asked[name] || 0) + 1; if (S.fail && !S.fail.op) return { data: null, error: err(S.fail.message, S.fail.code) }; if (!/^(my_|stray_|finish_)/.test(name)) { S.peopleAt++; S.ping(); } return rpcs[name](args); },
+    async rpc(name, args) { use(); S.stamp(); S.asked[name] = (S.asked[name] || 0) + 1; if (S.fail && !S.fail.op) return { data: null, error: err(S.fail.message, S.fail.code) }; if (!/^(my_|stray_|finish_|search_)/.test(name)) { S.peopleAt++; S.ping(); } return rpcs[name](args); },
     realtime: { setAuth() {} }, removeChannel(c) { S.channels = S.channels.filter(x => x !== c.cb); },
     channel() { const c = { on(_, __, cb) { c.cb = cb; return c; }, subscribe() { S.channels.push(c.cb); return c; } }; return c; },
     functions: { async invoke(name, { body } = {}) { S.calls.push(["fn", name, body]);

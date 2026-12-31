@@ -41,6 +41,7 @@ button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .boot{color:var(--muted);padding:20px var(--gutter);margin:0}
+html:not(.opening) .boot,.opening :is(#front-top,#welcome,#site-foot){display:none}   /* see start.js */
 .stack{display:grid;gap:16px}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .row.end{justify-content:flex-end}
@@ -68,8 +69,8 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 
 /* The homepage and log in page, for people who aren't logged in: the same shapes as the
    app, always in green */
-#welcome{--soft:#dff0e3;--ink:#14472a}
-@media (prefers-color-scheme:dark){#welcome{--soft:#1c3425;--ink:#a9dcb6}.feats>div::before{color:#78c78b!important}}
+.front{--soft:#dff0e3;--ink:#14472a}
+@media (prefers-color-scheme:dark){.front{--soft:#1c3425;--ink:#a9dcb6}.feats>div::before{color:#78c78b!important}}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:7px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--fg);font-weight:500;text-decoration:none;white-space:nowrap}
 .btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
 @media (hover:hover){.btn:not(.primary):hover{background:var(--lane)}.btn.primary:hover{opacity:.9}}
@@ -130,6 +131,26 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .begin{list-style:none;margin:0;padding:0;counter-reset:step}
 .begin li{counter-increment:step;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px}
 .begin li::before{content:counter(step);grid-row:1/3;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);font-weight:600}
+.guides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.guides a{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift);padding:20px;color:inherit;text-decoration:none}
+.guides h3{text-decoration:underline;text-underline-offset:3px}
+.guides a:hover{border-color:var(--primary)}
+/* The pages about Trello and Jira: the homepage's look, with more to read */
+.guide{line-height:1.6}
+.guide img{display:block;max-width:100%;height:auto;margin-top:32px;border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift)}
+.words>*{max-width:680px}
+.words h2{margin:40px 0 12px}.words h2:first-child{margin-top:0}
+.words p{margin-bottom:12px}
+.words :is(ul,ol){margin:0 0 12px;padding-left:24px;font-size:16px}
+.words li{margin-bottom:8px}
+.words a,.guide .hint a{color:inherit}
+.guide .hint{font-size:14px;margin-top:16px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.scroll table{width:100%;border-collapse:collapse;font-size:16px}
+.scroll :is(th,td){padding:12px 16px;text-align:left;vertical-align:top;border-top:1px solid var(--line)}
+.scroll thead th{border-top:0;background:var(--lane)}
+.scroll tbody th{font-weight:500}
+@media (max-width:600px){.guides{grid-template-columns:minmax(0,1fr);gap:12px}.scroll table{font-size:14px}.scroll :is(th,td){padding:10px 12px}}
 .front .free{background:#14472a;border-top-color:#14472a!important;display:flex;flex-wrap:wrap;gap:20px 40px;align-items:center;justify-content:space-between}
 .free h2{margin-bottom:6px;color:#fff}
 .front .free p{color:#cfe6d6}

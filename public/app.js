@@ -171,7 +171,7 @@ function note(text, { bad = false, stay = bad, page = false, undo = null } = {})
 // Moving to another page leaves only problems people may not have read.
 function clearNotes() { dropNote("ok"); if (cards.bad && cards.bad.page) dropNote("bad"); }
 function show(view) {
-  $("boot").hidden = view !== "boot";
+  $("boot").hidden = view !== "boot"; document.documentElement.classList.toggle("opening", view === "boot");
   $("welcome").hidden = view !== "welcome"; $("auth").hidden = view !== "auth";
   $("front-top").hidden = view !== "welcome" && view !== "auth"; $("front-links").hidden = view !== "welcome";
   $("setup").hidden = view !== "setup";

@@ -3,8 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Kanbarn: a simple kanban board for small teams</title>
-<meta name="description" content="A simple kanban board for small teams. Put each job on a ticket and move it along until it's done. Free for teams of up to 20 people.">
+<title>Kanbarn: a free kanban board for small teams</title>
+<meta name="description" content="A free, simple kanban board for small teams. Put each job on a ticket and move it along until it's done. For up to 20 people and 50 boards.">
+<link rel="canonical" href="https://kanbarn.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kanbarn">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Kanbarn: a free kanban board for small teams">
+<meta property="og:description" content="A free, simple kanban board for small teams. Put each job on a ticket and move it along until it's done. For up to 20 people and 50 boards.">
+<meta property="og:url" content="https://kanbarn.com/">
+<meta property="og:image" content="https://kanbarn.com/pictures/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kanbarn, a free kanban board for small teams, with a picture of a board">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebSite",
+   "@id": "https://kanbarn.com/#website",
+   "name": "Kanbarn",
+   "url": "https://kanbarn.com/",
+   "inLanguage": "en-GB"
+  },
+  {
+   "@type": "WebApplication",
+   "@id": "https://kanbarn.com/#app",
+   "name": "Kanbarn",
+   "url": "https://kanbarn.com/",
+   "description": "Kanbarn is a free kanban board for small teams of up to 20 people.",
+   "applicationCategory": "BusinessApplication",
+   "operatingSystem": "Any, in a web browser",
+   "image": "https://kanbarn.com/pictures/share.png",
+   "inLanguage": "en-GB",
+   "isAccessibleForFree": true,
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "GBP"
+   },
+   "featureList": [
+    "Kanban boards with your own columns",
+    "A backlog for each board",
+    "Checklists and labels",
+    "Comments, mentions and files",
+    "Private boards",
+    "Slack updates",
+    "Import from Jira"
+   ]
+  }
+ ]
+}
+</script>
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
@@ -12,20 +64,22 @@
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#23272f" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="style.css">
+<script src="start.js"></script>
 </head>
 <body class="page">
 
+<!-- Only seen while the app is opening: see start.js -->
 <p id="boot" class="boot">Loading…</p>
 
 <!-- Logged out: the homepage, and the log in page at #/login, #/signup and #/forgot -->
-<header id="front-top" class="top" hidden>
+<header id="front-top" class="top">
   <a href="#/" class="brand" aria-label="Kanbarn">anbarn</a>
   <nav id="front-links" aria-label="Your account"><a class="btn" id="front-in" href="#/login">Log in</a><a class="btn primary" href="#/signup">Create account</a></nav>
 </header>
-<main id="welcome" class="front" hidden>
+<main id="welcome" class="front">
   <section class="hero">
     <h1>See what everyone's working on</h1>
-    <p>A simple kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
+    <p>Kanbarn is a free kanban board for small teams. Put each job on a ticket and move it along until it's done.</p>
     <div class="row"><a class="btn primary" id="front-up" href="#/signup">Create a free account</a><a class="btn" href="#/login">Log in</a></div>
     <!-- An example of the app, only for show. It has its own class names, so nothing that looks for the real board finds it -->
     <div class="demo" aria-hidden="true">
@@ -73,6 +127,13 @@
       <li><h3>Invite your team</h3><p>Add people by email. They join with the link we send them.</p></li>
       <li><h3>Add a board</h3><p>Put your first few jobs on it and see who's doing what.</p></li>
     </ol>
+  </section>
+  <section>
+    <h2>Moving from another tool?</h2>
+    <div class="guides">
+      <a href="trello-alternative.html"><h3>Kanbarn and Trello</h3><p>How the free plans compare, and when Trello is the better choice.</p></a>
+      <a href="move-from-jira.html"><h3>Moving from Jira</h3><p>Bring your tickets over in a few steps, and see what comes with them.</p></a>
+    </div>
   </section>
   <section class="free">
     <div><h2>Free for teams of up to 20 people</h2><p>Each team gets 50 boards and every feature. You don't need a payment card.</p></div>
@@ -393,7 +454,7 @@
 </div>
 
 <!-- On every page. The links come from config.js -->
-<footer id="site-foot" class="site-foot" hidden><p>© Kanbarn</p><nav id="site-links" aria-label="About Kanbarn"></nav></footer>
+<footer id="site-foot" class="site-foot"><p>© Kanbarn</p><nav id="site-links" aria-label="About Kanbarn"></nav></footer>
 
 <!-- Ticket editor -->
 <dialog id="dlg">

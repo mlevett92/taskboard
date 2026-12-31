@@ -47,6 +47,7 @@
    "featureList": [
     "Kanban boards with your own columns",
     "A backlog for each board",
+    "A calendar for each board",
     "Checklists and labels",
     "Comments, mentions and files",
     "Private boards",
@@ -85,7 +86,7 @@
     <div class="demo" aria-hidden="true">
       <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">Boards</span><span class="dfind">Search</span><span class="dmine">My tickets</span><small>Team boards</small><span class="on"><i class="p-green"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
       <div class="dwork">
-        <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><b>+ New ticket</b></div>
+        <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><span>Calendar</span><b>+ New ticket</b></div>
         <div class="dcols">
           <div class="col-todo"><b>To do<small>2</small></b>
             <div><p><small>TKT-014</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
@@ -111,7 +112,7 @@
     <div class="feats">
       <div class="f-board"><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
       <div class="f-columns"><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Rename them, pick their colours, and add more in any order.</p></div>
-      <div class="f-list"><h3>A backlog for later</h3><p>Keep future jobs off the board until you're ready, then move several over at once.</p></div>
+      <div class="f-list"><h3>A backlog and a calendar</h3><p>Keep future jobs off the board until you're ready, and see what's due each month.</p></div>
       <div class="f-tick"><h3>Checklists and labels</h3><p>Split a job into small steps to tick off, and use labels to find related tickets.</p></div>
       <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
       <div class="f-mine"><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out, and we'll email you when something's nearly due.</p></div>
@@ -301,6 +302,7 @@
       <nav id="views" class="tabnav" aria-label="This board">
         <a id="on-board" href="#/" draggable="false">Board <span id="on-count" class="count"></span></a>
         <a id="in-backlog" href="#/" draggable="false">Backlog <span id="in-count" class="count"></span></a>
+        <a id="in-calendar" href="#/" draggable="false">Calendar</a>
       </nav>
       <div class="row">
         <button id="board-settings">Board settings</button>
@@ -312,6 +314,15 @@
       <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
       <select id="pfilter" aria-label="Filter by person" hidden><option value="">Everyone</option></select>
       <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
+    </div>
+    <div id="cal-bar" class="cal-bar" hidden>
+      <h2 id="cal-month" aria-live="polite"></h2>
+      <div class="row">
+        <button type="button" id="cal-back" class="turn" aria-label="Previous month" title="Previous month"></button>
+        <button type="button" id="cal-today">Today</button>
+        <button type="button" id="cal-next" class="turn" aria-label="Next month" title="Next month"></button>
+      </div>
+      <p id="cal-note" class="hint" role="status"></p>
     </div>
     <main id="board" class="board"></main>
     <div id="picked" role="group" aria-label="Selected tickets" hidden>

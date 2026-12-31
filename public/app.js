@@ -70,7 +70,7 @@ const LOGIN_ROUTE = /^#\/(login|signup|forgot)$/;
 const FORMS = { login: "in", signup: "up", forgot: "forgot" };   // the address of each form, and its mode
 const LINK_ROUTE = /^#\/link\/(confirm|login|invite|reset)\/([\w-]{16,200})$/;   // from an email: see showLink()
 const TEAM_ROUTE = /^#\/t\/([\w-]+)$/;           // a team's boards. "#/" is whichever team is open
-const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog))?$/i;   // a board, or one ticket on it
+const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog|calendar))?$/i;   // a board, its other tabs, or one ticket on it
 
 function ago(iso) {
   if (!iso) return "";
@@ -94,6 +94,9 @@ let board = null;                      // the board open right now
 let tickets = [];                      // tickets on that board
 const ticked = new Set();             // IDs of the tickets ticked on the board or in the backlog, whichever is showing
 let planning = false;                  // showing its backlog rather than its columns
+let dated = false;                     // showing its calendar instead
+let calMonth = "";                     // the month on the calendar, such as "2027-05", or empty for this one
+const calOpen = new Set();             // the days showing all their tickets
 let labels = [];                       // that board's labels
 let teamId = "";                       // the team open in this tab, named in every request (see my_team in schema.sql)
 let asks = [];                         // invitations to other teams
@@ -547,18 +550,19 @@ function ticketRow(t, extra, onOpen) {
   return row;
 }
 
-const boardLink = id => "#/b/" + id + (planning ? "/backlog" : "");
-// `part` is "backlog", a ticket's number, or nothing for the board itself.
+const boardLink = id => "#/b/" + id + (planning ? "/backlog" : dated ? "/calendar" : "");
+const tabNow = () => $(planning ? "in-backlog" : dated ? "in-calendar" : "on-board");
+// `part` is "backlog", "calendar", a ticket's number, or nothing for the board itself.
 async function openBoard(id, part) {
-  const seq = ++navSeq, num = part === "backlog" ? "" : part;
-  // Going between a board and its backlog only needs what has changed.
-  const switched = board && board.id === id && loaded && !num && planning !== (part === "backlog");
-  planning = part === "backlog";
+  const seq = ++navSeq, num = /^\d+$/.test(part || "") ? part : "";
+  // Going between a board's tabs only needs what has changed.
+  const switched = board && board.id === id && loaded && !num && (planning !== (part === "backlog") || dated !== (part === "calendar"));
+  planning = part === "backlog"; dated = part === "calendar";
   if (switched || !board || board.id !== id) ticked.clear();
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; calMonth = ""; calOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -1269,7 +1273,8 @@ const matching = () => {
     (!q || `${key(t)} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 };
 // A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
-const onView = t => (statusOf(t) === "backlog") === planning;
+// Nothing can be ticked on the calendar.
+const onView = t => !dated && (statusOf(t) === "backlog") === planning;
 const tickedNow = () => matching().filter(t => ticked.has(t.id) && onView(t));
 function tickBox(t, change) {
   const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick"; tick.checked = ticked.has(t.id);
@@ -1279,7 +1284,7 @@ function tickBox(t, change) {
 }
 // The bar for tickets ticked on the board. The backlog's is above its table.
 function paintPicked() {
-  const n = planning || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
+  const n = planning || dated || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
   const inBar = bar.contains(document.activeElement);
   bar.hidden = !n; $("board-view").classList.toggle("picking", n > 0);
   document.querySelectorAll("#board .card").forEach(c => c.classList.toggle("on", ticked.has(c.dataset.id)));
@@ -1307,13 +1312,14 @@ function render() {
   const all = places(), order = phone.matches ? PHONE_ORDER.flatMap(k => all.filter(p => p.status === k)) : all.filter(p => p.id !== "backlog");
   const lastDone = all.filter(p => p.status === "done").pop();     // which has the menu for archiving
   const waiting = shown.filter(t => statusOf(t) === "backlog");
-  $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog";
+  $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog"; $("in-calendar").href = "#/b/" + board.id + "/calendar";
   $("on-count").textContent = loaded ? shown.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : "";
-  $(planning ? "in-backlog" : "on-board").setAttribute("aria-current", "page");
-  $(planning ? "on-board" : "in-backlog").removeAttribute("aria-current");
-  $("board").className = planning ? "mine" : "board";
+  ["on-board", "in-backlog", "in-calendar"].forEach(id => $(id).removeAttribute("aria-current"));
+  tabNow().setAttribute("aria-current", "page");
+  $("board").className = planning ? "mine" : dated ? "cal" : "board"; $("cal-bar").hidden = !dated;
   const none = !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
-  if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
+  if (dated) $("board").replaceChildren(...calendar(shown, writable, !!(q || f || lf || pf)));
+  else if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
   else $("board").replaceChildren(...order.map(at => {
     const i = all.indexOf(at), k = at.status;
     const c = el("section", `col col-${k} ${flagTint(at)}`), h = el("h2"); h.append(el("span", "name", at.name));
@@ -1447,6 +1453,125 @@ function backlogTable(list, writable) {
   paint();
   return [bar, table];
 }
+// ----------------------------------------------------------------- calendar
+// A month of the board's tickets, each on the day it's due: weeks from Monday, or on phones
+// a list of the days that have any. The bar above it is in the page, so changing month
+// doesn't take the keyboard off its buttons.
+const DAY_FULL = 3;                    // how many tickets a day shows before "more"
+const dateOf = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
+const dayWords = (iso, how = { weekday: "long", day: "numeric", month: "long" }) => dateOf(iso).toLocaleDateString("en-GB", how);
+const monthNow = () => calMonth || dayFromNow(0).slice(0, 7);
+function showMonth(by) {
+  const [y, m] = monthNow().split("-").map(Number), to = isoDay(new Date(y, m - 1 + by, 1)).slice(0, 7);
+  calMonth = to === dayFromNow(0).slice(0, 7) ? "" : to; calOpen.clear(); render();
+}
+$("cal-back").onclick = () => showMonth(-1);
+$("cal-next").onclick = () => showMonth(1);
+$("cal-today").onclick = () => {
+  calMonth = ""; render();
+  // The list on a phone may have nothing today, so go to the next day that has.
+  const days = [...document.querySelectorAll("#board [data-day]")], to = days.find(d => d.dataset.day >= dayFromNow(0)) || days.pop();
+  if (to) to.scrollIntoView({ block: phone.matches ? "start" : "nearest", behavior: calm.matches ? "auto" : "smooth" });
+};
+function calendar(shown, writable, filtered) {
+  const month = monthNow(), first = dateOf(month + "-01"), today = dayFromNow(0), words = dayWords(month + "-01", { month: "long", year: "numeric" });
+  const before = (first.getDay() + 6) % 7, length = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  // Whole weeks, so a few days of the months either side show too. A phone lists only this month.
+  const all = Array.from({ length: Math.ceil((before + length) / 7) * 7 }, (_, i) => isoDay(new Date(first.getFullYear(), first.getMonth(), 1 - before + i)));
+  const days = phone.matches ? all.filter(d => d.startsWith(month)) : all, on = new Map(days.map(d => [d, []]));
+  shown.forEach(t => { if (on.has(t.due_date)) on.get(t.due_date).push(t); });
+  on.forEach(list => list.sort((a, b) => (statusOf(a) === "done") - (statusOf(b) === "done") || byPriority(a, b)));
+  const here = [...on.values()].flat().length, elsewhere = shown.filter(t => t.due_date).length - here;
+  const undated = shown.filter(t => !t.due_date && statusOf(t) !== "done").length;
+  $("cal-month").textContent = words;
+  $("cal-note").textContent = !loaded ? "" : [
+    !here && (filtered ? "No matches here" : "Nothing due this month"),
+    (!here || filtered) && elsewhere && `${plural(elsewhere, "ticket")} due in other months`,
+    undated && `${plural(undated, "open ticket")} with no due date`].filter(Boolean).join(" · ");
+  const parts = day => {
+    const list = on.get(day), open = calOpen.has(day) || list.length <= DAY_FULL + 1, out = [];   // never "1 more"
+    if (list.length) { const ul = el("ul"); ul.append(...(open ? list : list.slice(0, DAY_FULL)).map(t => dueCard(t, writable))); out.push(ul); }
+    if (list.length > DAY_FULL + 1) {
+      const more = el("button", "more", open ? "Show fewer" : `${list.length - DAY_FULL} more`); more.type = "button"; more.dataset.act = "more"; more.setAttribute("aria-expanded", open);
+      more.append(el("span", "sr", ", " + dayWords(day)));
+      more.onclick = () => { if (open) calOpen.delete(day); else calOpen.add(day); render(); };
+      out.push(more);
+    }
+    return out;
+  };
+  const adder = day => {
+    const add = el("button", "add"); add.type = "button"; add.dataset.act = "add"; add.disabled = !writable;
+    add.title = "New ticket due " + dayWords(day, { day: "numeric", month: "long" }); add.setAttribute("aria-label", add.title);
+    add.onclick = () => openEditor(null, "", day);
+    return add;
+  };
+  if (phone.matches) return days.filter(d => on.get(d).length).map(day => {
+    const box = el("section", "cday"), top = el("div", "ctop"), h = el("h3", null, dayWords(day));
+    box.dataset.day = day; if (day === today) { box.classList.add("now-day"); h.append(el("span", "count", "Today")); }
+    top.append(h, adder(day)); box.append(top, ...parts(day));
+    return box;
+  });
+
+  const table = el("table"), head = el("thead"), names = el("tr"), body = el("tbody");
+  table.setAttribute("aria-label", words);
+  names.append(...all.slice(0, 7).map(d => { const th = el("th", null, dayWords(d, { weekday: "short" })); th.scope = "col"; return th; }));
+  head.append(names); table.append(head, body);
+  for (let i = 0; i < days.length; i += 7) {
+    const row = el("tr"); body.append(row);
+    row.append(...days.slice(i, i + 7).map(day => {
+      const cell = el("td"), top = el("div", "dtop"), num = el("time", null), n = dateOf(day).getDate();
+      cell.dataset.day = num.dateTime = day; cell.classList.toggle("out", !day.startsWith(month));
+      const short = el("span", null, n === 1 ? dayWords(day, { day: "numeric", month: "short" }) : String(n)); short.setAttribute("aria-hidden", "true");
+      num.append(short, el("span", "sr", dayWords(day)));
+      if (day === today) cell.setAttribute("aria-current", "date");
+      top.append(num, adder(day)); cell.append(top, ...parts(day));
+      cell.ondragover = e => { if (dragId) { e.preventDefault(); cell.classList.add("over"); } };
+      cell.ondragleave = e => { if (!cell.contains(e.relatedTarget)) cell.classList.remove("over"); };
+      cell.ondrop = e => { e.preventDefault(); cell.classList.remove("over"); const id = dragId; dragId = null; if (id) moveDue(id, day); };
+      return cell;
+    }));
+  }
+  return [table];
+}
+// One ticket on its day. The link covers all of it, and opens the ticket here unless
+// someone asks for a new tab.
+function dueCard(t, writable) {
+  const li = el("li", "dcard " + flagTint(placeAt(placeOf(t)))), link = el("a", "title"), at = placeAt(placeOf(t)).name, late = isLate(t), who = nameOf(t) || "Unassigned";
+  li.dataset.id = t.id; li.classList.toggle("finished", statusOf(t) === "done"); li.title = `${key(t)}: ${t.title}\n${late ? "Overdue, " : ""}${at}, ${priOf(t)} priority, ${who}`;
+  link.href = `#/b/${t.board_id}/${t.num}`; link.dataset.act = "open"; link.draggable = false;
+  link.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openEditor(t); };
+  const where = el("span", "in"); if (late) where.append(el("strong", "late", "Overdue"), " "); where.append(at);
+  link.append(where, el("span", "sr", ": "), el("span", "name", t.title));
+  li.append(link);
+  if (phone.matches) { const more = el("div", "dmeta"), person = personOf(t); more.append(flag(t)); if (person) more.append(avatar(person)); more.append(el("span", "who", who)); li.append(more); }
+  else link.append(el("span", "sr", `, ${priOf(t)} priority, ${who}`));
+  li.draggable = writable && !phone.matches;
+  li.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
+  li.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
+  return li;
+}
+function moveDue(id, day) {
+  const t = tickets.find(x => x.id === id), was = t && t.due_date;
+  if (!t || !canWrite() || was === day) return;
+  t.due_date = day; render();
+  note(`${key(t)} is now due ${dayWords(day)}`, { undo: () => undoDue(id, was, day) });
+  serial(id, async () => {
+    const { error } = await sb.from("tickets").update({ due_date: day }).eq("id", id);
+    if (error) throw error;
+  });
+}
+// Puts the date back, unless someone has changed it again since.
+function undoDue(id, was, day) {
+  const t = board && canWrite() && tickets.find(x => x.id === id);
+  if (!t || t.due_date !== day) return note("That ticket has changed again since, so it was left as it is.");
+  t.due_date = was; render();
+  $("moved").textContent = `${key(t)} is due ${dayWords(was)} again`;
+  serial(id, async () => {
+    const { error } = await sb.from("tickets").update({ due_date: was }).eq("id", id).eq("due_date", day);
+    if (error) throw error;
+  });
+}
+
 // Where each ticket is on screen, so a redraw can slide them from there to their new
 // places instead of jumping. Skipped for big boards and for people who want less movement.
 function cardSpots() {
@@ -1470,8 +1595,13 @@ function glide(was) {
 function focusSpot() {
   const on = document.activeElement, card = on && on.closest("#board [data-id]");
   if (on && /^(pick-all|move-picked)$/.test(on.id)) return () => {
-    const to = [$(on.id), $("pick-all"), $(planning ? "in-backlog" : "on-board")].find(x => x && !x.hidden);
+    const to = [$(on.id), $("pick-all"), tabNow()].find(x => x && !x.hidden);
     to.focus({ preventScroll: !on.matches(":focus-visible") });
+  };
+  const day = !card && on && on.closest("#board [data-day]");      // a button on the calendar
+  if (day) return () => {
+    const to = document.querySelector(`#board [data-day="${day.dataset.day}"] [data-act="${on.dataset.act}"]:enabled`) || tabNow();
+    to.focus({ preventScroll: true });
   };
   if (!card && (!on || on.id !== "done-dots")) return () => {};
   const all = () => [...document.querySelectorAll("#board [data-id]")], at = all().indexOf(card);
@@ -1479,7 +1609,7 @@ function focusSpot() {
   return () => {
     // A ticket that has gone to or from the backlog isn't here, so go to the one that took its place.
     const cards = id ? all() : [], now = cards.find(c => c.dataset.id === id) || cards[Math.min(at, cards.length - 1)];
-    const to = !id ? $("done-dots") : now ? now.querySelector(`[data-act="${act}"]:enabled`) || now.querySelector(".title") : $(planning ? "in-backlog" : "on-board");
+    const to = !id ? $("done-dots") : now ? now.querySelector(`[data-act="${act}"]:not(:disabled)`) || now.querySelector(".title") : tabNow();
     if (to) to.focus({ preventScroll });
   };
 }
@@ -2296,8 +2426,8 @@ $("title").oninput = () => fit($("title"));
 window.addEventListener("resize", fitAll);
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
-// `into` is the column a new ticket goes in, if one was chosen.
-function openEditor(t, into) {
+// `into` is the column a new ticket goes in, if one was chosen, and `due` the day.
+function openEditor(t, into, due) {
   editing = t ? t.id : null;
   $("dlg").classList.toggle("fresh", !t);   // a new ticket is a plain form in one column
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
@@ -2310,7 +2440,7 @@ function openEditor(t, into) {
   ["status", "assignee", "priority", "due"].forEach(id => { $(id).disabled = !canWrite(); });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
-  $("due").value = t && t.due_date || "";
+  $("due").value = (t ? t.due_date : due) || "";
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); stopFixing(); $("cform").classList.remove("used"); say($("cmsg"), "");

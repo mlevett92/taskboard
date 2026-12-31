@@ -260,7 +260,25 @@ I'm not a lawyer or accountant. Check these with one.
 
 ## Backups
 
-On the free Supabase plan nothing is backed up for you. Use **Database > Backups** if available, or download a copy now and then with `pg_dump` from the connection string in **Project Settings > Database**. People can also download their team's tickets from the Account page. **Attachments are not in any of these**: database backups only hold their names and sizes.
+The free Supabase plan backs nothing up. `supabase/backups/backup.yml` does it instead: every night GitHub copies the database, encrypts it, keeps it for 30 days and checks that it can be restored. **Attached files aren't copied**, only their names and sizes. This repository is public, so the backups live in a separate private one.
+
+### Set it up
+1. On GitHub, make a new repository called `kanbarn-backups`. Choose **Private**, and tick **Add a README file**.
+2. In your password manager, make a new password of 30 letters and numbers, called "Kanbarn backups". **If you lose it, the backups can't be opened.**
+3. In Supabase, click **Connect** at the top, choose **Session pooler** and copy the address. It ends `:5432/postgres`. Put your database password in place of `[YOUR-PASSWORD]`. If you don't know it, make a new one in the database settings, with its **Generate a password** button. Use only letters and numbers: `#`, `?`, `/` or `%` in it stops the backup with "failed to parse connection string". Kanbarn itself doesn't use it, so nothing breaks.
+4. In `kanbarn-backups`, open **Settings > Secrets and variables > Actions** and add two repository secrets: `DATABASE_URL` (the address from step 3) and `BACKUP_PASSWORD` (the password from step 2).
+5. Choose **Add file > Create new file**, name it `.github/workflows/backup.yml`, paste in everything from `supabase/backups/backup.yml`, and commit it.
+6. Open **Actions > Back up Kanbarn > Run workflow**. After a few minutes it should have a green tick, and its summary says how many accounts, teams, boards and tickets it restored.
+
+### Check it
+Once a month, open **Actions** in `kanbarn-backups`. The latest run should be from last night, with a green tick and sensible numbers. GitHub should also email you when a run fails. Changing the database password stops the backups until you update `DATABASE_URL`.
+
+### Restore one
+1. In `kanbarn-backups`, open a run under **Actions** and download the file at the bottom. Unzip it.
+2. Make a new, empty Supabase project. Never restore over the real one: the script refuses to.
+3. Open Docker, then run `bash supabase/backups/restore.sh` followed by the path of the file ending `.enc`. It asks for the backup password and the new project's **Session pooler** address.
+4. To use that project for real, set up what a backup doesn't hold: the login settings and emails, the server functions and their secrets, `supabase/reminders.sql`, and the address and key in `public/config.js` and `public/_headers`. People have to log in again, and attached files will be missing.
+5. Delete again any account or team that was deleted after the backup was made.
 
 ## How it works
 

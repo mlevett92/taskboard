@@ -1,0 +1,86 @@
+# Copies Kanbarn's database every night. It doesn't run from here: this repository is public.
+# Paste it into a separate PRIVATE repository as .github/workflows/backup.yml ("Backups" in
+# README.md has the steps). That repository needs two secrets:
+#   DATABASE_URL     the "Session pooler" address from Supabase, with the database password in it
+#   BACKUP_PASSWORD  a long password, also kept in a password manager. Without it, a backup
+#                    can't be opened
+# Attached files aren't copied, only their names and sizes.
+name: Back up Kanbarn
+
+on:
+  schedule:
+    - cron: "23 3 * * *"      # every night, UTC. GitHub emails you if one fails
+  workflow_dispatch:          # and the "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUPABASE: supabase@3.8.0
+    steps:
+      - name: Check this repository is private and has its secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" != true ]; then echo "::error::This repository must be private."; exit 1; fi
+          case "$DATABASE_URL" in postgres://*pooler.supabase.com:5432/*|postgresql://*pooler.supabase.com:5432/*) ;; *) echo "::error::DATABASE_URL must be the Session pooler address, ending :5432/postgres."; exit 1;; esac
+          case "$DATABASE_URL" in *YOUR-PASSWORD*) echo "::error::Put the database password in DATABASE_URL, in place of [YOUR-PASSWORD]."; exit 1;; esac
+          if [ "${#BACKUP_PASSWORD}" -lt 20 ]; then echo "::error::BACKUP_PASSWORD must be at least 20 characters."; exit 1; fi
+
+      # Logins that are open now, and one-time codes, are left out: nobody needs them back, and
+      # they'd be the most useful part to a thief. After a restore, people log in again.
+      - name: Copy the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          mkdir copy
+          npx -y "$SUPABASE" db dump --remote="$DATABASE_URL" -f copy/roles.sql --role-only
+          npx -y "$SUPABASE" db dump --remote="$DATABASE_URL" -f copy/schema.sql
+          npx -y "$SUPABASE" db dump --remote="$DATABASE_URL" -f copy/data.sql --data-only --use-copy \
+            -x storage.buckets_vectors -x storage.vector_indexes \
+            -x auth.sessions -x auth.refresh_tokens -x auth.mfa_amr_claims -x auth.one_time_tokens -x auth.flow_state -x auth.audit_log_entries
+          for table in '"auth"."users"' '"public"."teams"' '"public"."team_members"' '"public"."boards"' '"public"."tickets"'; do
+            grep -qF "COPY $table " copy/data.sql || { echo "::error::$table is missing from the copy."; exit 1; }
+          done
+
+      - name: Encrypt it
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          file="kanbarn-$(date -u +%Y-%m-%d-%H%M).tar.gz.enc"
+          tar -czf - -C copy roles.sql schema.sql data.sql | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:BACKUP_PASSWORD -out "$file"
+          mkdir opened
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:BACKUP_PASSWORD -in "$file" | tar -xzf - -C opened
+          diff -r copy opened
+          echo "FILE=$file" >> "$GITHUB_ENV"
+
+      - name: Keep it for 30 days
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}
+          retention-days: 30
+          if-no-files-found: error
+
+      # The backup is already kept by now. This proves it works, by restoring it into an empty
+      # database that's thrown away at the end.
+      - name: Check it can be restored
+        run: |
+          npx -y "$SUPABASE" init --yes --workdir "$RUNNER_TEMP/check"
+          # Not "db start", which leaves out the login and file tables.
+          npx -y "$SUPABASE" start --workdir "$RUNNER_TEMP/check" -x studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit,realtime,postgrest,kong > /dev/null
+          db=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          psql --quiet --single-transaction -v ON_ERROR_STOP=1 -f opened/roles.sql -f opened/schema.sql \
+            -c 'set session_replication_role = replica' -f opened/data.sql -d "$db" > /dev/null
+          psql -At -d "$db" -c "select 'Restored: ' || (select count(*) from auth.users) || ' accounts, ' || (select count(*) from public.teams) || ' teams, ' || (select count(*) from public.boards) || ' boards, ' || (select count(*) from public.tickets) || ' tickets'" | tee -a "$GITHUB_STEP_SUMMARY"

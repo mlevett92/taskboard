@@ -511,7 +511,7 @@ select pg_temp.t('deleting the owner removes the team', not exists(select 1 from
 -- server functions: their role can use every table, and deleting a login takes an owned team with it
 reset role; set request.jwt.claim.sub = '';
 select pg_temp.t('server: its role can use every table', bool_and(has_table_privilege('service_role', c.oid, 'select') and has_table_privilege('service_role', c.oid, 'insert') and has_table_privilege('service_role', c.oid, 'update') and has_table_privilege('service_role', c.oid, 'delete'))) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r';
-select pg_temp.t('server: visitors still cannot use the private ones', not bool_or(has_table_privilege(r, 'public.' || t, 'select'))) from unnest(array['anon','authenticated']) r, unnest(array['banned_people','site_admins','admin_log','error_reports','notifications','email_log']) t;
+select pg_temp.t('server: visitors still cannot use the private ones', not bool_or(has_table_privilege(r, 'public.' || t, 'select'))) from unnest(array['anon','authenticated']) r, unnest(array['banned_people','site_admins','admin_log','error_reports','notifications','email_log','contact_messages']) t;
 do $$ begin create role supabase_auth_admin; exception when duplicate_object then null; end $$;
 grant usage on schema auth to supabase_auth_admin; grant all on all tables in schema auth to supabase_auth_admin;
 insert into auth.users(id,email) values ('99999999-9999-9999-9999-999999999999','gone@x.com');

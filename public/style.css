@@ -64,6 +64,11 @@ html:not(.opening) .boot,.opening :is(#front-top,#welcome,#site-foot){display:no
 .doc ul{margin:0 0 12px;padding-left:22px}
 .doc li{margin-bottom:6px}
 .doc a{color:inherit}
+/* The form on the contact page. Its messages say what went wrong beside the button */
+.contact{max-width:520px;margin-top:24px}
+#title{margin-bottom:8px}
+.doc .contact :is(.hint,.msg){margin:0;line-height:1.45}
+.contact button{justify-self:start;min-height:44px;padding-inline:20px}
 label,.field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted);min-width:0}
 label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100%}
 

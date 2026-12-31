@@ -25,15 +25,21 @@
 #gate a{color:var(--fg)}
 #tdlg{width:min(560px,calc(100% - 32px))}
 #tdlg h2{font-size:14px;margin-bottom:6px}
-#t-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;font-size:14px}
-#t-facts dt{color:var(--muted)}
-#t-facts dd{margin:0;overflow-wrap:anywhere}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;font-size:14px}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;overflow-wrap:anywhere}
 #t-people .id strong{font-size:15px}
 #t-people .member{display:flex;align-items:center;gap:12px}
 #t-people .id{flex:1;min-width:0;overflow-wrap:anywhere}
 .owner{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
 .owner>div{min-width:0}
 .owner .dots,.member .dots{flex:none}
+#mdlg{width:min(600px,calc(100% - 32px))}
+#m-body{margin:0;padding:14px 16px;max-height:50vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#topics-form{max-width:520px}
+#topics-form h2{font-size:17px}
+#topics-form a{color:var(--fg)}
 #pdlg{width:min(480px,calc(100% - 32px))}
 #p-what{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
 .menu .hint{margin:0;padding-top:6px}
@@ -50,6 +56,7 @@
   .atable td:last-child:has(button){text-align:left;margin-top:6px}
   .atable td.num[data-label]{grid-template-columns:140px minmax(0,1fr)}
   .totals{grid-template-columns:1fr 1fr}
+  .tabnav{flex-wrap:wrap;gap:0 20px}
   .top{gap:14px}
   .top .brand{white-space:nowrap}
   #signout{padding-inline:0}

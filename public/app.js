@@ -185,7 +185,7 @@ function footerLinks() {
   const bits = [];
   if (CFG.PRIVACY_URL) bits.push(["Privacy policy", CFG.PRIVACY_URL]);
   if (CFG.TERMS_URL) bits.push(["Terms", CFG.TERMS_URL]);
-  if (CFG.SUPPORT_EMAIL) bits.push(["Contact", "mailto:" + CFG.SUPPORT_EMAIL]);
+  if (CFG.SUPPORT_EMAIL) bits.push(["Contact", "contact.html"]);
   if (CFG.DONATE_URL) bits.push(["Donate", CFG.DONATE_URL]);
   bits.forEach(([label, href]) => { const a = el("a", null, label); a.href = href; $("site-links").append(a); });
 }

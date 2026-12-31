@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact us - Kanbarn</title>
+<meta name="description" content="Ask a question about Kanbarn, report a problem or suggest an idea. Fill in the form or email us, and we'll reply by email.">
+<link rel="canonical" href="https://kanbarn.com/contact">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kanbarn">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Contact us - Kanbarn">
+<meta property="og:description" content="Ask a question about Kanbarn, report a problem or suggest an idea. Fill in the form or email us, and we'll reply by email.">
+<meta property="og:url" content="https://kanbarn.com/contact">
+<meta property="og:image" content="https://kanbarn.com/pictures/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kanbarn, a free kanban board for small teams, with a picture of a board">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="page">
+<header class="top"><a class="brand" href="./" aria-label="Kanbarn">anbarn</a></header>
+<main class="doc">
+<h1 id="title" tabindex="-1">Contact us</h1>
+<p id="intro">Ask a question, report a problem or suggest an idea. We'll reply by email. You can also write to <a href="mailto:support@kanbarn.com">support@kanbarn.com</a>.</p>
+<noscript><p>The form needs JavaScript, so please email us instead.</p></noscript>
+<form id="contact" class="stack contact" novalidate hidden>
+  <label>Your name<input id="name" autocomplete="name" maxlength="100"></label>
+  <label>Your email address<input id="email" type="email" autocomplete="email" maxlength="254"></label>
+  <label id="topic-box" hidden>What's it about?<select id="topic"><option value="">Choose one</option></select></label>
+  <label>Message<textarea id="message" rows="7" maxlength="5000"></textarea></label>
+  <p class="hint">Please leave out passwords and anything sensitive. We keep messages for up to two years, as our <a href="privacy.html">privacy policy</a> explains.</p>
+  <div id="human" class="human"></div>
+  <p id="msg" class="msg" role="status" hidden></p>
+  <button id="send" class="primary">Send message</button>
+</form>
+</main>
+<footer class="site-foot"><p>© Kanbarn</p><nav aria-label="About Kanbarn"><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms</a><a href="contact.html" aria-current="page">Contact</a><a href="https://ko-fi.com/kanbarn" rel="noopener">Donate</a></nav></footer>
+<script src="config.js"></script>
+<script src="report.js"></script>
+<script src="human.js"></script>
+<script src="contact.js"></script>
+</body>
+</html>

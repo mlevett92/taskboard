@@ -41,6 +41,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `015_storage_limit.sql` cuts file storage from 10 GB to 100 MB a team while payments are off. The website works without it.
    - `022_limits.sql` limits how much a team can store and how many emails everyone together can send. The website works with or without it.
    - `023_mentions.sql` lets people mention a team-mate with `@` in a comment, which emails them. Deploy `notify` first, then run it, then put the new website online.
+   - `031_contact.sql` is needed for the contact page. Run it, then set up and deploy `contact` (step 8 below), then put the new website online.
    - `030_more_emails.sql` emails whoever added a ticket when someone else finishes it, and a team's owner when someone joins. Deploy `notify` first, then run it. The new website can go before or after.
    - `029_numbers.sql` adds the Numbers tab on the admin page. Only that tab needs it, so it can go before or after the new website.
    - `028_search.sql` adds searching every board at once. Run it before you put the new website online: the old website works with it, but the new one's Search page doesn't work without it.
@@ -98,6 +99,15 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    ```
    supabase functions deploy remind --no-verify-jwt
    ```
+
+   For the contact page, first run `031_contact.sql` if your database is older than it. In Cloudflare, open **Turnstile**, choose your widget and copy its **Secret key** (the one you gave Supabase in "Keep bots out" below). Then:
+
+   ```
+   supabase secrets set TURNSTILE_SECRET_KEY=xxx
+   supabase functions deploy contact --no-verify-jwt
+   ```
+
+   Messages are emailed to `support@` at your website's address, and replying answers the person who wrote. To use another address, set `SUPPORT_EMAIL` the same way, and change it in `public/config.js`, `public/contact.html` and the legal pages.
 
    Keep the API key out of `public/`. These emails count towards Resend's daily limit. Emails that were waiting for less than a day when you set this up are sent the next time someone in that team assigns a ticket or comments.
 
@@ -173,6 +183,8 @@ It should say one row was added. **Then open `/admin.html`, sign in and set up a
 - If an admin loses their phone: `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');` They set up a new app the next time they open the admin page, so do this only when they're ready to.
 - Codes need **Authentication > Multi-Factor** to allow app codes (TOTP) in Supabase. It's on unless you've turned it off.
 - Admins can't see board names, tickets, comments or files. The person who owns the Supabase project can still see everything there.
+- **Messages** lists what people sent from the contact page, for up to two years. Each one is emailed to you too. Any that weren't, because the day's emails were used up or sending failed, say so. Mark them as dealt with once you've replied, or delete them.
+- **Settings** has the choices in the contact page's list, one on each line.
 - **Numbers** is totals only, worked out from what's already in the database, so nothing extra is recorded about anyone. "Active 7 days on" means someone in the team changed something at least 7 days after it started. Your own teams and test accounts are counted too, and deleted ones aren't.
 - The three dots next to a person have these choices. Each asks for a reason and is listed under **Activity**. Plans belong to teams, so only the owner's menu has the first two.
   - **Make free for life** gives the team a plan of the size you choose, for nothing. If they were paying, their Stripe plan is cancelled at once. To end it, choose **Downgrade plan**.
@@ -247,7 +259,7 @@ I'm not a lawyer or accountant. Check these with one.
 - **ICO registration.** Most UK businesses handling personal data pay the data protection fee (usually £52 a year).
 - **VAT and tax.** Sole traders below the VAT threshold don't charge VAT, but check your position. Stripe Tax can add VAT automatically once you need it.
 - **UK subscription rules.** The new regime starts in January 2027: clear pre-purchase information, renewal reminders, a renewal cooling-off period and easy online cancellation. The app already shows a summary before payment and links to Stripe's portal for cancelling. Confirm the details and the cooling-off wording with your adviser.
-- **Donations.** While payments are off, every team gets the largest plan free. The Ko-fi address is in `DONATE_URL` in `public/config.js` (empty hides it) to show a Donate link in the footer and under Account > Plan. `privacy.html` and `terms.html` have their own copy of the footer, so add the link there too.
+- **Donations.** While payments are off, every team gets the largest plan free. The Ko-fi address is in `DONATE_URL` in `public/config.js` (empty hides it) to show a Donate link in the footer and under Account > Plan. The other public pages have their own copy of the footer, so add the link there too.
 - **Support email.** Put an address in `SUPPORT_EMAIL`, and have a plan for refund requests.
 
 ## Running costs

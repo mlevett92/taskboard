@@ -11,11 +11,12 @@ const moment = iso => new Date(iso).toLocaleString("en-GB", { day: "numeric", mo
 const size = b => b < 1048576 ? Math.ceil(b / 1024) + " KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + " MB" : (b / 1073741824).toFixed(1) + " GB";
 const STATUS = { active: "Paid", trialing: "Trial", past_due: "Payment failed", canceled: "Ended", unpaid: "Unpaid" };
 const planName = p => p === "free" ? "Free" : "Up to " + p.replace("team", "") + " people";
-const TABS = { teams: "Teams", numbers: "Numbers", errors: "Errors", activity: "Activity" };
+const TABS = { teams: "Teams", numbers: "Numbers", messages: "Messages", errors: "Errors", activity: "Activity", settings: "Settings" };
+const SCRIPTS = { admin_numbers: "029_numbers.sql", admin_messages: "031_contact.sql", contact_topics: "031_contact.sql" };   // what each one needs, if not the first two
 const SIZES = [2, 8, 15, 20];                  // the paid plans are team2, team8...
 const paying = t => ["active", "trialing", "past_due"].includes(t.status);
 const payment = t => t.free_for_life ? (paying(t) ? "Free for life, but still paying in Stripe" : "Free for life") : paying(t) && t.ending ? "Paid, not renewing" : STATUS[t.status] || "Not paying";
-let sb, factor = null, page = 0, errors = [], open = null, seq = 0, chosen = null, billing = true;
+let sb, factor = null, page = 0, errors = [], open = null, seq = 0, chosen = null, billing = true, mpage = 0, letter = null, topics = null;
 
 function say(node, text, bad) { node.textContent = text || ""; node.hidden = !text; node.classList.toggle("bad", !!bad); }
 const note = (t, bad) => say($("notice"), t, bad);
@@ -23,7 +24,7 @@ const problem = (e, files = "012_admin.sql, then 013_manage_accounts.sql") => e.
   : /^(PGRST20[25]|42883)$/.test(e.code || "") ? `The database isn't ready for this page. Run supabase/migrations/${files}, in Supabase.` : "That didn't work. Please try again.";
 function gate(which) {
   $("boot").hidden = true; $("app").hidden = true; $("gate").hidden = false;
-  ["pdlg", "tdlg"].forEach(id => { if ($(id).open) $(id).close(); });
+  ["pdlg", "tdlg", "mdlg"].forEach(id => { if ($(id).open) $(id).close(); });
   ["signin", "code-form", "denied"].forEach(id => { $(id).hidden = id !== which; });
   if (which === "signin") Human.ready();
   $("gate-out").hidden = which === "signin"; say($("gate-msg"), "");
@@ -93,8 +94,9 @@ $("code-form").onsubmit = async e => {
 };
 $("signout").onclick = $("gate-out").onclick = () => sb.auth.signOut();
 function clear() {
-  seq++; errors = []; open = chosen = null; page = 0; $("search").value = ""; note("");
-  ["teams", "totals", "weeks", "errors", "activity", "t-people", "t-facts"].forEach(id => $(id).replaceChildren());
+  seq++; errors = []; open = chosen = letter = topics = null; page = mpage = 0; $("search").value = ""; $("topics").value = ""; say($("topics-msg"), ""); note("");
+  tabCount("messages", 0); tabCount("errors", 0);
+  ["teams", "totals", "weeks", "messages", "m-name", "m-facts", "m-body", "errors", "activity", "t-people", "t-facts"].forEach(id => $(id).replaceChildren());
 }
 
 // ------------------------------------------------------------------ the tabs
@@ -105,9 +107,11 @@ function route() {
   $("heading").textContent = TABS[now];
   document.querySelectorAll("[data-panel]").forEach(p => { p.hidden = p.dataset.panel !== now; });
   document.querySelectorAll("[data-tab]").forEach(a => { if (a.dataset.tab === now) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  return { teams: loadTeams, numbers: loadNumbers, errors: loadErrors, activity: loadActivity }[now]();
+  return { teams: loadTeams, numbers: loadNumbers, messages: loadMessages, errors: loadErrors, activity: loadActivity, settings: loadSettings }[now]();
 }
 addEventListener("hashchange", route);
+
+const tabCount = (name, n) => { document.querySelector(`[data-tab="${name}"]`).textContent = TABS[name] + (n ? ` (${n})` : ""); };
 
 // Asks the database, and drops the answer if the person has moved on since. If the
 // second step has lapsed, they're asked for a new code.
@@ -115,7 +119,7 @@ async function ask(name, args) {
   const mine = ++seq, { data, error } = await sb.rpc(name, args);
   if (mine !== seq) return null;
   if (error && error.code === "42501") { await enter(); return null; }
-  if (error) { note(problem(error, name === "admin_numbers" ? "029_numbers.sql" : undefined), true); return null; }
+  if (error) { note(problem(error, SCRIPTS[name]), true); return null; }
   return data;
 }
 // Columns are [heading, class]. Cells are text, or a node.
@@ -287,10 +291,74 @@ async function loadNumbers() {
     n.weeks.map(w => [day(w.week), count(w.signups), count(w.teams), count(w.used), soon(w.week_on), soon(w.month_on)]), "Nobody has signed up yet.");
 }
 
+// ------------------------------------------------- messages from the contact page
+async function loadMessages() {
+  const all = $("show-done").checked, list = await ask("admin_messages", { show_done: all, page: mpage });
+  if (!list) return;
+  if (!list.length && mpage) { mpage--; return loadMessages(); }   // the last one on this page has gone
+  const total = list.length ? list[0].total : 0;
+  // An empty list of everything, or of what's waiting, means none are waiting.
+  tabCount("messages", list.length ? list[0].waiting : 0);
+  table($("messages"), [["From"], ["About"], ["Message", "wide"], ["Sent", "fit"]], list.map(m => {
+    const name = el("button", "link", m.name), from = el("div"); name.type = "button"; name.onclick = () => showMessage(m);
+    from.append(name, el("span", "hint", m.email));
+    const sent = el("div"); sent.append(el("span", null, moment(m.created_at)));
+    if (m.done_at) sent.append(el("span", "hint", "Dealt with " + day(m.done_at)));
+    if (!m.emailed) sent.append(el("span", "mark hint", "Not emailed to you"));
+    return [from, m.topic || "No choice made", el("span", "preview", m.body), sent];
+  }), all ? "No messages yet." : "No messages waiting.");
+  $("m-prev").hidden = !mpage; $("m-next").hidden = (mpage + 1) * 50 >= total;
+}
+$("show-done").onchange = () => { mpage = 0; loadMessages(); };
+$("m-prev").onclick = () => { mpage--; loadMessages(); };
+$("m-next").onclick = () => { mpage++; loadMessages(); };
+function showMessage(m) {
+  letter = m; $("m-name").textContent = m.name; $("m-body").textContent = m.body;
+  $("m-facts").replaceChildren(...[["Email", m.email], ["About", m.topic || "No choice made"], ["Sent", moment(m.created_at)], ...(m.done_at ? [["Dealt with", moment(m.done_at)]] : []), ...(m.emailed ? [] : [["Emailed", "No, it's only here"]])]
+    .flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));
+  $("m-reply").href = `mailto:${encodeURIComponent(m.email).replace("%40", "@")}?subject=${encodeURIComponent("Your message to Kanbarn" + (m.topic ? ": " + m.topic : ""))}`;
+  $("m-done").textContent = m.done_at ? "Reopen" : "Mark as dealt with"; $("m-delete").textContent = "Delete";
+  $("m-done").disabled = $("m-delete").disabled = false; say($("m-msg"), "");
+  $("mdlg").showModal();
+}
+async function changeMessage(name, args, said) {
+  $("m-done").disabled = $("m-delete").disabled = true;
+  const { error } = await sb.rpc(name, { message: letter.id, ...args });
+  $("m-done").disabled = $("m-delete").disabled = false;
+  if (error && error.code === "42501") return enter();
+  if (error) return say($("m-msg"), problem(error), true);
+  $("mdlg").close(); await loadMessages(); note(said); $("heading").focus();
+}
+$("m-close").onclick = () => $("mdlg").close();
+$("m-done").onclick = () => { const done = !letter.done_at; changeMessage("admin_message_done", { done }, done ? "Marked as dealt with." : "Message reopened."); };
+$("m-delete").onclick = () => {             // the first press asks, the second deletes
+  if ($("m-delete").textContent !== "Delete") return changeMessage("admin_delete_message", {}, "Message deleted.");
+  $("m-delete").textContent = "Delete for good"; say($("m-msg"), "This can't be undone. The copy in your email stays there.");
+};
+
+// -------------------------------------------------------------------- settings
+const lines = text => text.split("\n").map(l => l.trim()).filter(Boolean);
+async function loadSettings() {
+  if (topics !== null && $("topics").value !== topics) return;   // keep changes that aren't saved yet
+  const list = await ask("contact_topics");
+  if (!list) return;
+  $("topics").value = topics = list.join("\n"); $("topics").disabled = $("topics-save").disabled = false; say($("topics-msg"), "");
+}
+$("topics-form").onsubmit = async e => {
+  e.preventDefault();
+  if ($("topics-save").disabled) return;
+  $("topics-save").disabled = $("topics").disabled = true; say($("topics-msg"), "Saving…");
+  const { data, error } = await sb.rpc("admin_set_topics", { topics: lines($("topics").value) });
+  $("topics-save").disabled = $("topics").disabled = false;
+  if (error && error.code === "42501") return enter();
+  if (error) return say($("topics-msg"), problem(error, SCRIPTS.contact_topics), true);
+  $("topics").value = topics = data.join("\n"); say($("topics-msg"), "Saved. The contact page shows these now.");
+};
+
 async function loadErrors() { const list = await ask("admin_errors"); if (list) { errors = list; paintErrors(); } }
 function paintErrors() {
   const left = errors.filter(e => !e.fixed_at).length, list = errors.filter(e => $("show-fixed").checked || !e.fixed_at);
-  document.querySelector('[data-tab="errors"]').textContent = left ? `Errors (${left})` : "Errors";
+  tabCount("errors", left);
   table($("errors"), [["What went wrong", "wide"], ["Where"], ["Browser"], ["How often", "fit"], ["Last seen", "fit"], ["", "fit"]], list.map(e => {
     const b = el("button", null, e.fixed_at ? "Reopen" : "Mark as fixed"); b.type = "button"; b.append(el("span", "sr", ": " + e.message));
     b.onclick = async () => {

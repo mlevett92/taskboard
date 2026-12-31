@@ -29,7 +29,7 @@ enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip
 cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*'}
 S = {}
 def reset(**extra):
-    S.clear(); S.update(admin=True, factors=[], fail={}, reports=[], log=[], lapsed=False, need_code=False, site_admin=False, suspended=False, password=None, sent=[], bob=False, banned=False, free=False, billing=True)
+    S.clear(); S.update(admin=True, factors=[], fail={}, reports=[], log=[], lapsed=False, need_code=False, site_admin=False, suspended=False, password=None, sent=[], bob=False, banned=False, free=False, billing=True, messages=letters(), topics=['A question', 'An idea'])
     S['teams'] = [dict(id=f'00000000-0000-4000-8000-{i:012d}', name=n, owner_name=o, owner_email=e, people=p, boards=b, owner_id=f'owner{i}', owner_banned=False, owner_admin=False, free_for_life=False, ending=False, plan=plan, status=st, storage=sz, created_at=now(200), active_at=now(i), suspended_at=None)
         for i, (n, o, e, p, b, plan, st, sz) in enumerate([('Acme Design', 'Ann Price', 'ann@acme.example', 4, 6, 'team8', 'active', 73400320),
             ('<img src=x onerror=document.title="hacked">', 'Mallory', 'mallory@example.com', 1, 1, 'free', None, 0),
@@ -38,6 +38,7 @@ def reset(**extra):
         for i, (m, pl, pg, br, t, p) in enumerate([("TypeError: Cannot read properties of undefined (reading 'title')", 'app.js:1204:18', 'board', 'Safari 18 on iPhone', 14, 5), ('500 XX000 Something broke', 'rest: POST tickets', 'board', 'Chrome 143 on Windows', 1, 0)])]
     S['numbers'] = dict(signups=1234, teams=310, used=205, active_week=88, active_month=140, weeks=[dict(week=time.strftime('%Y-%m-%d', time.gmtime(time.time() - i * 7 * 86400)), signups=30 - i, teams=12 - i, used=9 if i else 0, week_on=6 if i > 1 else None, month_on=0 if i > 5 else None) for i in range(12)])
     S.update(extra)
+def letters(n=2): return [dict(id=f'm{i}', name='<b>Ann</b> Price' if not i else f'Person {i}', email='ann+x&y@acme.example' if not i else f'p{i}@example.com', topic='An idea' if not i else '', body='First line\nSecond line <img src=x>\n' + 'A much longer message that carries on for a while. ' * 12 if not i else 'Hi', emailed=not i, done_at=None, created_at=now(i)) for i in range(n)]
 def user(): return dict(id='11111111-1111-1111-1111-111111111111', email='mike@example.com', aud='authenticated', user_metadata={}, app_metadata={}, factors=S['factors'])
 def login(aal):
     exp = int(time.time()) + 3600
@@ -91,6 +92,15 @@ def api(route):
         return done(dict(ok=True)) if name == 'admin-account' else route.fulfill(status=204, headers=cors)
     if name == 'admin_errors': return done(sorted(S['errors'], key=lambda e: e['fixed_at'] is not None))
     if name == 'admin_fix_error': next(e for e in S['errors'] if e['id'] == sent['report'])['fixed_at'] = now() if sent['fixed'] else None; return route.fulfill(status=204, headers=cors)
+    if name == 'admin_messages':
+        hits = [m for m in S['messages'] if sent['show_done'] or not m['done_at']]
+        return done([dict(m, total=len(hits), waiting=sum(not x['done_at'] for x in S['messages'])) for m in hits[50 * sent['page']:][:50]])
+    if name == 'admin_message_done': next(m for m in S['messages'] if m['id'] == sent['message'])['done_at'] = now() if sent['done'] else None; return route.fulfill(status=204, headers=cors)
+    if name == 'admin_delete_message': S['messages'] = [m for m in S['messages'] if m['id'] != sent['message']]; return route.fulfill(status=204, headers=cors)
+    if name == 'contact_topics': return done(S['topics'])
+    if name == 'admin_set_topics':
+        if not sent['topics']: return done(dict(code='P0001', message='Keep at least one choice.'), 400)
+        S['topics'] = sent['topics']; return done(S['topics'])
     if name == 'admin_activity': return done(S['log'])
     if name == 'admin_numbers': return done(S['numbers'])
     if name == 'my_access': return done(dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user()['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=not S['suspended'], status=None, suspended=S['suspended'], site_admin=S['site_admin'], banned=S['banned'], free_for_life=S['free']))
@@ -150,6 +160,26 @@ with sync_playwright() as p:
     look('code'); code('123456'); page.wait_for_selector('#app:not([hidden])')
     page.click('#signout'); page.wait_for_selector('#signin'); check('signing out clears the page', page.evaluate('document.querySelector("#teams").childElementCount+document.querySelector("#activity").childElementCount+document.querySelector("#weeks").childElementCount+document.querySelector("#totals").childElementCount') == 0)
 
+    # messages from the contact page, and its choices
+    reset(messages=letters(), topics=['A question', 'An idea']); page = opened('admin.html#/messages'); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); code('123456'); page.wait_for_selector('#messages tbody tr'); look('messages'); rows = page.locator('#messages tbody tr')
+    check('messages: who, what about and when, as plain text', rows.count() == 2 and '<b>Ann</b> Price' in rows.nth(0).inner_text() and 'An idea' in rows.nth(0).inner_text() and page.locator('#messages img, #messages b').count() == 0 and page.inner_text('[data-tab=messages]') == 'Messages (2)')
+    check('messages: one that was not emailed says so', 'Not emailed' in rows.nth(1).inner_text() and 'Not emailed' not in rows.nth(0).inner_text() and 'No choice made' in rows.nth(1).inner_text())
+    page.click('#messages .link >> nth=0'); page.wait_for_selector('#mdlg[open]'); look('message')
+    check('messages: opens in full, with a reply to the right address', 'First line\nSecond line <img src=x>' in page.inner_text('#m-body') and page.get_attribute('#m-reply', 'href') == 'mailto:ann%2Bx%26y@acme.example?subject=Your%20message%20to%20Kanbarn%3A%20An%20idea')
+    page.click('#m-done'); said('#notice', 'dealt with'); check('messages: one dealt with leaves the list', rows.count() == 1 and page.inner_text('[data-tab=messages]') == 'Messages (1)')
+    page.check('#show-done'); until(lambda: rows.count() == 2); page.click('#messages .link >> nth=0'); page.wait_for_selector('#mdlg[open]'); page.click('#m-done'); said('#notice', 'reopened'); check('messages: and can be reopened', S['messages'][0]['done_at'] is None)
+    page.click('#messages .link >> nth=0'); page.wait_for_selector('#mdlg[open]'); page.click('#m-delete'); said('#m-msg', "can't be undone"); before = len(S['messages']); page.click('#m-delete'); said('#notice', 'Message deleted'); check('messages: deleting asks first', before == 2 and len(S['messages']) == 1 and rows.count() == 1)
+    S['messages'] = letters(51); page.reload(); until(lambda: rows.count() == 50); page.click('#m-next'); until(lambda: rows.count() == 1); page.click('#messages .link'); page.click('#m-done'); until(lambda: rows.count() == 50); check('messages: 50 at a time, and back a page when the last one goes', not page.is_visible('#m-prev') and not page.is_visible('#m-next'))
+    S['messages'] = []; page.reload(); said('#messages', 'No messages waiting'); check('messages: none says so', page.inner_text('[data-tab=messages]') == 'Messages')
+    page.click('[data-tab=settings]'); until(lambda: page.input_value('#topics') == 'A question\nAn idea'); page.fill('#topics', ' A bug \n\nAn idea'); look('settings')
+    page.click('[data-tab=teams]'); page.wait_for_selector('#teams tbody tr'); page.click('[data-tab=settings]'); page.wait_for_timeout(200); check('settings: changes not saved yet are kept when looking elsewhere', page.input_value('#topics') == ' A bug \n\nAn idea' and S['topics'][0] == 'A question')
+    page.click('#topics-save'); said('#topics-msg', 'Saved'); check('settings: the choices can be changed', S['topics'] == ['A bug', 'An idea'] and page.input_value('#topics') == 'A bug\nAn idea')
+    page.fill('#topics', ''); page.click('#topics-save'); said('#topics-msg', 'at least one'); check('settings: a problem is explained', S['topics'] == ['A bug', 'An idea'])
+    for name, tab in (('admin_messages', 'messages'), ('contact_topics', 'settings')): S['fail'][name] = (dict(code='PGRST202', message='missing'), 404); page.goto(URL + 'admin.html#/' + tab); page.reload(); said('#notice', '031_contact.sql'); check(f'{tab}: says which script is missing', '012_admin' not in page.inner_text('#notice'))
+    check('settings: nothing can be saved over choices that did not load', page.is_disabled('#topics-save'))
+    S['fail'].clear(); S['messages'] = letters(); page.goto(URL + 'admin.html#/messages'); page.reload(); page.wait_for_selector('#messages tbody tr'); page.click('#messages .link >> nth=0'); page.wait_for_selector('#mdlg[open]'); S['lapsed'] = True; page.click('#m-done'); page.wait_for_selector('#code-form:not([hidden])'); check('messages: a lapsed second step asks for a code', not page.is_visible('#mdlg'))
+    page.click('#gate-out'); page.wait_for_selector('#signin'); check('messages: signing out clears them', page.evaluate('document.querySelector("#messages").childElementCount') == 0 and page.text_content('#m-body') == '' and page.input_value('#topics') == '')
+
     # the three dots next to a person
     reset(); page = opened(); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); code('123456'); page.wait_for_selector('#teams tbody tr')
     def menu(where, n=0): page.locator(where + ' .dots').nth(n).click(); page.wait_for_selector('#p-menu:popover-open'); return page.locator('#p-menu button').all_inner_texts()
@@ -181,7 +211,7 @@ with sync_playwright() as p:
 
     for name, ctx in (('phone', dict(viewport=dict(width=390, height=844))), ('phonedark', dict(viewport=dict(width=390, height=844), color_scheme='dark')), ('dark', dict(color_scheme='dark'))):
         reset(); page = opened(**ctx); page.wait_for_selector('#signin'); sign_in(); page.wait_for_selector('#enrol'); look(name + '-setup'); code('123456'); page.wait_for_selector('#teams tbody tr'); look(name + '-teams')
-        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); menu('#t-people', 1); look(name + '-menu'); pick('delete'); look(name + '-delete'); page.click('#p-close'); page.click('#t-close'); menu('#teams', 1); look(name + '-ownermenu'); page.keyboard.press('Escape'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors'); page.click('[data-tab=numbers]'); page.wait_for_selector('#weeks tbody tr'); look(name + '-numbers')
+        page.click('#teams .link'); page.wait_for_selector('#tdlg[open]'); look(name + '-team'); menu('#t-people', 1); look(name + '-menu'); pick('delete'); look(name + '-delete'); page.click('#p-close'); page.click('#t-close'); menu('#teams', 1); look(name + '-ownermenu'); page.keyboard.press('Escape'); page.click('[data-tab=errors]'); page.wait_for_selector('#errors tbody tr'); look(name + '-errors'); page.click('[data-tab=numbers]'); page.wait_for_selector('#weeks tbody tr'); look(name + '-numbers'); page.click('[data-tab=messages]'); page.wait_for_selector('#messages tbody tr'); look(name + '-messages'); page.click('#messages .link >> nth=0'); page.wait_for_selector('#mdlg[open]'); look(name + '-message'); page.click('#m-close'); page.click('[data-tab=settings]'); page.wait_for_selector('#topics:enabled'); look(name + '-settings')
 
     # the main website
     def main(path='#/login'):

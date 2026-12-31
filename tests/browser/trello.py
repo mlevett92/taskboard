@@ -1,4 +1,5 @@
 """Importing a board from Trello: the window, what comes across, and importing again.
+Also the comments that come from both Trello and Jira.
 Needs playwright, like e2e.py. Run: python3 tests/browser/trello.py"""
 import functools, http.server, json, os, re, sys, threading
 from playwright.sync_api import sync_playwright
@@ -32,7 +33,11 @@ CARDS = [card(1, 'Second idea', 'l1', pos=20), card(2, 'First idea', 'l1', pos=1
 item = lambda name, pos, done=False: {'name': name, 'pos': pos, 'state': 'complete' if done else 'incomplete'}
 CHECKS = [{'id': 'k2', 'idCard': 'c3', 'name': 'After', 'pos': 2, 'checkItems': [item('Tidy up', 1)]}, {'id': 'k1', 'idCard': 'c3', 'name': 'Before', 'pos': 1, 'checkItems': [item('Ring **Sam**', 2), item('Measure', 1, True)]},
     {'id': 'k3', 'idCard': 'c6', 'name': 'Checklist', 'pos': 1, 'checkItems': [item('Step %d' % i, i) for i in range(1, 54)]}]
-BOARD = {'id': 'b', 'name': 'Village hall', 'lists': LISTS, 'cards': CARDS, 'checklists': CHECKS, 'members': M, 'labels': [], 'actions': []}
+def say(n, on, words, who='m2', card='c3', **k): return {'id': 'act%d' % n, 'type': 'commentCard', 'date': on, 'memberCreator': next((m for m in M if m['id'] == who), {'fullName': 'Gone Away'}), 'data': {'text': words, 'card': {'id': card}}, **k}
+SAID = [say(3, '2026-03-03T09:00:00.000Z', 'Third, *really* @pri @nobody'), say(2, '2026-03-02T09:00:00.000Z', '<b>Second</b>', 'left'), say(1, '2026-03-01T09:00:00.000Z', 'First ' + 'word ' * 500), say(9, '2026-03-01T09:00:00.000Z', 'On an archived card', card='c7'),
+    {**say(8, '2026-03-01T09:00:00.000Z', 'x'), 'type': 'updateCard'}, {'type': 'commentCard'}, None]
+CARDS[2]['badges'] = {'comments': 5}
+BOARD = {'id': 'b', 'name': 'Village hall', 'lists': LISTS, 'cards': CARDS, 'checklists': CHECKS, 'members': M, 'labels': [], 'actions': SAID}
 
 results, errors = [], []
 def check(name, ok): results.append(bool(ok)); print('PASS' if ok else 'FAIL', name)
@@ -76,13 +81,13 @@ with sync_playwright() as p:
     check('check: a Trello file works whichever was picked', pg.inner_text('#jtitle') == 'Import from Trello' and pg.inner_text('#jfound') == 'Found 6 tickets in Village hall.' and pg.input_value('#jname') == 'Village hall')
     check('check: lists are in their own order', list(fields(pg, '#jstatus').items()) == [(n, 'New column') for n in ['📥 Ideas', 'Doing now', 'Waiting', 'Finished']])
     check('check: people are matched by name', fields(pg, '#jpeople') == {'Priya': 'Priya', 'Tom Reed': 'New person to invite'})
-    notes = pg.inner_text('#jnotes'); check('check: says what is left out', all(w in notes for w in ['Comments and attached files stay in Trello', '2 archived cards', '1 template card ', '1 card has more than one person', "3 checklist steps won't fit", '1 card without a title']) and 'Jira' not in pg.inner_text('#jdlg'))
-    check('check: asks about cards marked complete', '1 card marked complete' in pg.inner_text('#jended-row') and pg.is_checked('#jended') and not pg.is_visible('#jsprint-row')); pg.screenshot(path='shot-trello-check.png')
+    notes = pg.inner_text('#jnotes'); check('check: says what is left out', all(w in notes for w in ['Attached files stay in Trello', 'Comments keep their writer', '2 older comments will stay in Trello', '2 archived cards', '1 template card ', '1 card has more than one person', "3 checklist steps won't fit", '1 card without a title']) and 'Jira' not in pg.inner_text('#jdlg'))
+    check('check: asks about cards marked complete', '1 card marked complete' in pg.inner_text('#jended-row') and pg.inner_text('#jsaid-row').strip() == 'Bring 3 comments' and pg.is_checked('#jended') and not pg.is_visible('#jsprint-row')); pg.screenshot(path='shot-trello-check.png')
     pick(pg, 'Waiting').select_option('done'); check('check: and not if their list is going to a finished column', not pg.is_visible('#jended-row')); pick(pg, 'Waiting').select_option('new')
 
     # What comes across
     n = boards(pg); go(pg)
-    check('import: says so', says(pg, '#notice', '6 tickets imported from Trello') and says(pg, '#notice', 'Invite the people from Trello'))
+    check('import: says so', says(pg, '#notice', '6 tickets and 4 comments imported from Trello') and says(pg, '#notice', 'Invite the people from Trello'))
     check('import: a new board with the lists as columns, in order', boards(pg) == n + 1 and pg.inner_text('#board-name') == 'Village hall' and heads(pg) == ['📥 Ideas', 'Doing now', 'Waiting', 'Finished'])
     check('import: cards are numbered in the order they were in', pg.evaluate('__fake.tickets.map(t=>t.title)') == ['First idea', 'Second idea', 'Whole card', 'Ticked already', '<img src=x onerror=alert(1)>', 'All done'])
     w = ticket(pg, 'Whole card')
@@ -96,7 +101,13 @@ with sync_playwright() as p:
     check('import: titles are shown as text', pg.locator('.card img').count() == 0 and pg.locator('.card .title', has_text='<img').count() == 1); pg.screenshot(path='shot-trello-board.png')
     check('import: cards on the board leave out the link back', 'From Trello' not in pg.inner_text('#board') and pg.locator('.card .about').count() == 1)
     pg.locator('.card .title', has_text='Whole card').click(); pg.wait_for_selector('#dlg[open]'); pg.wait_for_timeout(200)
-    check('import: the ticket links back to the card', pg.locator('#desc a[href="https://trello.com/c/Abcd0003"]').count() == 1); pg.screenshot(path='shot-trello-ticket.png'); pg.keyboard.press('Escape')
+    check('import: the ticket links back to the card', pg.locator('#desc a[href="https://trello.com/c/Abcd0003"]').count() == 1); pg.screenshot(path='shot-trello-ticket.png')
+    pg.wait_for_selector('#clist li'); told = pg.locator('#clist li'); tops = told.locator('.said > div').all_inner_texts()
+    check('comments: oldest first, with who wrote them, and a long one split', [t.split(' ')[0] for t in tops] == ['Tom', 'Tom', 'Gone', 'Tom'] and all(', from Trello' in t for t in tops) and told.nth(0).locator('p').inner_text().startswith('First word'))
+    check('comments: they keep their dates and words, shown as text', pg.evaluate('__fake.comments.map(c=>c.created_at.slice(0,10))') == ['2026-03-01', '2026-03-01', '2026-03-02', '2026-03-03'] and '<b>Second</b>' in told.nth(2).inner_text() and 'Third, really @Priya @nobody' in told.nth(3).inner_text())
+    check('comments: nothing is lost where one is split', pg.evaluate('__fake.comments.slice(0,2).map(c=>c.body).join(" ")') == ('First ' + 'word ' * 500).strip() and pg.evaluate('__fake.comments.every(c=>c.body.length<=2000)'))
+    check('comments: nobody can edit them, and the owner can delete them', told.get_by_role('button', name='Edit').count() == 0 and told.get_by_role('button', name='Delete').count() == 4)
+    told.nth(0).scroll_into_view_if_needed(); told.nth(3).scroll_into_view_if_needed(); pg.screenshot(path='shot-trello-comments.png'); pg.keyboard.press('Escape')
 
     # Again, onto the same board
     home(pg); check('again: starts afresh', pg.is_visible('#jpick') and pg.inner_text('#jtitle') == 'Import'); give(pg, {**BOARD, 'cards': CARDS + [card(11, 'New since', 'l5')]}); pg.wait_for_selector('#jgo')
@@ -104,16 +115,44 @@ with sync_playwright() as p:
     check('again: lists match the columns already there', fields(pg, '#jstatus') == {'📥 Ideas': '📥 Ideas', 'Doing now': 'Doing now', 'Waiting': 'Waiting', 'Finished': 'Finished', 'Empty': 'New column'}); go(pg)
     check('again: only what is new is added', says(pg, '#notice', '1 ticket imported from Trello. 6 tickets were already on this board') and pg.evaluate('__fake.tickets.length') == 7 and ticket(pg, 'New since')['col'] == 'Empty')
 
+    # Filling in comments on tickets that were imported without them, or have new ones
+    ticks = pg.evaluate('__fake.tickets.length'); pg.evaluate('__fake.comments=__fake.comments.slice(0,1);__fake.columns.find(c=>c.name=="Waiting").name="On hold"'); home(pg)
+    give(pg, {**BOARD, 'actions': [say(4, '2026-03-04T09:00:00.000Z', 'New one')] + SAID}); pg.wait_for_selector('#jgo'); pg.select_option('#jboard', label='Village hall'); pg.wait_for_function('()=>document.querySelector("#jstatus select").selectedOptions[0].text.includes("Ideas")'); go(pg)
+    check('fill in: only the missing comments are added', says(pg, '#notice', '4 comments imported from Trello. 6 tickets were already on this board') and pg.evaluate('__fake.comments.length') == 5 and pg.evaluate('__fake.tickets.length') == ticks)
+    check('fill in: no column is made for tickets already here', 'Waiting' not in pg.evaluate('__fake.columns.map(c=>c.name)'))
+    home(pg); give(pg, BOARD); pg.wait_for_selector('#jgo'); pg.select_option('#jboard', label='Village hall'); pg.wait_for_function('()=>document.querySelector("#jstatus select").selectedOptions[0].text.includes("Ideas")'); go(pg)
+    check('fill in: nothing left to add says so', says(pg, '#notice', 'Nothing new to import') and pg.evaluate('__fake.comments.length') == 5)
+
     # Cards marked complete, left where they are, or with nowhere finished to go
-    home(pg); give(pg, {**BOARD, 'name': 'Kept'}); pg.wait_for_selector('#jgo'); pg.uncheck('#jended'); go(pg)
+    home(pg); give(pg, {**BOARD, 'name': 'Kept'}); pg.wait_for_selector('#jgo'); pg.uncheck('#jended'); pg.uncheck('#jsaid'); n = pg.evaluate('__fake.comments.length'); go(pg)
+    check('comments: can be left out', pg.evaluate('__fake.comments.length') == n)
     check('complete: can be left in their list', pg.evaluate('__fake.tickets.filter(t=>t.title=="Ticked already").pop().status') != 'done')
     home(pg); give(pg, {**BOARD, 'name': 'Two', 'cards': CARDS[:4]}); pg.wait_for_selector('#jgo'); go(pg)
     check('complete: with no finished list, they go to Done', pg.inner_text('#board-name') == 'Two' and heads(pg) == ['📥 Ideas', 'Doing now', 'Done'] and pg.locator('.col', has_text='Done').locator('.card', has_text='Ticked already').count() == 1)
 
+    # Comments that fail, then again
+    home(pg); give(pg, {**BOARD, 'name': 'Trouble'}); pg.wait_for_selector('#jgo'); n = pg.evaluate('[__fake.tickets.length,__fake.comments.length]'); pg.evaluate('__fake.failSaid=true'); pg.click('#jgo'); check('comments: a failure says so', says(pg, '#jmsg', "The import didn't finish") and says(pg, '#jmsg', '6 tickets were added'))
+    pg.evaluate('__fake.failSaid=false'); go(pg); check('comments: trying again adds them, and no more tickets', pg.evaluate('[__fake.tickets.length,__fake.comments.length]') == [n[0] + 6, n[1] + 4])
+
+    # Jira, whose comments have a code for the person
+    def csv(rows): return '\r\n'.join(','.join('"' + c.replace('"', '""') + '"' for c in r) for r in rows).encode()
+    ADA, BEN = '557058:f58131cb-b67d-43c7-b30d-6b58d40bd077', '5b10ac8d82e05b22cc7d4ef5'
+    HEAD = ['Summary', 'Issue key', 'Status', 'Project name', 'Assignee', 'Assignee Id', 'Description', 'Comment', 'Comment', 'Comment']
+    JOBS = [HEAD, ['One', 'WEB-1', 'To Do', 'Site', 'Ada Low', ADA, 'Ask [~accountid:%s]' % ADA, '30/Dec/25 9:05 PM;%s;Later; *with* a semicolon\nand a line' % ADA, '30/Dec/25 12:10 AM;%s;Early [~accountid:%s] [~accountid:x]' % (BEN, ADA), 'no date here'],
+        ['Two', 'WEB-2', 'To Do', 'Site', '', '', '', '2026-01-02 14:30;sam.old;Same', '2026-01-02 14:30;sam.old;Same', ''], ['Three', '', 'To Do', 'Site', '', '', '', '2026-01-02 14:30;sam.old;No key', '', '']]
+    def jira(rows): home(pg); pg.check('#jfrom [value=Jira]'); give(pg, csv(rows), 'jira.csv'); pg.wait_for_selector('#jgo')
+    jira([r[:7] for r in JOBS]); check('jira: no question when there are no comments', not pg.is_visible('#jsaid-row')); go(pg)
+    jira(JOBS[:3]); check('jira: says how many, and which stay', pg.inner_text('#jsaid-row').strip() == 'Bring 4 comments' and "1 comment couldn't be read, so it will stay in Jira" in pg.inner_text('#jnotes') and 'Comments, attached' not in pg.inner_text('#jnotes'))
+    pg.select_option('#jboard', label='Site'); pg.wait_for_timeout(300); pg.screenshot(path='shot-jira-comments.png'); go(pg); told = lambda: pg.evaluate('__fake.comments.filter(c=>c.source=="Jira").map(c=>[__fake.tickets.find(t=>t.id==c.ticket_id).title,c.author_name,c.created_at,c.body])')
+    check('jira: comments fill in tickets already here', says(pg, '#notice', '4 comments imported from Jira. 2 tickets were already') and told() == [['One', 'Someone in Jira', '2025-12-30T00:10:00.000Z', 'Early @Ada Low @someone'], ['One', 'Ada Low', '2025-12-30T21:05:00.000Z', 'Later; *with* a semicolon\nand a line'], ['Two', 'sam.old', '2026-01-02T14:30:00.000Z', 'Same'], ['Two', 'sam.old', '2026-01-02T14:30:00.000Z', 'Same']])
+    check('jira: codes in descriptions become names too', ticket(pg, 'One')['description'].startswith('Ask @Ada Low'))
+    jira(JOBS[:3]); pg.select_option('#jboard', label='Site'); pg.wait_for_timeout(300); go(pg); check('jira: and not twice', says(pg, '#notice', 'Nothing new to import') and len(told()) == 4)
+    jira([['Summary', 'Issue key', 'Comment'], ['x', 'A-1', '01/13/2026 1:00 PM;sam;Hi'], ['y', 'A-2', '01/02/2026 1:00 PM;sam;Hi']]); check('jira: the way round dates are is worked out from comments too', pg.evaluate('''t => Jira.read(t).tickets.map(t => t.comments[0].at)''', csv([['Summary', 'Issue key', 'Comment'], ['x', 'A-1', '01/13/2026 1:00 PM;sam;Hi'], ['y', 'A-2', '01/02/2026 1:00 PM;sam;Hi']]).decode()) == ['2026-01-13T13:00:00.000Z', '2026-01-02T13:00:00.000Z']); pg.click('#jcancel')
+
     # Part way through, then again. Long checklists go in smaller lots
     big = {**BOARD, 'name': 'Big', 'lists': [L('z', 'Zed', 1), L('y', 'Done', 2), L('x', 'Ay', 3)], 'cards': [card(i, 'Job %d' % i, 'zyx'[(i - 100) // 50]) for i in range(100, 250)],
         'checklists': [{'id': 'k%d' % i, 'idCard': 'c%d' % i, 'name': 'c', 'pos': 1, 'checkItems': [item('s%d' % j, j) for j in range(40)]} for i in range(100, 130)]}
-    home(pg); give(pg, big); pg.wait_for_selector('#jgo'); n = boards(pg); pg.evaluate('__fake.failAfter=2'); pg.click('#jgo')
+    pg.click('#import-open'); give(pg, big); pg.wait_for_selector('#jgo'); n = boards(pg); pg.evaluate('__fake.failAfter=2'); pg.click('#jgo')
     check('part way: says how many got there, with no warning about repeats', says(pg, '#jmsg', '12 tickets were added. Importing again adds the rest.'))
     pg.evaluate('__fake.failAfter=null'); go(pg); jobs = pg.evaluate('__fake.tickets.filter(t=>/^Job/.test(t.title)).map(t=>t.title)')
     check('part way: trying again adds the rest once each, to the same board', says(pg, '#notice', '138 tickets imported from Trello. 12 tickets were already') and len(jobs) == len(set(jobs)) == 150 and boards(pg) == n + 1)

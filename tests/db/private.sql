@@ -69,7 +69,8 @@ do $$ declare w int; k text; begin
     perform pg_temp.t(k||': can''t add anything to it', pg_temp.says($q$insert into tickets(board_id,title) values (pg_temp.v('b'),'x')$q$,'row-level security') and pg_temp.says($q$insert into ticket_comments(ticket_id,body) values (pg_temp.v('t'),'x')$q$,'row-level security')
       and pg_temp.says($q$insert into ticket_steps(ticket_id,body) values (pg_temp.v('t'),'x')$q$,'row-level security') and pg_temp.says($q$insert into ticket_attachments(ticket_id,name,size) values (pg_temp.v('t'),'x',1)$q$,'row-level security')
       and pg_temp.says($q$insert into labels(board_id,name) values (pg_temp.v('b'),'x')$q$,'row-level security') and pg_temp.says($q$insert into board_columns(board_id,name,status) values (pg_temp.v('b'),'x','todo')$q$,'row-level security')
-      and pg_temp.says($q$select duplicate_ticket(pg_temp.v('t'))$q$,'has been deleted') and pg_temp.says($q$select import_tickets(pg_temp.v('b'),'[{"title":"x","status":"todo","priority":"Low"}]')$q$,'row-level security'));
+      and pg_temp.says($q$select duplicate_ticket(pg_temp.v('t'))$q$,'has been deleted') and pg_temp.says($q$select import_tickets(pg_temp.v('b'),'[{"title":"x","status":"todo","priority":"Low"}]')$q$,'row-level security')
+      and pg_temp.says($q$select import_comments(pg_temp.v('b'),'Trello','[]')$q$,'can''t add'));
     perform pg_temp.t(k||': can''t share, delete or edit it', pg_temp.says($q$select share_board(pg_temp.v('b'))$q$,'can''t be shared') and pg_temp.says($q$select delete_board(pg_temp.v('b'))$q$,'already been deleted') and not can_edit_board(pg_temp.v('b')));
   end loop; end $$;
 select pg_temp.as_(1) \g /dev/null

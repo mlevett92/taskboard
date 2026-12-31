@@ -2250,12 +2250,14 @@ function showImport() {
   job.columns = STARTERS; job.order = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length; listImported();
-  $("jsprint").checked = $("jended").checked = true;
-  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Comments and attached files stay in Trello. Each ticket ends with a link to its card." : "Comments, attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  $("jsprint").checked = $("jended").checked = $("jsaid").checked = true;
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Attached files stay in Trello. Each ticket ends with a link to its card." : "Attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (job.archived) notes.push(`${plural(job.archived, "archived card")} will be left out.`);
   if (job.templates) notes.push(`${plural(job.templates, "template card")} will be left out.`);
   if (job.shared) notes.push(`${plural(job.shared, "card")} ${job.shared === 1 ? "has" : "have"} more than one person. The first gets the ticket, and its description names the others.`);
   if (job.spareSteps) notes.push(`${plural(job.spareSteps, "checklist step")} won't fit, as a ticket can have up to 50.`);
+  if (found.some(t => t.comments.length)) notes.push("Comments keep their writer's name and date. Everyone who can see the board can read them.");
+  if (job.missed) notes.push(trello ? `${plural(job.missed, "older comment")} will stay in Trello, as its file only has a board's latest 1,000 changes.` : `${plural(job.missed, "comment")} couldn't be read, so ${job.missed === 1 ? "it" : "they"} will stay in Jira.`);
   if (skipped) notes.push(`${plural(skipped, trello ? "card" : "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
@@ -2298,7 +2300,7 @@ function listStatuses() {
   }));
 }
 // What a new column counts as comes from its name, and what Jira says about it.
-const newColumns = () => new Map(importList().filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), ...starterFor(t.status) }]));
+const newColumns = (list = importList()) => new Map(list.filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), ...starterFor(t.status) }]));
 const starterFor = s => { const { status, colour } = STARTERS.find(c => c.status === guessFor(s)) || STARTERS[0]; return { status, colour }; };
 const todoColumn = () => (bestFor(placesWith(job.columns, job.order), "todo") || {}).id;    // where tickets not in a sprint would go
 const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
@@ -2323,6 +2325,8 @@ function paintImport() {
   $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
   $("jended-row").hidden = !complete;
   $("jended-text").textContent = `Put ${plural(complete, "card")} marked complete in a finished column`;
+  const said = importList().reduce((n, t) => n + t.comments.length, 0);
+  $("jsaid-row").hidden = !said; $("jsaid-text").textContent = `Bring ${plural(said, "comment")}`;
   const over = newColumns().size + job.columns.length - MOST_COLUMNS;
   say($("jmsg"), over > 0 ? `A board can have up to ${MOST_COLUMNS} columns. Choose a column that's already there for ${over} more of these.` : "", true);
   $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
@@ -2365,11 +2369,12 @@ async function importLabels(id, list) {
   }
   return { tags, left: Math.max(0, fresh.length - room) };
 }
-// Makes the new columns, and gives each ticket its place. One with the same name is used again.
-async function importColumns(id, list) {
+// Makes the columns that `todo`, the tickets not here yet, need, and gives each ticket its place.
+// One with the same name is used again.
+async function importColumns(id, list, todo) {
   const { data, error } = await columnsOn(id), fresh = job.columns === STARTERS;   // a new board, made just now
   if (error) throw error;
-  for (const [name, col] of newColumns()) {
+  for (const [name, col] of newColumns(todo)) {
     if (data.some(c => c.name.toLowerCase() === name)) continue;
     const { data: made, error: bad } = await sb.from("board_columns").insert({ board_id: id, ...col }).select().single();
     if (bad) throw bad;
@@ -2413,6 +2418,39 @@ function batches(list) {
   });
   return out;
 }
+// Adds the comments to their tickets, which are found by their key, so ones imported before
+// get any they're missing. The database skips those already there. Returns how many were new.
+const MOST_SAID = 2000;
+async function importComments(id, list) {
+  const said = list.filter(t => t.comments.length);
+  if (!said.length || !$("jsaid").checked) return 0;
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,num,description").eq("board_id", id).order("num", { ascending: true }));
+  if (error) throw error;
+  const at = new Map(data.map(t => [(FROM[job.from].exec(t.description) || [])[1], t.id]));
+  const items = said.filter(t => at.has(t.key)).flatMap(t => t.comments.flatMap(c => pieces(c.body).map((body, i) =>
+    ({ ticket: at.get(t.key), id: i ? `${c.id}/${i + 1}` : c.id, by: c.by, at: new Date(Date.parse(c.at) + i).toISOString(), body }))));
+  let added = 0;
+  for (let i = 0; i < items.length; i += 200) {
+    say($("jmsg"), `Adding comments: ${i} of ${items.length}…`);
+    const { data: n, error: bad } = await sb.rpc("import_comments", { to_board: id, come_from: job.from, items: items.slice(i, i + 200) });
+    if (bad) throw bad;
+    added += n;
+  }
+  return added;
+}
+// A comment too long for one here is split at the end of a line or word.
+function pieces(text) {
+  const out = [];
+  for (let rest = text.trim(); rest; ) {
+    let end = rest.length;
+    if (end > MOST_SAID) {
+      const room = rest.slice(0, MOST_SAID), gap = Math.max(room.lastIndexOf("\n"), MOST_SAID / 2 > room.lastIndexOf("\n") ? room.lastIndexOf(" ") : -1);
+      end = gap > 0 ? gap : MOST_SAID - (/[\uD800-\uDBFF]$/.test(room) ? 1 : 0);
+    }
+    out.push(rest.slice(0, end).trim()); rest = rest.slice(end).trim();
+  }
+  return out;
+}
 $("jform").onsubmit = async e => {
   e.preventDefault();
   if (!job || importing) return;
@@ -2422,7 +2460,7 @@ $("jform").onsubmit = async e => {
   importing = true;
   const fields = [...$("jform").elements], were = fields.map(f => f.disabled);
   fields.forEach(f => { f.disabled = true; });
-  let id = $("jboard").value, added = 0, had = 0, left = 0, invitees = 0;
+  let id = $("jboard").value, added = 0, had = 0, left = 0, invitees = 0, told = 0;
   say($("jmsg"), "Getting ready…");
   const err = await attempt("import", async () => {
     if (!id) {
@@ -2434,9 +2472,9 @@ $("jform").onsubmit = async e => {
     if (old.error) throw old.error;
     const here = new Set(old.data.map(t => (FROM[job.from].exec(t.description) || [])[1]).filter(Boolean));
     const todo = list.filter(t => !t.key || !here.has(t.key)); had = list.length - todo.length;
-    await importColumns(id, list);
+    await importColumns(id, list, todo);
     const { tags, left: over } = await importLabels(id, todo); left = over;
-    const names = [...new Set(list.map(t => t.person))].filter(p => who[p] === EXPECT);
+    const names = [...new Set(todo.map(t => t.person))].filter(p => who[p] === EXPECT);
     if (names.length) {
       const { error } = await sb.rpc("expect_people", { names });
       if (error) throw error;
@@ -2449,6 +2487,7 @@ $("jform").onsubmit = async e => {
       added += some.length;
     }
     if (job.made && id === job.made.id) { await dropUnused(id); if (job.from === "Trello") await orderLikeLists(id, list); }
+    told = await importComments(id, list);
   });
   importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
   if (err) {
@@ -2458,7 +2497,8 @@ $("jform").onsubmit = async e => {
     say($("jmsg"), whyNot(err).replace("That change wasn't saved", "The import didn't finish") + (added ? ` ${plural(added, "ticket")} ${added === 1 ? "was" : "were"} added. Importing again adds the rest${list.every(t => t.key) ? "" : `, except that tickets without a ${job.from === "Jira" ? "Jira key" : "link to Trello"} would be added twice`}.` : ""), true);
     return;
   }
-  carryNote = `${added ? plural(added, "ticket") + ` imported from ${job.from}.` : "Nothing new to import."}`
+  const got = [added && plural(added, "ticket"), told && plural(told, "comment")].filter(Boolean).join(" and ");
+  carryNote = `${got ? `${got} imported from ${job.from}.` : "Nothing new to import."}`
     + (had ? ` ${plural(had, "ticket")} ${had === 1 ? "was" : "were"} already on this board.` : "")
     + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "")
     + (invitees ? (access.is_owner ? ` Invite the people from ${job.from} in Account, under Team.` : ` The team's owner can invite the people from ${job.from}.`) : "");
@@ -2659,7 +2699,7 @@ async function saveTicket(title, archive) {
 // ----------------------------------------------------------------- comments
 async function loadComments() {
   const id = editing;
-  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions,edited_at")
+  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions,edited_at,source")
     .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
   if (editing !== id || !$("dlg").open) return;
   if (error) { offline(error); return say($("cmsg"), "The comments couldn't be loaded.", true); }
@@ -2669,7 +2709,7 @@ async function loadComments() {
   $("clist").replaceChildren(...data.map(c => {
     const p = members.find(m => m.user_id === c.author_id), name = p ? p.name : c.author_name || "Someone who left";
     const li = el("li"), said = el("div", "said"), top = el("div"); li.dataset.id = c.id;
-    top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at) + (c.edited_at ? ", edited" : "")));
+    top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at) + (c.edited_at ? ", edited" : "") + (c.source ? ", from " + c.source : "")));
     if (fixing && fixing.id === c.id) li.className = "fixing";
     said.append(top, ...formatted(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
     li.append(avatar(p || { name, colour: "grey" }), said);

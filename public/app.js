@@ -2,12 +2,12 @@
 "use strict";
 
 const CFG = window.APP_CONFIG || {};
-const COLS = [["backlog","Backlog"],["todo","To do"],["doing","In progress"],["review","Review"],["done","Done"]];
+const STATUSES = ["backlog", "todo", "doing", "review", "done"];
 const PRI = ["Urgent","High","Medium","Low"];
 // On phones the columns stack, so what's in progress comes first, and worded
 // buttons replace the arrows.
 const PHONE_ORDER = ["doing","review","todo","done"];
-const NEXT_STEP = { "todo doing": "Start", "doing review": "Send to review", "review done": "Finish" };
+const NEXT_STEP = { "To do > In progress": "Start", "In progress > Review": "Send to review", "Review > Done": "Finish" };
 const phone = window.matchMedia("(max-width:600px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
@@ -16,20 +16,22 @@ const key = t => "TKT-" + String(t.num).padStart(3, "0");
 const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
 const flag = t => el("span", "flag " + priOf(t), priOf(t));
 const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
-const statusOf = t => COLS.some(c => c[0] === t.status) ? t.status : "backlog";
-// A board's columns: the usual five and any of its own (board_columns rows), which each
-// count as one of those. `id` is what a ticket's place is called. `order` is how people
-// have arranged them. Any that haven't been moved go beside the one they count as.
-function placesWith(extra, order) {
-  const usual = COLS.flatMap(([k, name]) => {
-    const own = extra.filter(c => c.status === k).map(c => ({ id: c.id, name: c.name, status: k, own: true })), main = { id: k, name, status: k };
-    return k === "done" ? [...own, main] : [main, ...own];
-  });
-  const [backlog, ...rest] = usual, list = [...new Set(order)].map(id => rest.find(p => p.id === id)).filter(Boolean);
-  rest.forEach((p, i) => { if (!list.includes(p)) list.splice(i ? list.indexOf(rest[i - 1]) + 1 : 0, 0, p); });
-  return [backlog, ...list];
-}
-let columns = [], columnOrder = [];    // the open board's own columns, and the order of all of them
+const statusOf = t => STATUSES.includes(t.status) ? t.status : "backlog";
+// Where a board's tickets can be: the backlog, then its columns (board_columns rows) in the
+// order people have put them. Any that aren't in the order yet go last. A column's status is
+// "done" if tickets in it are finished. The others only say what it was made as.
+const BACKLOG = { id: "backlog", name: "Backlog", status: "backlog", colour: "grey" };
+const STARTERS = [["To do", "todo", "orange"], ["In progress", "doing", "blue"], ["Review", "review", "teal"], ["Done", "done", "purple"]]
+  .map(([name, status, colour]) => ({ id: status, name, status, colour }));   // what a new board gets
+const MOST_COLUMNS = 14;
+const placesWith = (own, order) => {
+  const at = c => { const i = order.indexOf(c.id); return i < 0 ? order.length : i; };
+  return [BACKLOG, ...[...own].sort((a, b) => at(a) - at(b))];
+};
+// Where a ticket goes when only a status is known, or its column is deleted: the same
+// choice as column_for() in the database.
+const bestFor = (list, status) => list.find(p => p.status === status) || list.find(p => p.status !== "backlog" && (p.status === "done") === (status === "done"));
+let columns = [], columnOrder = [];    // the open board's columns, and their order
 // Column names typed (or imported) in capitals are shown in sentence case. What's stored
 // doesn't change, and nor do names with any small letters, which may have a person's in.
 const INITIALS = /^(QA|UAT|UI|UX|API|SEO|HR|PR|PO|WIP|SIT|CAB|MVP|FAQ|VIP|R&D|UK|\p{L}|\P{L}+)$/u;
@@ -39,8 +41,13 @@ function shownName(name) {
   return small.replace(/\p{L}/u, c => c.toUpperCase());
 }
 const places = () => placesWith(columns, columnOrder).map(p => ({ ...p, name: shownName(p.name) }));
-const placeOf = t => t.column_id && columns.some(c => c.id === t.column_id) ? t.column_id : statusOf(t);
-const placeAt = id => places().find(p => p.id === id) || places()[1];
+const placeOf = t => {
+  if (statusOf(t) === "backlog") return "backlog";
+  return columns.some(c => c.id === t.column_id) ? t.column_id : (bestFor(places(), statusOf(t)) || BACKLOG).id;
+};
+const placeAt = id => places().find(p => p.id === id) || bestFor(places(), "todo") || BACKLOG;
+// What to save to put a ticket there. The database works out its status from the column.
+const goingTo = to => to.id === "backlog" ? { status: "backlog", column_id: null } : { column_id: to.id };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const fmtDate = iso => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
 const money = pence => "£" + (pence / 100).toFixed(2);
@@ -157,6 +164,7 @@ const niceError = e => {
   return m || "Something went wrong. Please try again.";
 };
 
+const flagTint = c => "f-" + (COLOURS.includes(c.colour) ? c.colour : "grey");   // a column's flag
 const tint = thing => "p-" + (COLOURS.includes(thing.colour) ? thing.colour : "grey");
 function colourChoices(box, name, onchange, list = COLOURS) {
   list.forEach(c => {
@@ -417,7 +425,7 @@ function renderMine(list, by = groupBy()) {
     title.colSpan = titles.length + 1; title.append(" ", el("span", "count", String(some.length)));
     row.append(title);
     body.append(row, ...some.map(t => ticketRow(t, [
-      ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", t.at || COLS.find(c => c[0] === statusOf(t))[1]]])));
+      ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", t.at || "Backlog"]])));
     return body;
   }));
   // Roles are written out because phones lay the table out as blocks.
@@ -859,7 +867,7 @@ async function loadDoing() {
 }
 const labelsOn = id => sb.from("labels").select("id,name,colour").eq("board_id", id).order("created_at", { ascending: true }).order("id", { ascending: true });
 async function columnsOn(id) {
-  const { data, error } = await sb.from("boards").select("column_order,board_columns(id,name,status,created_at)").eq("id", id);
+  const { data, error } = await sb.from("boards").select("column_order,board_columns(id,name,status,colour,created_at)").eq("id", id);
   if (error) return { error };
   const { column_order: order = [], board_columns: own = [] } = data[0] || {};
   return { order, data: [...own].sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1) };
@@ -915,8 +923,8 @@ function attempt(id, fn) {
 function move(id, place) {
   const t = tickets.find(x => x.id === id), to = placeAt(place);
   if (!t || !canWrite() || placeOf(t) === to.id) return;
-  const at = { status: to.status, ...((to.own || t.column_id) && { column_id: to.own ? to.id : null }) };
-  Object.assign(t, at); render();
+  const at = goingTo(to);
+  Object.assign(t, at, { status: to.status }); render();
   $("moved").textContent = `${key(t)} moved to ${to.name}`;
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
@@ -942,10 +950,10 @@ function moveColumn(id, to) {
 function moveTicked(place) {
   const to = placeAt(place), list = tickedNow().filter(t => placeOf(t) !== to.id);
   if (!canWrite()) return;
-  const at = { status: to.status, column_id: to.own ? to.id : null };
+  const at = goingTo(to);
   const was = list.map(t => ({ t, status: t.status, column_id: t.column_id })), before = list.map(t => queue[t.id]);
   tickedNow().forEach(t => ticked.delete(t.id));
-  list.forEach(t => Object.assign(t, at)); render();
+  list.forEach(t => Object.assign(t, at, { status: to.status })); render();
   if (!list.length) return;
   $("moved").textContent = `${plural(list.length, "ticket")} moved to ${to.name}`;
   const run = attempt("ticked:" + board.id, async () => {
@@ -1012,11 +1020,11 @@ function renderHome() {
     // button, which sits on top.
     const a = el("article", "bcard"), name = el("h2"), link = el("a", null, b.name);
     link.href = "#/b/" + b.id; name.append(link);
-    const parts = COLS.filter(([k]) => b[k] > 0).map(([k, label]) => `${b[k]} ${label.toLowerCase()}`);
+    const filled = [...(b.backlog ? [{ ...BACKLOG, tickets: b.backlog }] : []), ...(b.columns || [])], parts = filled.map(c => `${c.tickets} ${shownName(c.name)}`);
     const bar = el("div", "bar");
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", parts.length ? parts.join(", ") : "No tickets");
-    COLS.forEach(([k]) => { if (b[k] > 0) { const s = el("span", "seg s-" + k); s.style.flexGrow = b[k]; bar.append(s); } });
+    filled.forEach(c => { const s = el("span", "seg " + flagTint(c)); s.style.flexGrow = c.tickets; bar.append(s); });
     const info = el("div", "binfo");
     info.append(
       name,
@@ -1171,6 +1179,7 @@ function render() {
   // The backlog has its own list. Its tab counts what matches, so a search on the board
   // also shows when there's something in the backlog.
   const all = places(), order = phone.matches ? PHONE_ORDER.flatMap(k => all.filter(p => p.status === k)) : all.filter(p => p.id !== "backlog");
+  const lastDone = all.filter(p => p.status === "done").pop();     // which has the menu for archiving
   const waiting = shown.filter(t => statusOf(t) === "backlog");
   $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog";
   $("on-count").textContent = loaded ? shown.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : "";
@@ -1181,12 +1190,12 @@ function render() {
   if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
   else $("board").replaceChildren(...order.map(at => {
     const i = all.indexOf(at), k = at.status;
-    const c = el("section", "col col-" + k), h = el("h2"); h.append(el("span", "name", at.name));
+    const c = el("section", `col col-${k} ${flagTint(at)}`), h = el("h2"); h.append(el("span", "name", at.name));
     const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
     const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); top.append(h); c.append(top);
     n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
     add.type = "button"; add.title = "New ticket in " + at.name; add.setAttribute("aria-label", add.title); add.disabled = !writable; add.onclick = () => openEditor(null, at.id);
-    if (at.id === "done") top.append(doneDots());
+    if (at === lastDone) top.append(doneDots());
     top.append(add);
     // Tickets are dropped in a column, and columns to its left or right. A column is
     // dragged by its heading. On phones they're stacked, so Board settings moves them.
@@ -1229,7 +1238,7 @@ function render() {
           b.disabled = !writable; b.append(el("span", "sr", ": " + t.title)); b.onclick = () => move(t.id, to.id); b.dataset.act = cls ? "next" : "back"; foot.append(b);
         };
         if (prev) step(k === "done" && prev.status !== "done" ? "Reopen" : "Put back", prev, "");
-        if (next) step(NEXT_STEP[at.id + " " + next.id] || "Move to " + next.name, next, " next");
+        if (next) step(NEXT_STEP[at.name + " > " + next.name] || "Move to " + next.name, next, " next");
       } else foot.append(el("span", "moves")), [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
         const b = el("button", "move", s), to = all[i + d]; b.dataset.act = d > 0 ? "next" : "back";
         b.disabled = !to || !writable;
@@ -1356,13 +1365,13 @@ $("in-backlog").ondragleave = () => $("in-backlog").classList.remove("over");
 $("in-backlog").ondrop = e => { e.preventDefault(); $("in-backlog").classList.remove("over"); const id = dragId; dragId = null; if (id) dropTicket(id, "backlog"); };
 
 // ----------------------------------------------------------------- archiving
-// The three dots on the Done heading. The menu itself is in the page, not the
+// The three dots on the last finished column's heading. The menu itself is in the page, not the
 // column, so a live update that redraws the board doesn't close it.
 function doneDots() {
   const b = el("button", "dots"), dots = el("span", null, "⋯");
-  b.type = "button"; b.id = "done-dots"; b.title = "Done column options";
+  b.type = "button"; b.id = "done-dots"; b.title = "Options for finished tickets";
   dots.setAttribute("aria-hidden", "true");
-  b.append(dots, el("span", "sr", "Done column options")); b.setAttribute("popovertarget", "done-menu");
+  b.append(dots, el("span", "sr", "Options for finished tickets")); b.setAttribute("popovertarget", "done-menu");
   return b;
 }
 // Three-dot menus. `prepare` sets up the choices each time the menu opens.
@@ -1396,7 +1405,7 @@ dotMenu("done-menu", "done-dots", () => {
   // It always means every finished ticket, even when a search hides some.
   const n = tickets.filter(t => statusOf(t) === "done").length, all = $("archive-all");
   // Columns that count as done are included, so the wording says so.
-  all.textContent = columns.some(c => c.status === "done") ? "Archive all finished tickets" : "Archive all"; all.disabled = !n || !canWrite();
+  all.textContent = columns.filter(c => c.status === "done").length > 1 ? "Archive all finished tickets" : "Archive all"; all.disabled = !n || !canWrite();
   twoStep(all, `Confirm: archive ${plural(n, "ticket")}`, async () => { $("done-menu").hidePopover(); await archiveDone(); });
   $("see-archived").textContent = "View archived" + (board.archived ? ` (${board.archived})` : "");
 });
@@ -1925,7 +1934,7 @@ function showImport() {
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.name, b.id)));
   $("jname").value = (projects[0] || "From Jira").slice(0, 80);
-  jira.columns = []; jira.order = []; listStatuses();
+  jira.columns = STARTERS; jira.order = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length;
   $("jpeople").replaceChildren(...people.map(([who, n]) => {
@@ -1955,38 +1964,40 @@ const NEW = "new", guessFor = s => jira.tickets.find(t => t.status === s).column
 const columnName = s => s.replace(/\s+/g, " ").trim().slice(0, 30).trim();
 function listStatuses() {
   const was = $("jstatus").childElementCount ? matched("jstatus") : {}, all = placesWith(jira.columns, jira.order);
-  let room = 10 - jira.columns.length;
+  let room = MOST_COLUMNS - jira.columns.length;
   $("jstatus").replaceChildren(...tally("status").map(([s, n]) => {
     const same = all.find(p => p.name.toLowerCase() === columnName(s).toLowerCase());
     const options = [...(same ? [] : [[NEW, "New column"]]), ...all.map(p => [p.id, p.name]), ["", "Leave out"]];
     const kept = was[s] != null && options.some(([v]) => v === was[s]) ? was[s] : null;
-    const pick = same ? same.id : kept != null ? kept : room > 0 ? NEW : guessFor(s);
+    const pick = same ? same.id : kept != null ? kept : room > 0 ? NEW : bestFor(all, guessFor(s)).id;
     if (pick === NEW) room--;
     return matchRow(s, n, options, pick);
   }));
 }
 // What a new column counts as comes from the status's name and what Jira says about it.
-const newColumns = () => new Map(importList().filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), status: guessFor(t.status).replace("backlog", "todo") }]));
+const newColumns = () => new Map(importList().filter(t => t.column === NEW).map(t => [columnName(t.status).toLowerCase(), { name: columnName(t.status), ...starterFor(t.status) }]));
+const starterFor = s => { const { status, colour } = STARTERS.find(c => c.status === guessFor(s)) || STARTERS[0]; return { status, colour }; };
+const todoColumn = () => (bestFor(placesWith(jira.columns, jira.order), "todo") || {}).id;    // where tickets not in a sprint would go
 const matched = id => Object.fromEntries([...$(id).querySelectorAll("select")].map(s => [s.dataset.value, s.value]));
 // The tickets being brought in, with the column each goes to.
 function importList() {
-  const to = matched("jstatus");
-  return jira.tickets.filter(t => to[t.status]).map(t => ({ ...t, column: to[t.status] === "todo" && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
+  const to = matched("jstatus"), todo = todoColumn();
+  return jira.tickets.filter(t => to[t.status]).map(t => ({ ...t, column: to[t.status] === todo && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
 }
 function paintImport() {
-  const to = matched("jstatus"), waiting = jira.tickets.filter(t => t.sprint === false && to[t.status] === "todo").length, n = importList().length;
+  const to = matched("jstatus"), todo = todoColumn(), waiting = jira.tickets.filter(t => t.sprint === false && to[t.status] === todo).length, n = importList().length;
   $("jname-row").hidden = !!$("jboard").value; $("jname").required = !$("jboard").value;
   // Jira shows work that isn't in a sprint in its backlog. A file with no sprints at all says nothing.
   $("jsprint-row").hidden = !waiting || !jira.tickets.some(t => t.sprint);
   if ($("jsprint-row").hidden) $("jsprint").checked = false;
   $("jsprint-text").textContent = `Put ${plural(waiting, "To do ticket")} that ${waiting === 1 ? "isn't" : "aren't"} in a sprint in the backlog`;
-  const over = newColumns().size + jira.columns.length - 10;
-  say($("jmsg"), over > 0 ? `A board can have up to 10 columns of its own. Choose a column that's already there for ${over} more of these.` : "", true);
+  const over = newColumns().size + jira.columns.length - MOST_COLUMNS;
+  say($("jmsg"), over > 0 ? `A board can have up to ${MOST_COLUMNS} columns. Choose a column that's already there for ${over} more of these.` : "", true);
   $("jgo").textContent = n ? `Import ${plural(n, "ticket")}` : "Import"; $("jgo").disabled = !n || over > 0 || importing;
 }
 $("jboard").onchange = async () => {
   const id = $("jboard").value, job = jira; paintImport();
-  const { data, order, error } = id ? await columnsOn(id) : { data: [], order: [] };
+  const { data, order, error } = id ? await columnsOn(id) : { data: STARTERS, order: [] };
   if (jira !== job || $("jboard").value !== id || error) return;
   job.columns = data; job.order = order; listStatuses(); paintImport();
 };
@@ -2022,7 +2033,7 @@ async function importLabels(id, list) {
 }
 // Makes the new columns, and gives each ticket its place. One with the same name is used again.
 async function importColumns(id, list) {
-  const { data, error } = await columnsOn(id);
+  const { data, error } = await columnsOn(id), fresh = jira.columns === STARTERS;   // a new board, made just now
   if (error) throw error;
   for (const [name, col] of newColumns()) {
     if (data.some(c => c.name.toLowerCase() === name)) continue;
@@ -2031,7 +2042,7 @@ async function importColumns(id, list) {
     data.push(made);
   }
   list.forEach(t => {
-    const own = data.find(c => t.column === NEW ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column);
+    const own = data.find(c => t.column === NEW ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column || (fresh && c.status === t.column));
     t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
   });
 }
@@ -2102,7 +2113,7 @@ function openEditor(t, into) {
   $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
   $("dhead").textContent = t ? key(t) : "New ticket";
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
-  const at = t ? placeOf(t) : into || (planning ? "backlog" : "todo");
+  const at = t ? placeOf(t) : into || (planning ? "backlog" : placeAt("").id);
   $("status").replaceChildren(...places().map(p => new Option(p.name, p.id)));
   $("status").value = at;
   $("title").readOnly = !canWrite(); $("desc").contentEditable = canWrite(); $("desc").setAttribute("aria-readonly", !canWrite()); $("dbar").hidden = !canWrite();
@@ -2134,7 +2145,7 @@ function openEditor(t, into) {
 // something in the form has changed.
 function paintTicket() {
   const who = members.find(p => p.user_id === $("assignee").value);
-  $("sdot").className = "s-" + placeAt($("status").value).status;
+  $("sdot").className = flagTint(placeAt($("status").value));
   $("aface").replaceChildren(...(who ? [avatar(who)] : []));
   $("tfoot").hidden = !!editing && formNow() === opened && $("tmsg").hidden;
 }
@@ -2229,7 +2240,7 @@ async function saveTicket(title, archive) {
   // So is a checklist step.
   if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
   const at = placeAt($("status").value);
-  const data = { title, description: $("desc").value.trim(), status: at.status, column_id: at.own ? at.id : null, priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
+  const data = { title, description: $("desc").value.trim(), ...goingTo(at), priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
   const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
@@ -2252,7 +2263,8 @@ async function saveTicket(title, archive) {
   // Only send what changed, so a team-mate's edit to another field isn't undone.
   const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => k === "label_ids" ? v.join() !== (t.label_ids || []).join()
     : v !== (k === "status" ? statusOf(t) : t[k] || (v === null ? null : ""))));
-  if (archive && data.status === "done") changed.archived = true;
+  if (archive && at.status === "done") changed.archived = true;
+  const finished = at.status === "done" && statusOf(t) !== "done";
   if (!Object.keys(changed).length) { close(); return ""; }
   let found = true;
   const err = await attempt(id, async () => {
@@ -2264,12 +2276,12 @@ async function saveTicket(title, archive) {
   if (!found) return gone;
   close();
   if (given && changed.assignee_id) sendEmails();
-  else if (changed.assignee_id || changed.status === "done") tellSlack();
+  else if (changed.assignee_id || finished) tellSlack();
   if (!here()) return "";
-  Object.assign(tickets.find(x => x.id === id) || t, changed);
+  Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status });
   if (changed.archived) {
     tickets = tickets.filter(x => x.id !== id); board.archived = (board.archived || 0) + 1;
-    note(key(t) + " archived. You can put it back from the three dots on the Done column.");
+    note(key(t) + " archived. You can put it back from the three dots at the top of the last finished column.");
   }
   render();
   return "";
@@ -3179,9 +3191,8 @@ $("bcolumns").onclick = () => { $("bdlg").close(); openColumns(); };
 $("blabels").onclick = () => { $("bdlg").close(); openLabels(); };
 
 // ------------------------------------------------------------------ columns
-// A board's own columns. Each counts as To do, In progress, Review or Done (status).
-const KINDS = COLS.slice(1).map(([k, name]) => ["Counts as " + name, k]);
-KINDS.forEach(k => $("colwhere").add(new Option(...k)));
+// Every column works the same way: a colour, a name, and whether tickets in it are finished.
+// Ones added here start as status "doing", and a finished one is "done".
 async function reloadColumns() {
   if (!board) return;
   const id = board.id, news = await catchUp(id);
@@ -3189,10 +3200,12 @@ async function reloadColumns() {
   columns = news.columns; columnOrder = news.order; tickets = news.list; seenAt = news.seen; render();
 }
 const changeColumn = (id, fn) => attempt("column:" + id, async () => { const { error } = await fn(sb.from("board_columns")); if (error) throw error; });
+const COLUMN_MOST = "A board can have up to " + MOST_COLUMNS + " columns.";
+const nextColour = () => COLOURS.find(c => !columns.some(x => x.colour === c)) || COLOURS[columns.length % COLOURS.length];
 function openColumns() {
   if (!board || !canWrite()) return;
-  say($("colmsg"), ""); $("colname").value = ""; $("colwhere").value = "doing";
-  listColumns(); $("cdlg").showModal(); $("colname").focus();
+  say($("colmsg"), ""); $("colname").value = "";
+  listColumns(); $("colcolour").value = nextColour(); $("cdlg").showModal(); $("colname").focus();
 }
 function listColumns() {
   $("collist").replaceChildren(...placesWith(columns, columnOrder).slice(1).map((c, at, all) => {
@@ -3200,7 +3213,7 @@ function listColumns() {
     const ends = el("span", "ends");
     [["↑", at - 1, "up"], ["↓", at + 1, "down"]].forEach(([arrow, to, way]) => {
       const b = el("button", "move", arrow); b.type = "button"; b.title = "Move " + way; b.dataset.move = c.id + way;
-      b.setAttribute("aria-label", `Move ${c.name} ${way}`); b.disabled = to < 0 || to >= all.length;
+      b.setAttribute("aria-label", `Move ${shownName(c.name)} ${way}`); b.disabled = to < 0 || to >= all.length;
       b.onclick = async () => {
         moveColumn(c.id, to); listColumns();
         const again = [way, way === "up" ? "down" : "up"].map(w => $("collist").querySelector(`[data-move="${c.id + w}"]`)).find(x => x && !x.disabled);
@@ -3208,51 +3221,58 @@ function listColumns() {
       };
       ends.append(b);
     });
-    if (!c.own) { const li = el("li", "usual"); li.append(el("i", "s-" + c.status), el("strong", null, c.name), el("span", "hint", "Always here"), ends); return li; }
-    const li = el("li"), name = el("input"), where = el("select"), del = el("button", "danger", "Delete"), dot = el("i", "s-" + c.status);
-    name.value = c.name; name.maxLength = 30; name.setAttribute("aria-label", "Column name");
-    KINDS.forEach(k => where.add(new Option(...k)));
-    where.value = c.status; where.dataset.kind = c.id; where.setAttribute("aria-label", `What ${c.name} counts as`);
-    name.onchange = where.onchange = async () => {
+    const li = el("li"), name = el("input"), colour = el("select"), end = el("label", "ended"), done = el("input"), del = el("button", "danger", "Delete"), dot = el("i", flagTint(c));
+    name.value = shownName(c.name); name.maxLength = 30; name.setAttribute("aria-label", "Column name");
+    COLOURS.forEach(k => colour.add(new Option(colourName(k), k)));
+    colour.value = c.colour; colour.setAttribute("aria-label", "Colour of " + shownName(c.name));
+    done.type = "checkbox"; done.checked = c.status === "done"; done.dataset.done = c.id; end.append(done, "Finished", el("span", "sr", ": " + shownName(c.name)));
+    // A board needs one of each kind, so the last can't change or go. The database checks too.
+    const only = all.filter(p => (p.status === "done") === done.checked).length < 2;
+    done.disabled = del.disabled = only;
+    end.title = del.title = !only ? "" : done.checked ? "A board needs at least one finished column" : "A board needs at least one column that isn't finished";
+    name.onchange = colour.onchange = done.onchange = async () => {
       const typedName = name.value.replace(/\s+/g, " ").trim(), changes = {};
-      if (!typedName) { name.value = c.name; return; }
-      if (typedName !== c.name) changes.name = typedName;
-      if (where.value !== c.status) changes.status = where.value;
+      if (!typedName) { name.value = shownName(c.name); return; }
+      if (typedName !== shownName(c.name)) changes.name = typedName;
+      if (colour.value !== c.colour) changes.colour = colour.value;
+      if (done.checked !== (c.status === "done")) changes.status = done.checked ? "done" : "doing";
       if (!Object.keys(changes).length) return;
       const err = await changeColumn(c.id, t => t.update(changes).eq("id", c.id));
-      if (err) { say($("colmsg"), labelError(err), true); name.value = c.name; where.value = c.status; return; }
-      Object.assign(c, changes); dot.className = "s-" + c.status; say($("colmsg"), `Saved ${c.name}.`);
+      if (err) { say($("colmsg"), labelError(err), true); name.value = shownName(c.name); colour.value = c.colour; done.checked = c.status === "done"; return; }
+      Object.assign(c, changes); dot.className = flagTint(c); say($("colmsg"), `Saved ${shownName(c.name)}.`);
       await reloadColumns(); arm();
-      if (changes.status) { listColumns(); const again = $("collist").querySelector(`[data-kind="${c.id}"]`); if (again) again.focus(); }   // it may have moved
+      if (changes.status) { listColumns(); const again = $("collist").querySelector(`[data-done="${c.id}"]`); if (again) again.focus(); }   // what can be ticked or deleted may differ
     };
     name.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); name.blur(); } };
     const arm = () => {                  // again after each change, as the question names the column
-      const n = tickets.filter(t => t.column_id === c.id).length;
-      del.textContent = "Delete"; del.append(el("span", "sr", " " + c.name));
-      twoStep(del, n ? `Confirm: move ${plural(n, "ticket")} to ${COLS.find(x => x[0] === c.status)[1]}` : "Confirm: delete", async () => {
+      const n = tickets.filter(t => placeOf(t) === c.id).length, to = bestFor(places().filter(p => p.id !== c.id), c.status);
+      del.textContent = "Delete"; del.append(el("span", "sr", " " + shownName(c.name)));
+      twoStep(del, n && to ? `Confirm: move ${plural(n, "ticket")} to ${to.name}` : "Confirm: delete", async () => {
         const err = await changeColumn(c.id, t => t.delete().eq("id", c.id));
         if (err) return say($("colmsg"), labelError(err), true);
-        say($("colmsg"), `Deleted ${c.name}.`);
+        say($("colmsg"), `Deleted ${shownName(c.name)}.`);
         await reloadColumns(); listColumns();
       });
     };
     del.type = "button"; arm();
-    li.append(dot, name, where, del, ends);
+    li.append(dot, name, colour, end, del, ends);
     return li;
   }));
-  $("coladd").disabled = columns.length >= 10;
+  const full = columns.length >= MOST_COLUMNS;
+  $("coladd").disabled = full; $("coladd").title = full ? COLUMN_MOST : "";
 }
+COLOURS.forEach(c => $("colcolour").add(new Option(colourName(c), c)));
 $("colform").onsubmit = async e => {
   e.preventDefault();
   const name = $("colname").value.replace(/\s+/g, " ").trim(), id = board && board.id;
   if (!name) return say($("colmsg"), "Type a name for the column.", true);
   if (!id) return;
   $("coladd").disabled = true;
-  const err = await changeColumn("new", t => t.insert({ board_id: id, name, status: $("colwhere").value }));
+  const err = await changeColumn("new", t => t.insert({ board_id: id, name, status: "doing", colour: $("colcolour").value }));
   $("coladd").disabled = false;
   if (err) return say($("colmsg"), labelError(err), true);
   say($("colmsg"), `Added ${name}.`); $("colname").value = "";
-  await reloadColumns(); listColumns(); $("colname").focus();
+  await reloadColumns(); listColumns(); $("colcolour").value = nextColour(); $("colname").focus();
 };
 $("colclose").onclick = () => $("cdlg").close();
 
@@ -3271,7 +3291,7 @@ $("export").onclick = async () => {
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
-      number: key(k), title: k.title, description: k.description, status: k.status, column: (o.find(m => m.id === k.column_id) || { name: COLS.find(x => x[0] === statusOf(k))[1] }).name,
+      number: key(k), title: k.title, description: k.description, status: k.status, column: (o.find(m => m.id === k.column_id) || BACKLOG).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),

@@ -38,8 +38,9 @@ def api(route):
     if '/auth/v1/token' in path or '/auth/v1/verify' in path: body = login
     elif '/auth/v1/user' in path: body = user
     elif 'my_access' in path: body = dict(billing_enabled=False, team_id='t', team_name='Acme', owner_id=user['id'], is_owner=True, plan='team20', seats=20, max_boards=50, can_add_board=True, status=None)
-    elif 'my_boards' in path: body = [dict(id=BOARD, name='Work', created_at='2026-01-01', last_activity='2026-01-01', total=1, backlog=0, todo=1, doing=0, review=0, done=0, can_edit=True, can_delete=True, colour='blue', archived=0)]
-    elif '/tickets' in path and 'board_id=eq.' in path: body = [dict(id='t1', board_id=BOARD, num=1, title='First ticket', description='', status='todo', priority='Medium', assignee='', assignee_id=None, due_date=None, archived=False, created_at='2026-01-01', updated_at='2026-01-01', ticket_attachments=[dict(count=0)])]
+    elif 'my_boards' in path: body = [dict(id=BOARD, name='Work', created_at='2026-01-01', last_activity='2026-01-01', total=1, backlog=0, todo=1, doing=0, review=0, done=0, can_edit=True, can_delete=True, colour='blue', archived=0, columns=[dict(name='To do', colour='orange', tickets=1)])]
+    elif '/boards' in path: body = [dict(column_order=['c1', 'c2'], board_columns=[dict(id='c1', name='To do', status='todo', colour='orange', created_at='2026-01-01'), dict(id='c2', name='Done', status='done', colour='purple', created_at='2026-01-01')])]
+    elif '/tickets' in path and 'board_id=eq.' in path: body = [dict(id='t1', board_id=BOARD, num=1, title='First ticket', description='', status='todo', priority='Medium', assignee='', assignee_id=None, due_date=None, archived=False, column_id='c1', created_at='2026-01-01', updated_at='2026-01-01', ticket_attachments=[dict(count=0)])]
     else: body = []
     route.fulfill(status=200, headers=cors, content_type='application/json', body=json.dumps(body))
 

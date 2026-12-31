@@ -4,7 +4,7 @@
   --bg:#f6f7f9;--lane:#eceff3;--card:#fff;--panel:var(--bg);--fg:#16191f;--muted:#575f6e;--line:#e4e7ec;--field:#8b93a3;
   --primary:#1e6b34;--on-primary:#fff;--danger:#b3261e;
   --urgent:#c01f3c;--high:#a34a00;
-  --s-backlog:#8a94a3;--s-todo:#e8590c;--s-doing:#1d63ed;--s-review:#0d8a80;--s-done:#9468ee;
+  --f-grey:#8a94a3;--f-orange:#e8590c;--f-blue:#1d63ed;--f-teal:#0d8a80;--f-purple:#9468ee;--f-green:#2b8a3e;--f-pink:#d6336c;--f-red:#d92d20;
   --lift:0 1px 2px rgba(20,24,34,.05),0 2px 6px rgba(20,24,34,.04);
   --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --gutter:24px;
@@ -14,7 +14,7 @@
   --bg:#14161b;--lane:#1a1d24;--card:#23272f;--fg:#eceef2;--muted:#a8b0bd;--line:#353b46;--field:#707a8a;
   --primary:#2a8445;--danger:#ff9d94;
   --urgent:#ff93a4;--high:#ffb262;
-  --s-backlog:#7d8796;--s-todo:#f0702a;--s-doing:#4d86f5;--s-review:#21a598;--s-done:#9b78f2;
+  --f-grey:#7d8796;--f-orange:#f0702a;--f-blue:#4d86f5;--f-teal:#21a598;--f-purple:#9b78f2;--f-green:#3fa35a;--f-pink:#e85d92;--f-red:#ef5a4d;
   --lift:0 1px 2px rgba(0,0,0,.3);color-scheme:dark}}
 /* The main colours to choose from: on the page itself, and on each circle in the profile
    settings. White words must be readable on them, and they must stand out from --card. */
@@ -247,7 +247,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 @container (max-width:275px){.col h2 .count::after{content:none}}
 .add{flex:none;width:26px;height:32px;min-height:0;padding:0;background:none;border-color:transparent;display:grid;place-items:center}
 .add::before{content:"";width:16px;height:16px;background:currentColor;mask:url("plus.svg") center/contain no-repeat;-webkit-mask:url("plus.svg") center/contain no-repeat}
-.col-backlog{--dot:var(--s-backlog)}.col-todo{--dot:var(--s-todo)}.col-doing{--dot:var(--s-doing)}.col-review{--dot:var(--s-review)}.col-done{--dot:var(--s-done)}
+.col-todo{--dot:var(--f-orange)}.col-doing{--dot:var(--f-blue)}.col-review{--dot:var(--f-teal)}.col-done{--dot:var(--f-purple)}   /* the homepage's example */
+/* The colours of a column's flag, brighter than the ones words go on. Change them with COLOURS. */
+.f-green{--dot:var(--f-green)}.f-teal{--dot:var(--f-teal)}.f-blue{--dot:var(--f-blue)}.f-purple{--dot:var(--f-purple)}.f-pink{--dot:var(--f-pink)}.f-red{--dot:var(--f-red)}.f-orange{--dot:var(--f-orange)}.f-grey{--dot:var(--f-grey)}
 .ctop{display:flex;align-items:center;gap:4px}
 .ctop :is(h2,strong){flex:1}
 .dots{width:32px;height:32px;min-height:0;margin:-4px 0;padding:0;background:none;border-color:transparent;font-size:20px;line-height:1;position:relative}
@@ -340,7 +342,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .binfo{display:grid;gap:6px;min-width:0}
 .bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--lane);margin:4px 0}
 .seg{min-width:4px}
-.s-backlog{background:var(--s-backlog)}.s-todo{background:var(--s-todo)}.s-doing{background:var(--s-doing)}.s-review{background:var(--s-review)}.s-done{background:var(--s-done)}
+.seg,#sdot,#collist i{background:var(--dot)}
 .now{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:14px;font-size:14px;color:var(--muted);min-width:0}
 .now button{position:relative;z-index:1;justify-self:start}
 #ndlg{width:min(860px,calc(100% - 32px))}
@@ -584,18 +586,18 @@ dialog p{margin:0}
 /* Import from Jira */
 #jdlg{width:min(560px,calc(100% - 32px))}
 #jdlg p{margin:0}
-#cdlg{width:min(660px,calc(100% - 32px))}
-#cdlg .llist li{grid-template-columns:auto minmax(0,1fr) 200px auto auto;min-height:38px}
-#cdlg .usual .hint{grid-column:span 2}
-#cdlg .usual strong{font-size:15px;font-weight:500;padding-left:13px}
-#cdlg .ladd{grid-template-columns:minmax(0,1fr) 200px auto}
+#cdlg{width:min(700px,calc(100% - 32px))}
+#cdlg .llist li{grid-template-columns:auto minmax(0,1fr) 112px auto auto auto;min-height:38px}
+#cdlg .llist li>i{width:12px;height:12px}
+.ended{display:flex;align-items:center;gap:6px;min-height:38px;padding:0 6px;font-size:14px;cursor:pointer}
+.ended:has(:disabled){color:var(--muted);cursor:default}
 .ends{display:flex;gap:2px}
 @media (max-width:600px){
-  #cdlg .llist li{grid-template-columns:auto minmax(0,1fr) auto}
-  #cdlg .llist li input{grid-column:2}
-  #cdlg .llist .ends{grid-column:3;grid-row:1}
-  #cdlg .usual .hint{display:none}
-  #cdlg .ladd{grid-template-columns:minmax(0,1fr)}
+  /* The name and arrows, with the rest underneath */
+  #cdlg .llist{gap:16px}
+  #cdlg .llist li{grid-template-columns:auto minmax(0,1fr) auto auto}
+  #cdlg .llist li>input{grid-column:2/4}
+  #cdlg .llist .ends{grid-column:4;grid-row:1}
 }
 .member .invite{flex:1 1 100%;padding-bottom:8px}
 .member .invite .primary{background:var(--primary);border-color:var(--primary);padding-inline:14px}

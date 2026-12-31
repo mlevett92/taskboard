@@ -65,7 +65,7 @@ with sync_playwright() as p:
     pg.click('#cstop'); fix(); pg.keyboard.type(' again'); pg.fill('#title', 'Paint the hall'); pg.click('#save'); until(pg, '!document.querySelector("#dlg").open'); check('edit: saving the ticket saves it too', pg.evaluate('__fake.comments[0].body.endsWith(" again") && __fake.comments.length==2'))
 
     ticket(pg); pg.click('#history summary'); until(pg, 'document.querySelectorAll("#hlist li").length==1'); check('history: starts with who added it', 'Ann added it' in pg.inner_text('#hlist'))
-    pg.select_option('#status', 'review'); pg.select_option('#assignee', 'u:b@x.com'); pg.fill('#due', '2030-01-02'); pg.click('#save'); until(pg, '!document.querySelector("#dlg").open && __fake.history.length==3')
+    pg.select_option('#status', label='Review'); pg.select_option('#assignee', 'u:b@x.com'); pg.fill('#due', '2030-01-02'); pg.click('#save'); until(pg, '!document.querySelector("#dlg").open && __fake.history.length==3')
     ticket(pg); check('history: closed until asked for', not pg.is_visible('#hlist')); pg.click('#history summary'); until(pg, 'document.querySelectorAll("#hlist li").length==4')
     lines = pg.locator('#hlist li').all_inner_texts(); check('history: says who did what, newest first', 'set the due date to 2 January 2030' in lines[0] and 'gave it to Bob' in lines[1] and 'moved it from In progress to Review' in lines[2] and 'added it' in lines[3])
     pg.wait_for_timeout(250); pg.screenshot(path='shot-extras-history.png')
@@ -76,7 +76,7 @@ with sync_playwright() as p:
     pg.click('#ticket-dots'); check('duplicate: offered', pg.is_enabled('#copy-one') and not pg.is_visible('#copy-why')); pg.wait_for_timeout(200); pg.screenshot(path='shot-extras-menu.png')
     pg.evaluate('__fake.fail={code:"X",message:"no"}'); pg.click('#copy-one'); until(pg, 'document.querySelector("#tmsg").textContent.includes("wasn\'t duplicated")'); check('duplicate: a failure is explained', pg.is_visible('#dlg')); pg.evaluate('__fake.fail=null')
     pg.click('#ticket-dots'); pg.click('#copy-one'); until(pg, 'document.querySelector("#dhead").textContent=="TKT-002"'); until(pg, 'document.querySelectorAll("#slist li").length==2')
-    check('duplicate: the copy opens, with its words, labels and checklist', pg.input_value('#title') == 'Paint the hall (copy)' and pg.inner_text('#desc b') == 'Two' and pg.input_value('#status') == 'review' and 'Bug' in pg.inner_text('#tlabel-now') and pg.locator('#slist :checked').count() == 0)
+    check('duplicate: the copy opens, with its words, labels and checklist', pg.input_value('#title') == 'Paint the hall (copy)' and pg.inner_text('#desc b') == 'Two' and pg.evaluate('document.querySelector("#status").selectedOptions[0].text') == 'Review' and 'Bug' in pg.inner_text('#tlabel-now') and pg.locator('#slist :checked').count() == 0)
     check('duplicate: but not who, when or what was said', pg.input_value('#assignee') == '' and pg.input_value('#due') == '' and pg.locator('#clist li').count() == 0 and not pg.is_visible('#save'))
     pg.click('#tclose'); check('duplicate: both are on the board', pg.locator('.card').count() == 2)
 
@@ -85,7 +85,7 @@ with sync_playwright() as p:
     check('side: Account stays in view with many boards, and nothing is too wide', pg.evaluate('document.querySelector("#account-link").getBoundingClientRect().bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth')); pg.screenshot(path='shot-extras-side.png')
     pg.click('#side-list a >> nth=5'); until(pg, 'document.querySelector("#board-name").textContent=="Extra 4"'); check('side: opens a board', pg.locator('#side [aria-current=page]').inner_text() == 'Extra 4')
     pg.click('#mine-link'); pg.wait_for_selector('#mine:visible'); check('side: marks the page that is open', pg.locator('.top [aria-current=page]').all_inner_texts() == ['My tickets']); pg.click('#boards-link'); pg.wait_for_selector('#home:visible'); check('side: and goes back to the boards', pg.get_attribute('#boards-link', 'aria-current') == 'page')
-    pg.click('#side-list a >> nth=0'); pg.wait_for_selector('.card'); pg.click('.col-review .add'); check('the plus on a column adds a ticket there', pg.input_value('#status') == 'review' and pg.inner_text('#dhead') == 'New ticket'); pg.click('#tclose')
+    pg.click('#side-list a >> nth=0'); pg.wait_for_selector('.card'); pg.click('.col-review .add'); check('the plus on a column adds a ticket there', pg.evaluate('document.querySelector("#status").selectedOptions[0].text') == 'Review' and pg.inner_text('#dhead') == 'New ticket'); pg.click('#tclose')
     for w in (390, 999, 1000): pg.set_viewport_size({'width': w, 'height': 800}); pg.wait_for_timeout(80); check(f'side: right at {w}px', pg.is_visible('#side') == (w == 1000) and pg.evaluate('document.documentElement.scrollWidth<=innerWidth'))
 
     pg = start(viewport={'width': 1280, 'height': 700}); check('side: no deleted boards link when there are none', not pg.is_visible('#side-bin'))
@@ -97,10 +97,10 @@ with sync_playwright() as p:
 
     pg = start(viewport={'width': 1280, 'height': 700}); pg.evaluate('for(const [i,name,status] of [[1,"IN DEVELOPMENT","doing"],[2,"Ready to deploy","done"],[3,"Waiting for customer","review"],[4,"W".repeat(30),"todo"]])__fake.columns.push({id:"c"+i,board_id:__fake.boards[0].id,name,status,created_at:new Date().toISOString()});__fake.ping()'); until(pg, 'document.querySelectorAll(".col").length==8')
     names = pg.locator('.col h2 .name').all_inner_texts(); check('columns: capitals are shown in sentence case, and other names as typed', 'In development' in names and 'Ready to deploy' in names)
-    pg.evaluate('__fake.columns[2].name="READY FOR QA";__fake.columns[3].name="UAT";__fake.ping()'); until(pg, '[...document.querySelectorAll(".col .name")].some(x=>x.textContent=="UAT")'); names = pg.locator('.col h2 .name').all_inner_texts(); check('columns: initials keep their capitals', 'Ready for QA' in names and 'UAT' in names)
+    pg.evaluate('const c=id=>__fake.columns.find(x=>x.id==id);c("c3").name="READY FOR QA";c("c4").name="UAT";__fake.ping()'); until(pg, '[...document.querySelectorAll(".col .name")].some(x=>x.textContent=="UAT")'); names = pg.locator('.col h2 .name').all_inner_texts(); check('columns: initials keep their capitals', 'Ready for QA' in names and 'UAT' in names)
     check('columns: In development fits on one line', pg.locator('.col .name', has_text='In development').evaluate('e=>e.offsetHeight') < 26)
     pg.click('.card .title'); check('columns: the status list matches', 'In development' in pg.locator('#status option').all_inner_texts()); pg.click('#tclose')
-    pg.evaluate('__fake.columns[2].name="Waiting for customer";__fake.columns[3].name="W".repeat(30);__fake.ping()'); until(pg, '[...document.querySelectorAll(".col .name")].some(x=>x.textContent.length==30)')
+    pg.evaluate('const d=id=>__fake.columns.find(x=>x.id==id);d("c3").name="Waiting for customer";d("c4").name="W".repeat(30);__fake.ping()'); until(pg, '[...document.querySelectorAll(".col .name")].some(x=>x.textContent.length==30)')
     check('columns: nothing in a heading overlaps, however long the name', pg.evaluate('[...document.querySelectorAll(".col>.ctop")].every(t=>{const r=[...t.querySelectorAll(".name,.count,button")].map(x=>x.getBoundingClientRect());return r.every((a,i)=>!i||a.left>=r[i-1].right-.5)&&r[r.length-1].right<=t.getBoundingClientRect().right})')); pg.wait_for_timeout(300); pg.screenshot(path='shot-extras-columns.png')
     main = lambda: pg.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--primary").trim()')
     pg = start(viewport={'width': 1280, 'height': 700}); check('main colour: green to start with', main() == '#1e6b34' and pg.evaluate('!__fake.calls.some(c=>c[0]=="updateUser")'))

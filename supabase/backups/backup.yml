@@ -79,8 +79,10 @@ jobs:
         run: |
           npx -y "$SUPABASE" init --yes --workdir "$RUNNER_TEMP/check"
           # Not "db start", which leaves out the login and file tables.
-          npx -y "$SUPABASE" start --workdir "$RUNNER_TEMP/check" -x studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit,realtime,postgrest,kong > /dev/null
+          npx -y "$SUPABASE" start --workdir "$RUNNER_TEMP/check" -x studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit,realtime,postgrest,kong > "$RUNNER_TEMP/start.txt" 2>&1 || { tail -40 "$RUNNER_TEMP/start.txt"; exit 1; }
+          # roles.sql is kept but not used: it only holds Supabase's own settings, which every
+          # project has already and only Supabase may change. Kanbarn adds no roles.
           db=postgresql://postgres:postgres@127.0.0.1:54322/postgres
-          psql --quiet --single-transaction -v ON_ERROR_STOP=1 -f opened/roles.sql -f opened/schema.sql \
+          psql --quiet --single-transaction -v ON_ERROR_STOP=1 -f opened/schema.sql \
             -c 'set session_replication_role = replica' -f opened/data.sql -d "$db" > /dev/null
           psql -At -d "$db" -c "select 'Restored: ' || (select count(*) from auth.users) || ' accounts, ' || (select count(*) from public.teams) || ' teams, ' || (select count(*) from public.boards) || ' boards, ' || (select count(*) from public.tickets) || ' tickets'" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -58,6 +58,7 @@
     "Kanban boards with your own columns",
     "A backlog for each board",
     "A calendar for each board",
+    "Epics and sub-tasks",
     "Checklists and labels",
     "Comments, mentions and files",
     "Private boards",
@@ -98,22 +99,22 @@
     <div class="demo" aria-hidden="true">
       <div class="dside"><span class="brand">anbarn</span><b>Mill Lane Shop</b><span class="dhome">Boards</span><span class="dfind">Search</span><span class="dmine">My tickets</span><small>Team boards</small><span class="on"><i class="p-green"></i>Spring jobs</span><span><i class="p-teal"></i>Shop refit</span><span><i class="p-orange"></i>Website</span></div>
       <div class="dwork">
-        <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><span>Calendar</span><b>+ New ticket</b></div>
+        <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><span>Calendar</span><span>Epics</span><b>+ New ticket</b></div>
         <div class="dcols">
           <div class="col-todo"><b>To do<small>2</small></b>
             <div><p><small>TKT-014</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
-            <div><p><small>TKT-015</small><span class="flag Low">Low</span></p><strong>Book the photographer</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><footer><i class="p-teal">T</i>Tom</footer></div>
+            <div><p><small>TKT-015</small><span class="flag Low">Low</span></p><strong>Book the photographer</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-teal">T</i>Tom</footer></div>
           </div>
           <div class="col-doing"><b>In progress<small>2</small></b>
             <div><p><small>TKT-011</small><span class="flag High">High</span></p><strong>Update the price list</strong><span>Check every price with the shop</span><p class="labels"><em class="label"><i class="p-blue"></i>Website</em></p><p class="dfacts"><span class="ddue">Due 9 May</span><span class="did">3/5</span></p><footer><i class="p-orange">S</i>Sam</footer></div>
-            <div><p><small>TKT-012</small><span class="flag Medium">Medium</span></p><strong>Plan the open day</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><p class="dfacts"><span class="did">1/4</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
+            <div><p><small>TKT-012</small><span class="flag Medium">Medium</span></p><strong>Plan the open day</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><p class="dfacts"><span class="did">1/4</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
           </div>
           <div class="col-review"><b>Review<small>1</small></b>
             <div><p><small>TKT-009</small><span class="flag Urgent">Urgent</span></p><strong>Check the new leaflet</strong><span>Spelling, dates and phone number</span><p class="labels"><em class="label"><i class="p-green"></i>Print</em></p><p class="dfacts"><span class="ddue">Due 8 May</span></p><footer><i class="p-teal">T</i>Tom</footer></div>
           </div>
           <div class="col-done"><b>Done<small>2</small></b>
             <div><p><small>TKT-007</small><span class="flag High">High</span></p><strong>Reply to Mrs Patel</strong><footer><i class="p-teal">T</i>Tom</footer></div>
-            <div><p><small>TKT-008</small><span class="flag Medium">Medium</span></p><strong>Choose the venue</strong><p class="labels"><em class="label"><i class="p-pink"></i>Open day</em></p><footer><i class="p-orange">S</i>Sam</footer></div>
+            <div><p><small>TKT-008</small><span class="flag Medium">Medium</span></p><strong>Choose the venue</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-orange">S</i>Sam</footer></div>
           </div>
         </div>
       </div>
@@ -125,7 +126,7 @@
       <div class="f-board"><h3>One board for everyone</h3><p>Move each ticket along until it's done. Everyone sees changes as they happen.</p></div>
       <div class="f-columns"><h3>Columns that suit you</h3><p>Start with To do, In progress, Review and Done. Rename them, pick their colours, and add more in any order.</p></div>
       <div class="f-list"><h3>A backlog and a calendar</h3><p>Keep future jobs off the board until you're ready, and see what's due each month.</p></div>
-      <div class="f-tick"><h3>Checklists and labels</h3><p>Split a job into small steps to tick off, and use labels to find related tickets.</p></div>
+      <div class="f-tick"><h3>Big jobs, split up</h3><p>Group tickets into an epic to see how much is done. Give a ticket sub-tasks or a checklist, and use labels to find related work.</p></div>
       <div class="f-clip"><h3>Comments and files</h3><p>Talk about a job on its ticket, and keep its files there too. We'll email you about replies, unless you turn that off.</p></div>
       <div class="f-mine"><h3>Your own list</h3><p>My tickets gathers what you've been given from every board in your team. Late work stands out, and we'll email you when something's nearly due.</p></div>
       <div class="f-people"><h3>More than one team</h3><p>Belong to several teams with one account. Each has its own boards, people and files.</p></div>
@@ -159,7 +160,7 @@
       <div><h3>How much can a team have?</h3><p>Up to 20 people, 50 boards and 5,000 tickets, with 100 MB for files. You can belong to several teams.</p></div>
       <div><h3>Is there a phone app?</h3><p>Not yet. Kanbarn works in your phone's browser, and you can add it to your home screen. It needs an internet connection.</p></div>
       <div><h3>Who can see our boards?</h3><p>Only people in your team, and only you can see a board you make private. Boards can't be made public.</p></div>
-      <div><h3>Can we bring our work from Trello or Jira?</h3><p>Yes. Export it as a file, then import it here. See the steps for <a href="move-from-trello.html">Trello</a> and <a href="move-from-jira.html">Jira</a>.</p></div>
+      <div><h3>Can we bring our work from Trello or Jira?</h3><p>Yes. Export it as a file, then import it here. Jira's epics and sub-tasks stay linked. See the steps for <a href="move-from-trello.html">Trello</a> and <a href="move-from-jira.html">Jira</a>.</p></div>
       <div><h3>Where is our work kept?</h3><p>Our database is in Frankfurt, Germany. The <a href="privacy.html">privacy policy</a> says what we store and which companies handle it.</p></div>
     </div>
   </section>
@@ -330,6 +331,7 @@
         <a id="on-board" href="#/" draggable="false">Board <span id="on-count" class="count"></span></a>
         <a id="in-backlog" href="#/" draggable="false">Backlog <span id="in-count" class="count"></span></a>
         <a id="in-calendar" href="#/" draggable="false">Calendar</a>
+        <a id="in-epics" href="#/" draggable="false">Epics <span id="epic-count" class="count"></span></a>
       </nav>
       <div class="row">
         <button id="board-settings">Board settings</button>
@@ -341,6 +343,7 @@
       <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
       <select id="pfilter" aria-label="Filter by person" hidden><option value="">Everyone</option></select>
       <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
+      <select id="efilter" aria-label="Filter by epic" hidden><option value="">All epics</option></select>
     </div>
     <div id="cal-bar" class="cal-bar" hidden>
       <h2 id="cal-month" aria-live="polite"></h2>
@@ -497,7 +500,9 @@
 <!-- Ticket editor -->
 <dialog id="dlg">
   <div id="ticket-menu" class="menu" popover>
+    <button type="button" id="part-add">Add a sub-task</button>
     <button type="button" id="list-add">Add a checklist</button>
+    <button type="button" id="part-off">Make it an ordinary ticket</button>
     <button type="button" id="copy-one" aria-describedby="copy-why">Duplicate ticket</button>
     <p id="copy-why" class="hint">Save your changes before duplicating it.</p>
     <button type="button" id="archive-one" aria-describedby="archive-why">Archive ticket</button>
@@ -513,6 +518,7 @@
   <div class="tgrid">
     <div class="tmain">
       <form id="form" class="stack">
+        <p id="tpart-row" class="partof" hidden>Part of <button type="button" id="tpart" class="link"></button></p>
         <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
         <!-- The buttons come after the box, so Tab goes from the title to the description. CSS puts them above it -->
         <div class="field dfield">
@@ -521,6 +527,18 @@
           <div id="dbar" class="fbar" role="group" aria-label="Format the description"><button type="button" data-mark="bold" title="Bold"><span aria-hidden="true">B</span><span class="sr">Bold</span></button><button type="button" data-mark="italic" title="Italic"><span aria-hidden="true">I</span><span class="sr">Italic</span></button><button type="button" data-mark="bullets" title="Bulleted list"><span class="sr">Bulleted list</span></button><button type="button" data-mark="numbers" title="Numbered list"><span class="sr">Numbered list</span></button><button type="button" data-mark="link" title="Link"><span class="sr">Link</span></button></div>
         </div>
       </form>
+      <!-- An epic's tickets, or a ticket's sub-tasks -->
+      <section id="parts" class="panel" hidden>
+        <div class="ctop"><h2 id="parts-title">Sub-tasks</h2><span id="pcount" class="hint"></span></div>
+        <p id="partmsg" class="msg" role="status" hidden></p>
+        <ul id="plist" class="plist"></ul>
+        <button type="button" id="popen" class="icon">Add a sub-task</button>
+        <form id="partform" class="sadd" hidden>
+          <label><span id="ptext-name" class="sr">Add a sub-task</span><input id="ptext" maxlength="160" autocomplete="off" list="plinks"></label>
+          <button id="padd">Add</button>
+          <datalist id="plinks"></datalist>
+        </form>
+      </section>
       <section id="checklist" class="panel" hidden>
         <div class="ctop"><h2>Checklist</h2><span id="scount" class="hint"></span></div>
         <p id="smsg" class="msg" role="status" hidden></p>
@@ -552,6 +570,8 @@
         <label><span class="cap">Status</span><span class="pick"><i id="sdot"></i><select id="status" form="form"></select></span></label>
         <label><span class="cap">Assignee</span><span class="pick"><span id="aface"></span><select id="assignee" form="form"></select></span></label>
         <label><span class="cap">Priority</span><span class="pick"><select id="priority" form="form"></select></span></label>
+        <label id="tepic-row"><span class="cap">Epic</span><span class="pick"><i id="edot"></i><select id="tepic" form="form"></select></span></label>
+        <label id="tcolour-row" hidden><span class="cap">Colour</span><span class="pick"><i id="cdot"></i><select id="tcolour" form="form"></select></span></label>
         <label><span class="cap">Due date</span><span class="pick"><input id="due" type="date" form="form"></span></label>
         <details id="tlabels">
           <summary><span class="cap">Labels</span><span id="tlabel-now"></span></summary>

@@ -31,6 +31,8 @@ const placesWith = (own, order) => {
 // Where a ticket goes when only a status is known, or its column is deleted: the same
 // choice as column_for() in the database.
 const bestFor = (list, status) => list.find(p => p.status === status) || list.find(p => p.status !== "backlog" && (p.status === "done") === (status === "done"));
+// An epic isn't in a column. It's open or finished, which work like two places of its own.
+const EPIC_PLACES = [{ id: "epic-open", name: "Open", status: "todo", colour: "blue" }, { id: "epic-done", name: "Finished", status: "done", colour: "green" }];
 let columns = [], columnOrder = [];    // the open board's columns, and their order
 // Column names typed (or imported) in capitals are shown in sentence case. What's stored
 // doesn't change, and nor do names with any small letters, which may have a person's in.
@@ -42,12 +44,13 @@ function shownName(name) {
 }
 const places = () => placesWith(columns, columnOrder).map(p => ({ ...p, name: shownName(p.name) }));
 const placeOf = t => {
+  if (t.epic) return EPIC_PLACES[statusOf(t) === "done" ? 1 : 0].id;
   if (statusOf(t) === "backlog") return "backlog";
   return columns.some(c => c.id === t.column_id) ? t.column_id : (bestFor(places(), statusOf(t)) || BACKLOG).id;
 };
-const placeAt = id => places().find(p => p.id === id) || bestFor(places(), "todo") || BACKLOG;
+const placeAt = id => [...places(), ...EPIC_PLACES].find(p => p.id === id) || bestFor(places(), "todo") || BACKLOG;
 // What to save to put a ticket there. The database works out its status from the column.
-const goingTo = to => to.id === "backlog" ? { status: "backlog", column_id: null } : { column_id: to.id };
+const goingTo = to => to.id === "backlog" ? { status: "backlog", column_id: null } : EPIC_PLACES.includes(to) ? { status: to.status } : { column_id: to.id };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const fmtDate = iso => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
 const money = pence => "£" + (pence / 100).toFixed(2);
@@ -70,7 +73,7 @@ const LOGIN_ROUTE = /^#\/(login|signup|forgot)$/;
 const FORMS = { login: "in", signup: "up", forgot: "forgot" };   // the address of each form, and its mode
 const LINK_ROUTE = /^#\/link\/(confirm|login|invite|reset)\/([\w-]{16,200})$/;   // from an email: see showLink()
 const TEAM_ROUTE = /^#\/t\/([\w-]+)$/;           // a team's boards. "#/" is whichever team is open
-const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog|calendar))?$/i;   // a board, its other tabs, or one ticket on it
+const BOARD_ROUTE = /^#\/b\/([0-9a-f-]{36})(?:\/(\d+|backlog|calendar|epics))?$/i;   // a board, its other tabs, or one ticket on it
 
 function ago(iso) {
   if (!iso) return "";
@@ -95,6 +98,8 @@ let tickets = [];                      // tickets on that board
 const ticked = new Set();             // IDs of the tickets ticked on the board or in the backlog, whichever is showing
 let planning = false;                  // showing its backlog rather than its columns
 let dated = false;                     // showing its calendar instead
+let grouped = false;                   // or its epics
+const epicOpen = new Set();            // the epics showing their tickets
 let calMonth = "";                     // the month on the calendar, such as "2027-05", or empty for this one
 const calOpen = new Set();             // the days showing all their tickets
 let labels = [];                       // that board's labels
@@ -428,11 +433,11 @@ async function openMine() {
 }
 async function fetchMine() {
   const own = sb.from("board_columns").select("id,name");
-  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,column_id,priority,due_date")
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,board_id,num,title,status,column_id,priority,due_date,epic")
     .eq("assignee_id", session.user.id).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true }));
   if (error) { offline(error); return null; }   // logs the details
   const names = new Map(((await own).data || []).map(c => [c.id, shownName(c.name)]));
-  return data.map(t => ({ ...t, at: names.get(t.column_id) }));
+  return data.map(t => ({ ...t, at: t.epic ? "Epic" : names.get(t.column_id) }));
 }
 let mineShown = "", mineList = [];
 // How My tickets is grouped, remembered on this device.
@@ -527,7 +532,7 @@ function renderFound(words, list) {
   const table = el("table", "tlist"), head = el("thead"), names = el("tr"), body = el("tbody");
   names.append(...["Ticket", "Title", "Board", "Status", "Priority", "Due date"].map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Link")));
   head.append(names);
-  body.append(...list.map(t => ticketRow(t, [["where", boardName(t)], ["at", t.archived ? "Archived" : t.column_name ? shownName(t.column_name) : "Backlog"]])));
+  body.append(...list.map(t => ticketRow(t, [["where", boardName(t)], ["at", t.archived ? "Archived" : t.epic ? "Epic" : t.column_name ? shownName(t.column_name) : "Backlog"]])));
   table.append(head, body);
   $("find-list").replaceChildren(nameTable(table, "Tickets found"));
 }
@@ -550,19 +555,20 @@ function ticketRow(t, extra, onOpen) {
   return row;
 }
 
-const boardLink = id => "#/b/" + id + (planning ? "/backlog" : dated ? "/calendar" : "");
-const tabNow = () => $(planning ? "in-backlog" : dated ? "in-calendar" : "on-board");
-// `part` is "backlog", "calendar", a ticket's number, or nothing for the board itself.
+const partNow = () => planning ? "backlog" : dated ? "calendar" : grouped ? "epics" : "";
+const boardLink = id => "#/b/" + id + (partNow() && "/" + partNow());
+const tabNow = () => $(partNow() ? "in-" + partNow() : "on-board");
+// `part` is "backlog", "calendar", "epics", a ticket's number, or nothing for the board itself.
 async function openBoard(id, part) {
   const seq = ++navSeq, num = /^\d+$/.test(part || "") ? part : "";
   // Going between a board's tabs only needs what has changed.
-  const switched = board && board.id === id && loaded && !num && (planning !== (part === "backlog") || dated !== (part === "calendar"));
-  planning = part === "backlog"; dated = part === "calendar";
+  const switched = board && board.id === id && loaded && !num && partNow() !== (part || "");
+  planning = part === "backlog"; dated = part === "calendar"; grouped = part === "epics";
   if (switched || !board || board.id !== id) ticked.clear();
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; calMonth = ""; calOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; $("efilter").value = ""; calMonth = ""; calOpen.clear(); epicOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
   paintBoardName();
   render();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -579,7 +585,7 @@ async function openBoard(id, part) {
   // Open the ticket once. The address goes back to the board's, so closing the
   // ticket and reloading or switching tabs doesn't open it again.
   const t = tickets.find(x => x.num === Number(num));
-  if (t && statusOf(t) === "backlog") { planning = true; render(); }   // show it where it is
+  if (t && (t.epic || statusOf(t) === "backlog")) { planning = !t.epic; grouped = !!t.epic; render(); }   // show it where it is
   history.replaceState(null, "", boardLink(id));
   if (t) return openEditor(t);
   const { data } = await sb.from("tickets").select("id").eq("board_id", id).eq("num", Number(num)).eq("archived", true);
@@ -980,7 +986,7 @@ async function loadTickets(boardId) {
   if (!own.error && board && board.id === boardId) { columns = own.data; columnOrder = own.order; }
   if (!tags.error && board && board.id === boardId) setLabels(tags.data);
   if (error) { note(offline(error) ? "Your tickets couldn't be loaded. Check your connection and reload the page." : "Your tickets couldn't be loaded" + OUR_SIDE, { bad: true, page: true }); return; }
-  tickets = data; loaded = true; seenAt = newest(data);
+  tickets = data; loaded = true; seenAt = newest(data); countTucked();
 }
 const canWrite = () => !board || board.can_edit !== false;
 const canAddBoard = () => access.can_add_board !== false;
@@ -1004,6 +1010,8 @@ function whyNot(err) {
     return "That change wasn't saved because your team's plan doesn't allow it.";
   if (err && /board limit/i.test(err.message || ""))
     return access.max_boards ? `That board wasn't added. Your team's plan allows ${plural(access.max_boards, "board")}.` : "That board wasn't added. Your team has reached its limit.";
+  if (err && /ticket isn't on this board any more/.test(err.message || "")) return "That change wasn't saved, because the epic or ticket it's part of has been deleted.";
+  if (err && /sub-tasks of its own|can't be part of another/.test(err.message || "")) return "That change wasn't saved, because a sub-task can't have sub-tasks of its own.";
   if (err && /column isn't on this board/.test(err.message || "")) return "That column has been deleted. Choose another one.";
   return offline(err) ? "That change wasn't saved. Check your connection and try again." : "That change wasn't saved" + OUR_SIDE;
 }
@@ -1028,7 +1036,7 @@ function move(id, place) {
   if (!t || !canWrite() || placeOf(t) === to.id) return;
   const at = goingTo(to), was = [{ id, place: placeOf(t) }];
   Object.assign(t, at, { status: to.status }); render();
-  note(`${key(t)} moved to ${to.name}`, { undo: () => undoMove(was, to) });
+  note(`${key(t)} moved to ${to.name}` + (to.status === "done" ? stillOpen(t) : ""), { undo: () => undoMove(was, to) });
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
     if (error) throw error;
@@ -1238,7 +1246,7 @@ async function catchUp(id) {
   const all = new Map(tickets.map(t => [t.id, t]));
   rows.data.forEach(t => { if (t.archived) all.delete(t.id); else all.set(t.id, t); });
   done.list = [...all.values()];
-  if (all.size === found.total) return done;
+  if (all.size === found.total + (found.epics || 0)) return done;
   // The totals differ, so something was deleted. Ask for just the IDs to see what.
   const ids = await allRows(() => sb.from("tickets").select("id").eq("board_id", id).eq("archived", false).order("num", { ascending: true }));
   if (ids.error) return null;
@@ -1266,13 +1274,14 @@ function listPeople() {
   box.dataset.shown = shown;
 }
 const matching = () => {
-  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
-  return tickets.filter(t => (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
+  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value, ef = $("efilter").value;
+  const inEpic = t => ef === "none" ? !t.epic && !epicOf(t) : t.id === ef || (epicOf(t) || {}).id === ef;
+  return tickets.filter(t => (!ef || inEpic(t)) && (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
     (!q || `${key(t)} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 };
 // A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
-// Nothing can be ticked on the calendar.
-const onView = t => !dated && (statusOf(t) === "backlog") === planning;
+// Nothing can be ticked on the calendar or the Epics tab.
+const onView = t => !dated && !grouped && !t.epic && (statusOf(t) === "backlog") === planning;
 const tickedNow = () => matching().filter(t => ticked.has(t.id) && onView(t));
 function tickBox(t, change) {
   const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick"; tick.checked = ticked.has(t.id);
@@ -1282,7 +1291,7 @@ function tickBox(t, change) {
 }
 // The bar for tickets ticked on the board. The backlog's is above its table.
 function paintPicked() {
-  const n = planning || dated || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
+  const n = partNow() || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
   const inBar = bar.contains(document.activeElement);
   bar.hidden = !n; $("board-view").classList.toggle("picking", n > 0);
   document.querySelectorAll("#board .card").forEach(c => c.classList.toggle("on", ticked.has(c.dataset.id)));
@@ -1297,11 +1306,11 @@ $("pick-to").onchange = () => { $("pick-go").disabled = !$("pick-to").value; };
 $("pick-go").onclick = () => { if ($("pick-to").value) moveTicked($("pick-to").value); };
 $("pick-clear").onclick = () => { ticked.clear(); render(); };
 function render() {
-  listPeople();
-  const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value;
+  countKin(); listPeople(); listEpics();
+  const filtered = !!($("search").value.trim() || ["filter", "lfilter", "pfilter", "efilter"].some(id => $(id).value));
   const writable = canWrite();
-  $("new").disabled = !writable;
-  const shown = matching();
+  $("new").disabled = !writable; $("new").textContent = grouped ? "New epic" : "New ticket";
+  const shown = matching(), work = shown.filter(t => !t.epic);     // epics are only on their own tab and the calendar
   if (loaded) ticked.forEach(id => { if (!tickets.some(t => t.id === id && onView(t))) ticked.delete(id); });
 
   const spot = focusSpot(), was = cardSpots();
@@ -1309,19 +1318,21 @@ function render() {
   // also shows when there's something in the backlog.
   const all = places(), order = phone.matches ? PHONE_ORDER.flatMap(k => all.filter(p => p.status === k)) : all.filter(p => p.id !== "backlog");
   const lastDone = all.filter(p => p.status === "done").pop();     // which has the menu for archiving
-  const waiting = shown.filter(t => statusOf(t) === "backlog");
-  $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog"; $("in-calendar").href = "#/b/" + board.id + "/calendar";
-  $("on-count").textContent = loaded ? shown.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : "";
-  ["on-board", "in-backlog", "in-calendar"].forEach(id => $(id).removeAttribute("aria-current"));
+  const waiting = work.filter(t => statusOf(t) === "backlog");
+  $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog"; $("in-calendar").href = "#/b/" + board.id + "/calendar"; $("in-epics").href = "#/b/" + board.id + "/epics";
+  const epics = epicsWith(shown);
+  $("on-count").textContent = loaded ? work.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : ""; $("epic-count").textContent = loaded && epics.length ? epics.length : "";
+  ["on-board", "in-backlog", "in-calendar", "in-epics"].forEach(id => $(id).removeAttribute("aria-current"));
   tabNow().setAttribute("aria-current", "page");
-  $("board").className = planning ? "mine" : dated ? "cal" : "board"; $("cal-bar").hidden = !dated;
-  const none = !loaded ? "" : q || f || lf || pf ? "No matches" : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
-  if (dated) $("board").replaceChildren(...calendar(shown, writable, !!(q || f || lf || pf)));
+  $("board").className = planning ? "mine" : dated ? "cal" : grouped ? "epics" : "board"; $("cal-bar").hidden = !dated;
+  const none = !loaded ? "" : filtered ? "No matches" : grouped ? "No epics yet. An epic groups the tickets for a bigger piece of work, and shows how much of it is done." : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
+  if (dated) $("board").replaceChildren(...calendar(shown, writable, filtered));
+  else if (grouped) $("board").replaceChildren(...(epics.length ? epics.map(t => epicBox(t, shown, writable, filtered)) : [el("p", "hint", none)]));
   else if (planning) $("board").replaceChildren(...(waiting.length ? backlogTable(waiting.sort(byPriority), writable) : [el("p", "hint", none)]));
   else $("board").replaceChildren(...order.map(at => {
     const i = all.indexOf(at), k = at.status;
     const c = el("section", `col col-${k} ${flagTint(at)}`), h = el("h2"); h.append(el("span", "name", at.name));
-    const list = shown.filter(t => placeOf(t) === at.id).sort(byPriority);
+    const list = work.filter(t => placeOf(t) === at.id).sort(byPriority);
     const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); top.append(h); c.append(top);
     n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
     add.type = "button"; add.title = "New ticket in " + at.name; add.setAttribute("aria-label", add.title); add.disabled = !writable; add.onclick = () => openEditor(null, at.id);
@@ -1384,9 +1395,10 @@ function render() {
       // The links back to Trello or Jira's files are only worth showing inside the ticket.
       const about = plain(t.description).replace(FROM.Trello, "").replace(ATTACHED, "").trim();
       if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
-      if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
-      if (dueText(t) || t.steps) {
-        const line = el("div", "facts"); if (dueText(t)) line.append(dueLine(t)); if (t.steps) line.append(ticksOf(t));
+      if (partLine(t)) card.append(partLine(t));
+      if (labelsOf(t).length || epicOf(t)) card.append(tagsOf(t));
+      if (dueText(t) || t.steps || partsOf(t).n) {
+        const line = el("div", "facts"); if (dueText(t)) line.append(dueLine(t)); if (partsOf(t).n) line.append(partsClip(t)); if (t.steps) line.append(ticksOf(t));
         card.append(line);
       }
       card.append(foot); c.append(card);
@@ -1423,7 +1435,8 @@ function backlogTable(list, writable) {
     title.type = go.type = "button"; title.dataset.act = "open"; title.onclick = () => openEditor(t);
     go.dataset.act = "next"; go.disabled = !writable; go.append(el("span", "sr", ": " + t.title)); go.onclick = () => move(t.id, "todo");
     what.append(title);
-    if (t.steps || labelsOf(t).length) { const tags = labelTags(labelsOf(t)); if (t.steps) tags.prepend(ticksOf(t)); what.append(tags); }
+    if (partLine(t)) what.append(partLine(t));
+    if (t.steps || partsOf(t).n || labelsOf(t).length || epicOf(t)) { const tags = tagsOf(t); if (t.steps) tags.prepend(ticksOf(t)); if (partsOf(t).n) tags.prepend(partsClip(t)); what.append(tags); }
     if (person) who.append(avatar(person));
     who.append(el("span", null, nameOf(t) || "Unassigned"));
     const num = el("div", "keyed", key(t)); if (fileCount(t)) num.append(clipOf(t));
@@ -1482,7 +1495,7 @@ function calendar(shown, writable, filtered) {
   shown.forEach(t => { if (on.has(t.due_date)) on.get(t.due_date).push(t); });
   on.forEach(list => list.sort((a, b) => (statusOf(a) === "done") - (statusOf(b) === "done") || byPriority(a, b)));
   const here = [...on.values()].flat().length, elsewhere = shown.filter(t => t.due_date).length - here;
-  const undated = shown.filter(t => !t.due_date && statusOf(t) !== "done").length;
+  const undated = shown.filter(t => !t.epic && !t.due_date && statusOf(t) !== "done").length;
   $("cal-month").textContent = words;
   $("cal-note").textContent = !loaded ? "" : [
     !here && (filtered ? "No matches here" : "Nothing due this month"),
@@ -1536,7 +1549,7 @@ function calendar(shown, writable, filtered) {
 // One ticket on its day. The link covers all of it, and opens the ticket here unless
 // someone asks for a new tab.
 function dueCard(t, writable) {
-  const li = el("li", "dcard " + flagTint(placeAt(placeOf(t)))), link = el("a", "title"), at = placeAt(placeOf(t)).name, late = isLate(t), who = nameOf(t) || "Unassigned";
+  const li = el("li", "dcard " + flagTint(t.epic ? t : placeAt(placeOf(t)))), link = el("a", "title"), at = t.epic ? (statusOf(t) === "done" ? "Finished epic" : "Epic") : placeAt(placeOf(t)).name, late = isLate(t), who = nameOf(t) || "Unassigned";
   li.dataset.id = t.id; li.classList.toggle("finished", statusOf(t) === "done"); li.title = `${key(t)}: ${t.title}\n${late ? "Overdue, " : ""}${at}, ${priOf(t)} priority, ${who}`;
   link.href = `#/b/${t.board_id}/${t.num}`; link.dataset.act = "open"; link.draggable = false;
   link.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openEditor(t); };
@@ -1659,7 +1672,7 @@ function dotMenu(menuId, dotsId, prepare, left) {
 dotMenu("team-menu", "team-pick", () => {}, true);
 dotMenu("done-menu", "done-dots", () => {
   // It always means every finished ticket, even when a search hides some.
-  const n = tickets.filter(t => statusOf(t) === "done").length, all = $("archive-all");
+  const n = tickets.filter(t => !t.epic && statusOf(t) === "done").length, all = $("archive-all");
   // Columns that count as done are included, so the wording says so.
   all.textContent = columns.filter(c => c.status === "done").length > 1 ? "Archive all finished tickets" : "Archive all"; all.disabled = !n || !canWrite();
   twoStep(all, `Confirm: archive ${plural(n, "ticket")}`, async () => { $("done-menu").hidePopover(); await archiveDone(); });
@@ -1671,10 +1684,10 @@ function archiveDone() {
   return serial("archive:" + id, async () => {
     await Promise.all(saving);           // a ticket just moved to Done should go too
     const { data, count, error } = await sb.from("tickets").update({ archived: true }, { count: "exact" })
-      .eq("board_id", id).eq("status", "done").eq("archived", false).select("updated_at");
+      .eq("board_id", id).eq("status", "done").eq("archived", false).eq("epic", false).select("updated_at");
     if (error) throw error;
     if (!board || board.id !== id) return;
-    tickets = tickets.filter(t => statusOf(t) !== "done");
+    tuck(t => !t.epic && statusOf(t) === "done");
     board.archived = (board.archived || 0) + count;
     // They all have the same time, and there can be more than the 1,000 rows sent back.
     render(); note(`${plural(count, "ticket")} archived.`, { undo: count ? () => undoArchive(id, count, ["updated_at", data[0].updated_at]) : null });
@@ -1699,7 +1712,7 @@ async function openArchive() {
   say($("amsg"), "Loading…");
   if (!$("adlg").open) $("adlg").showModal();
   const id = board.id;
-  const { data, error } = await allRows(() => sb.from("tickets").select("id,num,title,priority,assignee,assignee_id")
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,num,title,priority,assignee,assignee_id,epic")
     .eq("board_id", id).eq("archived", true).order("num", { ascending: false }));
   if (!board || board.id !== id) return;
   if (error) { offline(error); return say($("amsg"), "The archived tickets couldn't be loaded. Please try again.", true); }
@@ -1707,7 +1720,7 @@ async function openArchive() {
   $("alist").hidden = !data.length;
   $("alist").replaceChildren(...data.map(t => {
     const li = el("li", "member"), text = el("div", "id"), back = el("button", null, "Put back");
-    text.append(el("strong", null, t.title), el("span", "hint", `${key(t)} · ${nameOf(t) || "Unassigned"}`));
+    text.append(el("strong", null, t.title), el("span", "hint", `${key(t)} · ${t.epic ? "Epic · " : ""}${nameOf(t) || "Unassigned"}`));
     back.type = "button"; back.disabled = !canWrite(); back.append(el("span", "sr", ": " + t.title));
     back.onclick = async () => {
       back.disabled = true; writes++;
@@ -1715,7 +1728,7 @@ async function openArchive() {
       if (error) { offline(error); back.disabled = false; return say($("amsg"), "That ticket couldn't be put back. Please try again.", true); }
       li.remove(); $("atitle").focus();
       const left = $("alist").children.length;
-      $("alist").hidden = !left; say($("amsg"), `${key(t)} is back in Done.`);
+      $("alist").hidden = !left; say($("amsg"), t.epic ? `${key(t)} is back in Epics.` : `${key(t)} is back in Done.`);
       if (!board || board.id !== id) return;
       board.archived = left;
       await loadTickets(id); if (board && board.id === id) render();
@@ -2226,7 +2239,7 @@ $("jfile").onchange = async () => {
 // lists stay in their own order.
 function tally(field) {
   const n = new Map();
-  job.tickets.forEach(t => { if (t[field]) n.set(t[field], (n.get(t[field]) || 0) + 1); });
+  job.tickets.forEach(t => { if (t[field] && !(t.epic && field === "status")) n.set(t[field], (n.get(t[field]) || 0) + 1); });
   if (field === "status" && job.from === "Trello") return [...n];   // already in the order of its lists
   return [...n].sort((a, b) => b[1] - a[1]);
 }
@@ -2238,11 +2251,17 @@ function matchRow(value, n, options, pick) {
   row.append(name, sel);
   return row;
 }
+// How many epics and sub-tasks there are, for the line that says what was found.
+function levelsIn(found) {
+  const epics = new Set(found.filter(t => t.epic).map(t => t.key)), subs = found.filter(t => t.under && !epics.has(t.under)).length;
+  const words = [epics.size && plural(epics.size, "epic"), subs && plural(subs, "sub-task")].filter(Boolean);
+  return words.length ? ", including " + words.join(" and ") : "";
+}
 function showImport() {
   const { tickets: found, projects, skipped, badDates, from } = job, trello = from === "Trello";
   $("jtitle").textContent = "Import from " + from;
   $("jstatus-name").textContent = trello ? "Where each Trello list goes" : "Where each Jira status goes";
-  $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
+  $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}${levelsIn(found)}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.private ? `${b.name} (private)` : b.name, b.id)));
   $("jname").value = (projects[0] || "From " + from).slice(0, 80);
   $("jstatus").replaceChildren();                         // or choices from an earlier import would be kept
@@ -2250,13 +2269,15 @@ function showImport() {
   const people = tally("person");
   $("jpeople-row").hidden = !people.length; listImported();
   $("jsprint").checked = $("jended").checked = $("jsaid").checked = true;
-  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Attached files stay in Trello. Each ticket ends with links to its files and its card." : "Attached files stay in Jira, and each ticket ends with links to its own. Sprints stay there too, and sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Attached files stay in Trello. Each ticket ends with links to its files and its card." : "Attached files stay in Jira, and each ticket ends with links to its own. Sprints stay there too.", "Nobody is emailed about imported tickets."];
   if (job.archived) notes.push(`${plural(job.archived, "archived card")} will be left out.`);
   if (job.templates) notes.push(`${plural(job.templates, "template card")} will be left out.`);
   if (job.shared) notes.push(`${plural(job.shared, "card")} ${job.shared === 1 ? "has" : "have"} more than one person. The first gets the ticket, and its description names the others.`);
   if (job.spareSteps) notes.push(`${plural(job.spareSteps, "checklist step")} won't fit, as a ticket can have up to 50.`);
   if (found.some(t => t.comments.length)) notes.push("Comments keep their writer's name and date. Everyone who can see the board can read them.");
   if (job.missed) notes.push(trello ? `${plural(job.missed, "older comment")} will stay in Trello, as its file only has a board's latest 1,000 changes.` : `${plural(job.missed, "comment")} couldn't be read, so ${job.missed === 1 ? "it" : "they"} will stay in Jira.`);
+  const apart = found.filter(t => t.apart).length;
+  if (apart) notes.push(`${plural(apart, "ticket")} ${apart === 1 ? "is" : "are"} part of something that isn't in this file, or is above an epic. ${apart === 1 ? "Its description says" : "Their descriptions say"} what.`);
   if (skipped) notes.push(`${plural(skipped, trello ? "card" : "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
   $("jnotes").replaceChildren(...notes.map(n => el("li", null, n)));
@@ -2311,12 +2332,14 @@ const completeIn = to => job.tickets.filter(t => t.finished && to[t.status] && !
 function importList() {
   const to = matched("jstatus"), todo = todoColumn(), early = new Set($("jended").checked ? completeIn(to) : []);
   const ended = early.size && Object.keys(to).find(s => endsIn(s, to));
-  return job.tickets.filter(t => to[t.status]).map(t => early.has(t)
+  // An epic isn't in a column: it's finished if its status is. One that only epics have isn't on the list, so Jira's word is taken for it.
+  const over = t => to[t.status] ? endsIn(t.status, to) : t.column === "done";
+  return job.tickets.filter(t => t.epic ? to[t.status] !== "" : to[t.status]).map(t => t.epic ? { ...t, column: "epic", over: over(t) } : early.has(t)
     ? { ...t, moved: true, status: ended || t.status, column: ended ? to[ended] : bestFor(placesWith(job.columns, job.order), "done").id }
     : ({ ...t, column: to[t.status] === todo && t.sprint === false && $("jsprint").checked ? "backlog" : to[t.status] }));
 }
 function paintImport() {
-  const to = matched("jstatus"), todo = todoColumn(), waiting = job.tickets.filter(t => t.sprint === false && to[t.status] === todo).length, complete = completeIn(to).length, n = importList().length;
+  const to = matched("jstatus"), todo = todoColumn(), waiting = job.tickets.filter(t => !t.epic && t.sprint === false && to[t.status] === todo).length, complete = completeIn(to).length, n = importList().length;
   $("jname-row").hidden = !!$("jboard").value; $("jname").required = !$("jboard").value;
   // Jira shows work that isn't in a sprint in its backlog. A file with no sprints at all says nothing.
   $("jsprint-row").hidden = !waiting || !job.tickets.some(t => t.sprint);
@@ -2355,9 +2378,10 @@ function fileList(files, room) {
   const over = lines.length - fit.length;
   return [head, ...fit, fit.length ? `- and ${over} more` : `- ${plural(over, "file")}`].join("\n");
 }
-function importRow(t, who, tags) {
+// `near` has the keys of the tickets here and on their way, to see whether the one above is there.
+function importRow(t, who, tags, near) {
   const end = t.key ? `From ${job.from}: ${t.key}` : "", others = t.others || [];
-  const top = [t.title.length > 140 && t.title, t.parent && "Part of: " + t.parent, others.length && "Also for: " + others.join(", ")].filter(Boolean).join("\n\n").slice(0, 1000);
+  const top = [t.title.length > 140 && t.title, t.parent && !near.has(t.under) && "Part of: " + t.parent, others.length && "Also for: " + others.join(", ")].filter(Boolean).join("\n\n").slice(0, 1000);
   const body = [top, t.description].filter(Boolean).join("\n\n"), files = t.files || [];
   const most = 4000 - (end ? end.length + 2 : 0), room = most - (files.length ? 50 : 0);   // the words come first, with space to say there are files
   const pick = who[t.person] || "", said = body.length > room ? body.slice(0, room - 1) + "…" : body;
@@ -2367,7 +2391,7 @@ function importRow(t, who, tags) {
     ...t.place, priority: t.priority, due_date: t.due,
     assignee: pick === KEEP || pick === EXPECT ? t.person : "", assignee_id: pick && pick !== KEEP && pick !== EXPECT ? pick : null,
     label_ids: t.labels.map(l => tags.get(l.toLowerCase())).filter(Boolean).slice(0, 5),
-    ...(t.steps && t.steps.length ? { steps: t.steps } : {}),
+    ...(t.steps && t.steps.length ? { steps: t.steps } : {}), ...(t.epic && { epic: true, colour: t.colour }),
   };
 }
 // Labels the tickets need, by name in lower case. A board can have 20, so the most used go first.
@@ -2397,6 +2421,7 @@ async function importColumns(id, list, todo) {
     data.push(made);
   }
   list.forEach(t => {
+    if (t.epic) { t.place = { status: t.over ? "done" : "todo" }; return; }
     const own = data.find(c => t.column === NEW ? c.name.toLowerCase() === columnName(t.status).toLowerCase() : c.id === t.column || (fresh && c.status === t.column));
     t.place = own ? { status: own.status, column_id: own.id } : { status: t.column };
   });
@@ -2433,6 +2458,28 @@ function batches(list) {
     out[out.length - 1].push(t); steps += n;
   });
   return out;
+}
+// Links tickets to their epic or parent once they're all in, and makes epics of any that came as
+// ordinary tickets before there were any. Ones already in something are left where they are.
+// Returns how many that were here already are now linked.
+async function importLinks(id, list, here) {
+  if (!list.some(t => t.under || t.epic)) return 0;
+  const { data, error } = await allRows(() => sb.from("tickets").select("id,num,description,epic,parent_id").eq("board_id", id).order("num", { ascending: true }));
+  if (error) throw error;
+  const at = new Map(data.map(t => [(FROM[job.from].exec(t.description) || [])[1], t])), todo = t => t.key && at.has(t.key) && !at.get(t.key).parent_id && !at.get(t.key).epic;
+  const epics = list.filter(t => t.epic && todo(t)).map(t => ({ ticket: at.get(t.key).id, epic: true, colour: t.colour }));
+  const parts = list.filter(t => t.under && at.has(t.under) && todo(t)), count = { before: 0 };
+  const send = async (items, old) => {
+    for (let i = 0; i < items.length; i += 200) {
+      const { data: n, error: bad } = await sb.rpc("link_tickets", { to_board: id, items: items.slice(i, i + 200) });
+      if (bad) throw bad;
+      if (old) count.before += n;
+    }
+  };
+  const links = some => some.map(t => ({ ticket: at.get(t.key).id, parent: at.get(t.under).id }));
+  say($("jmsg"), "Linking tickets…");
+  await send(epics, true); await send(links(parts.filter(t => !here.has(t.key)))); await send(links(parts.filter(t => here.has(t.key))), true);
+  return count.before;
 }
 // Adds the comments to their tickets, which are found by their key, so ones imported before
 // get any they're missing. The database skips those already there. Returns how many were new.
@@ -2476,7 +2523,8 @@ $("jform").onsubmit = async e => {
   importing = true;
   const fields = [...$("jform").elements], were = fields.map(f => f.disabled);
   fields.forEach(f => { f.disabled = true; });
-  let id = $("jboard").value, added = 0, had = 0, left = 0, invitees = 0, told = 0;
+  let id = $("jboard").value, added = 0, had = 0, left = 0, invitees = 0, told = 0, linked = 0;
+  list.filter(t => t.epic).forEach((t, i) => { t.colour = EPIC_COLOURS[i % EPIC_COLOURS.length]; });
   say($("jmsg"), "Getting ready…");
   const err = await attempt("import", async () => {
     if (!id) {
@@ -2496,13 +2544,15 @@ $("jform").onsubmit = async e => {
       if (error) throw error;
       invitees = names.length;
     }
+    const near = new Set([...here, ...todo.map(t => t.key)].filter(Boolean));
     for (const some of batches(todo)) {
       say($("jmsg"), `Adding tickets: ${added} of ${todo.length}…`);
-      const { error } = await sb.rpc("import_tickets", { to_board: id, items: some.map(t => importRow(t, who, tags)) });
+      const { error } = await sb.rpc("import_tickets", { to_board: id, items: some.map(t => importRow(t, who, tags, near)) });
       if (error) throw error;
       added += some.length;
     }
     if (job.made && id === job.made.id) { await dropUnused(id); if (job.from === "Trello") await orderLikeLists(id, list); }
+    linked = await importLinks(id, list, here);
     told = await importComments(id, list);
   });
   importing = false; fields.forEach((f, i) => { f.disabled = were[i]; });
@@ -2514,11 +2564,12 @@ $("jform").onsubmit = async e => {
     return;
   }
   const got = [added && plural(added, "ticket"), told && plural(told, "comment")].filter(Boolean).join(" and ");
-  carryNote = `${got ? `${got} imported from ${job.from}.` : "Nothing new to import."}`
+  carryNote = `${got ? `${got} imported from ${job.from}.` : linked ? "" : "Nothing new to import."}`
+    + (linked ? ` ${plural(linked, "ticket")} already here ${linked === 1 ? "was" : "were"} linked up as epics and sub-tasks.` : "")
     + (had ? ` ${plural(had, "ticket")} ${had === 1 ? "was" : "were"} already on this board.` : "")
     + (left ? ` ${plural(left, "label")} didn't fit, as a board can have up to 20.` : "")
     + (invitees ? (access.is_owner ? ` Invite the people from ${job.from} in Account, under Team.` : ` The team's owner can invite the people from ${job.from}.`) : "");
-  $("jdlg").close(); job = null;
+  carryNote = carryNote.trim(); $("jdlg").close(); job = null;
   location.hash = "#/b/" + id;
 };
 
@@ -2530,21 +2581,27 @@ $("title").oninput = () => fit($("title"));
 window.addEventListener("resize", fitAll);
 $("title").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("form").requestSubmit($("save")); } };
 
-// `into` is the column a new ticket goes in, if one was chosen, and `due` the day.
-function openEditor(t, into, due) {
-  editing = t ? t.id : null;
+// `into` is the column a new ticket goes in, if one was chosen, `due` the day, `under` the
+// epic it's for, and `epic` makes it one itself.
+let making = false;                    // the open window is for an epic
+function openEditor(t, into, due, { under = "", epic = false } = {}) {
+  editing = t ? t.id : null; making = t ? !!t.epic : epic;
+  countKin();
   $("dlg").classList.toggle("fresh", !t);   // a new ticket is a plain form in one column
-  $("dlg").setAttribute("aria-label", t ? "Ticket " + key(t) : "New ticket");
-  $("dhead").textContent = t ? key(t) : "New ticket";
+  const kind = making ? "epic" : "ticket";
+  $("dlg").setAttribute("aria-label", t ? (making ? "Epic " : "Ticket ") + key(t) : "New " + kind);
+  $("dhead").textContent = t ? (making ? "Epic " : "") + key(t) : "New " + kind; $("save").textContent = "Save " + kind;
   $("title").value = t ? t.title : ""; $("desc").value = t ? t.description || "" : "";
-  const at = t ? placeOf(t) : into || (planning ? "backlog" : placeAt("").id);
-  $("status").replaceChildren(...places().map(p => new Option(p.name, p.id)));
+  const at = t ? placeOf(t) : making ? "epic-open" : into || (planning ? "backlog" : placeAt("").id);
+  $("status").replaceChildren(...(making ? EPIC_PLACES : places()).map(p => new Option(p.name, p.id)));
   $("status").value = at;
   $("title").readOnly = !canWrite(); $("desc").contentEditable = canWrite(); $("desc").setAttribute("aria-readonly", !canWrite()); $("dbar").hidden = !canWrite();
-  ["status", "assignee", "priority", "due"].forEach(id => { $(id).disabled = !canWrite(); });
+  ["status", "assignee", "priority", "due", "tepic", "tcolour"].forEach(id => { $(id).disabled = !canWrite(); });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
   $("due").value = (t ? t.due_date : due) || "";
+  $("tcolour").value = t && COLOURS.includes(t.colour) ? t.colour : EPIC_COLOURS[tickets.filter(x => x.epic).length % COLOURS.length]; $("tcolour-row").hidden = !making;
+  showAbove(t, under);
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); stopFixing(); $("cform").classList.remove("used"); say($("cmsg"), "");
@@ -2553,6 +2610,7 @@ function openEditor(t, into, due) {
   $("checklist").hidden = !t || !t.steps; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
   if (t) loadSteps();
+  $("parts").hidden = !t || !making && !partsOf(t).n; $("ptext").value = ""; showAddPart(false); paintParts(); say($("partmsg"), "");
   $("files").hidden = !t; $("fadd").hidden = !canWrite();
   $("flist").replaceChildren(); $("flist").dataset.shown = ""; say($("fmsg"), "");
   if (t) loadFiles();
@@ -2571,14 +2629,16 @@ function paintTicket() {
   const who = members.find(p => p.user_id === $("assignee").value);
   $("sdot").className = flagTint(placeAt($("status").value));
   $("aface").replaceChildren(...(who ? [avatar(who)] : []));
+  const epic = byId.get($("tepic").value); $("edot").className = epic ? flagTint(epic) : ""; $("edot").hidden = !epic;
+  $("cdot").className = flagTint({ colour: $("tcolour").value });
   $("tfoot").hidden = !!editing && formNow() === opened && $("tmsg").hidden;
 }
 ["input", "change"].forEach(what => $("dlg").addEventListener(what, paintTicket));
-$("new").onclick = () => openEditor(null);
+$("new").onclick = () => openEditor(null, "", "", { epic: grouped });
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
-const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels()]);
-const unsaved = () => $("dlg").open && (formNow() !== opened || commentWaiting() || !!typed("stext") || !!stepWords());
+const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels(), $("tepic").value, $("tcolour").value]);
+const unsaved = () => $("dlg").open && (formNow() !== opened || commentWaiting() || !!typed("stext") || !!stepWords() || !!typed("ptext"));
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
   if (unsaved()) { if (!$("sure").open) $("sure").showModal(); } else $("dlg").close();
@@ -2595,20 +2655,24 @@ $("dlg").addEventListener("keydown", e => {
   if ($("ticket-menu").matches(":popover-open")) $("ticket-menu").hidePopover(); else leaveTicket();
 });
 $("dlg").addEventListener("cancel", e => { if (e.target === $("dlg")) { e.preventDefault(); leaveTicket(); } });
-$("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = render;
+$("search").oninput = $("filter").onchange = $("lfilter").onchange = $("pfilter").onchange = $("efilter").onchange = render;
 dotMenu("ticket-menu", "ticket-dots", () => {
   const done = placeAt($("status").value).status === "done";
+  const t = byId.get(editing), n = t ? partsOf(t).n : 0, kind = making ? "epic" : "ticket";
   $("list-add").hidden = !$("checklist").hidden || !canWrite();
+  $("part-add").hidden = !$("parts").hidden || !canWrite() || isSub(t); $("part-off").hidden = !canWrite() || !isSub(t);
+  $("copy-one").textContent = "Duplicate " + kind; $("archive-one").textContent = "Archive " + kind;
+  $("archive-why").textContent = `Set the status to ${making ? "Finished" : "Done"} to archive it.`;
   $("copy-one").disabled = !canWrite() || unsaved(); $("copy-why").hidden = !canWrite() || !unsaved();
   $("archive-one").disabled = !done || !canWrite();
   $("archive-why").hidden = done;
-  $("del").textContent = "Delete ticket"; $("del").disabled = !canWrite() && !access.is_owner;
-  twoStep($("del"), "Confirm: delete ticket", deleteTicket);
+  $("del").textContent = "Delete " + kind; $("del").disabled = !canWrite() && !access.is_owner;
+  twoStep($("del"), `Confirm: delete ${kind}` + (n ? ` and keep its ${partWord(t, n)}` : ""), deleteTicket);
 });
 $("dlg").addEventListener("close", () => $("ticket-menu").hidePopover());
 function deleteTicket() {
   const id = editing; $("dlg").close();
-  tickets = tickets.filter(t => t.id !== id); render();
+  tickets = tickets.filter(t => t.id !== id); tickets.forEach(t => { if (t.parent_id === id) t.parent_id = null; }); render();
   serial(id, async () => { const { error } = await sb.from("tickets").delete().eq("id", id); if (error) throw error; clearStrays(); });
 }
 // The database makes the copy, so its checklist comes too. Then the copy opens.
@@ -2663,8 +2727,11 @@ async function saveTicket(title, archive) {
   if (id && commentWaiting() && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be.";
   // So is a checklist step.
   if (id && (typed("stext") && !await addStep() || stepWords() && !await saveStep())) return "The ticket wasn't saved, because your checklist couldn't be.";
+  // And a sub-task.
+  if (id && typed("ptext") && !await addPart()) return making ? "The epic wasn't saved, because the new ticket couldn't be added." : "The ticket wasn't saved, because its new sub-task couldn't be added.";
   const at = placeAt($("status").value);
-  const data = { title, description: $("desc").value.trim(), ...goingTo(at), priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels() };
+  const data = { title, description: $("desc").value.trim(), ...goingTo(at), priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels(),
+    ...(making ? { colour: $("tcolour").value } : { parent_id: $("tepic").value || null }) };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
   const here = () => board && board.id === boardId, close = () => { if ($("dlg").open && editing === id) $("dlg").close(); };
@@ -2672,7 +2739,7 @@ async function saveTicket(title, archive) {
     const filled = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null));
     let row;
     const err = await attempt("new", async () => {
-      const { data, error } = await sb.from("tickets").insert({ ...filled, board_id: boardId }).select().single();
+      const { data, error } = await sb.from("tickets").insert({ ...filled, ...(making && { epic: true }), board_id: boardId }).select().single();
       if (error) throw error;
       row = data;
     });
@@ -2704,8 +2771,10 @@ async function saveTicket(title, archive) {
   else if (changed.assignee_id) tellSlack();
   if (!here()) return "";
   Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status });
+  countKin();
+  if (finished && stillOpen(t)) note(key(t) + " is finished" + stillOpen(t));
   if (changed.archived) {
-    tickets = tickets.filter(x => x.id !== id); board.archived = (board.archived || 0) + 1;
+    tuck(x => x.id === id); board.archived = (board.archived || 0) + 1;
     note(key(t) + " archived.", { undo: () => undoArchive(boardId, 1, ["id", id]) });
   }
   render();
@@ -2792,6 +2861,7 @@ $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
 // Who moved the ticket, gave it to someone or changed its due date. Fetched when opened.
 const longDay = d => fmtDate(d + "T12:00");
 function whatHappened(h) {
+  if (h.kind === "moved" && making) return h.became === "Finished" ? "finished it" : "opened it again";
   if (h.kind === "moved") return `moved it from ${shownName(h.was)} to ${shownName(h.became)}`;
   if (h.kind === "assigned") return !h.became ? `took ${h.was || "someone"} off it` : h.became === h.actor_name ? "took it" : `gave it to ${h.became}`;
   return !h.became ? `removed the due date, ${longDay(h.was)}` : h.was ? `changed the due date from ${longDay(h.was)} to ${longDay(h.became)}` : `set the due date to ${longDay(h.became)}`;
@@ -3295,6 +3365,201 @@ $("sform").onkeydown = e => {
 };
 $("sform").onsubmit = e => { e.preventDefault(); $("stext").focus(); addStep(); };
 
+// ------------------------------------------------------ epics and sub-tasks
+// Three levels, all of them tickets: an epic (`epic`), its tickets, and their sub-tasks.
+// `parent_id` is the one above. The database keeps the levels right, and counts what belongs
+// to each in `parts`, including anything archived, which isn't on the page.
+const EPIC_COLOURS = ["purple", "blue", "green", "orange", "pink", "teal", "red", "grey"];   // what new ones get, in turn
+let byId = new Map(), kin = new Map(), tucked = new Map();   // tickets by ID, those under each, and how many under each are archived
+function countKin() {
+  byId = new Map(tickets.map(t => [t.id, t])); kin = new Map();
+  tickets.forEach(t => { if (t.parent_id) kin.set(t.parent_id, [...kin.get(t.parent_id) || [], t]); });
+}
+// Worked out when tickets arrive, so the totals stay right as they're changed here.
+function countTucked() {
+  countKin();
+  tucked = new Map(tickets.filter(t => t.parts).map(t => [t.id, Math.max(0, t.parts - (kin.get(t.id) || []).length)]));
+}
+// Takes tickets that have just been archived off the page.
+function tuck(gone) {
+  tickets.filter(t => gone(t) && t.parent_id).forEach(t => tucked.set(t.parent_id, (tucked.get(t.parent_id) || 0) + 1));
+  tickets = tickets.filter(t => !gone(t));
+}
+const kids = t => kin.get(t.id) || [];
+const partsOf = t => { const away = tucked.get(t.id) || 0; return { n: kids(t).length + away, done: kids(t).filter(x => statusOf(x) === "done").length + away }; };
+const isSub = t => !!t && !!t.parent_id && !t.epic && byId.has(t.parent_id) && !byId.get(t.parent_id).epic;
+const epicOf = t => { const up = byId.get(t.parent_id); return !up ? null : up.epic ? up : epicOf(up); };
+const partWord = (t, n) => plural(n, t.epic ? "ticket" : "sub-task");
+const stillOpen = t => { const p = partsOf(t), left = p.n - p.done; return left ? `, but ${partWord(t, left)} ${left === 1 ? "is" : "are"} still open` : ""; };
+function partsClip(t) {
+  const p = partsOf(t), n = el("span", "clip parts"), words = `${p.done} of ${partWord(t, p.n)} done`, short = el("span", null, `${p.done}/${p.n}`);
+  n.title = words; short.setAttribute("aria-hidden", "true"); n.append(short, el("span", "sr", words));
+  return n;
+}
+function partLine(t) {
+  if (!isSub(t)) return null;
+  const up = byId.get(t.parent_id), line = el("p", "partof", "Part of " + key(up)); line.title = up.title;
+  return line;
+}
+// A ticket's epic and labels. The epic has a picture where a label has a dot.
+function tagsOf(t) {
+  const box = labelTags(labelsOf(t)), epic = epicOf(t);
+  if (epic) { const s = el("span", "label in-epic"); s.title = "Epic: " + epic.title; s.append(el("i", tint(epic)), el("span", "sr", "Epic: "), el("span", "ename", epic.title)); box.prepend(s); }
+  return box;
+}
+// Hidden on a board with no epics.
+function listEpics() {
+  const list = tickets.filter(t => t.epic), box = $("efilter"), shown = JSON.stringify(list.map(t => [t.id, t.title])), pick = box.value;
+  box.hidden = !list.length;
+  if (box.dataset.shown === shown) return;   // leave it alone if it's open
+  box.replaceChildren(new Option("All epics", ""), new Option("No epic", "none"), ...list.map(t => new Option(t.title, t.id)));
+  box.value = list.length && [...box.options].some(o => o.value === pick) ? pick : ""; box.dataset.shown = shown;
+}
+
+// The Epics tab: each epic that matches, or has something in it that does. Finished ones go last.
+function epicsWith(shown) {
+  const on = new Set(shown.flatMap(t => t.epic ? [t.id] : epicOf(t) ? [epicOf(t).id] : []));
+  return tickets.filter(t => on.has(t.id)).sort((a, b) => (statusOf(a) === "done") - (statusOf(b) === "done") || a.num - b.num);
+}
+function epicBox(t, shown, writable, filtered) {
+  const box = el("section", "epic " + flagTint(t)), top = el("div", "etop"), title = el("button", "title", t.title), p = partsOf(t), person = personOf(t);
+  box.dataset.id = t.id; title.type = "button"; title.dataset.act = "open"; title.onclick = () => openEditor(t);
+  const name = el("h2"); name.append(el("i"), title); top.append(name, el("span", "key", key(t)), flag(t));
+  // With a search or a filter, only the tickets that match, or have a sub-task that does.
+  const hits = new Set(shown.map(x => x.id)), match = filtered ? kids(t).filter(x => hits.has(x.id) || kids(x).some(y => hits.has(y.id))) : [];
+  const list = inTurn(match.length ? match : kids(t)), open = epicOpen.has(t.id);
+  const facts = el("div", "efacts"), line = el("span", "hint", (statusOf(t) === "done" ? "Finished, " : "") + (p.n ? `${p.done} of ${partWord(t, p.n)} done` : statusOf(t) === "done" ? "no tickets" : "No tickets yet"));
+  facts.append(line);
+  if (dueText(t)) facts.append(dueLine(t));
+  if (nameOf(t)) { const who = el("span", "person"); if (person) who.append(avatar(person)); who.append(el("span", null, nameOf(t))); facts.append(who); }
+  const bar = el("div", "bar"), fill = el("span"); fill.style.width = (p.n ? p.done / p.n * 100 : 0) + "%"; bar.append(fill);   // the words above say the same
+  const foot = el("div", "row"), more = el("button"), add = el("button", "icon", "Add a ticket");
+  more.type = add.type = "button"; more.dataset.act = "more"; more.setAttribute("aria-expanded", open); more.hidden = !list.length;
+  more.textContent = open ? "Hide tickets" : match.length && match.length < kids(t).length ? `Show ${plural(match.length, "matching ticket")}` : `Show ${plural(list.length, "ticket")}`;
+  more.append(el("span", "sr", " in " + t.title));
+  more.onclick = () => { if (open) epicOpen.delete(t.id); else epicOpen.add(t.id); render(); };
+  add.dataset.act = "add"; add.disabled = !writable; add.append(el("span", "sr", " to " + t.title)); add.onclick = () => openEditor(null, placeAt("").id, "", { under: t.id });
+  foot.append(more, add); box.append(top, facts, bar);
+  if (open && list.length) { const ul = el("ul", "plist"); ul.append(...list.map(x => partRow(x, () => openEditor(x))), ...tuckedRow(t)); box.append(ul); }
+  box.append(foot);
+  return box;
+}
+// Unfinished first, in the order of the columns.
+function inTurn(list) {
+  const order = places().map(p => p.id); order.push(order.shift());   // the backlog last
+  const at = t => (statusOf(t) === "done" ? 100 : 0) + order.indexOf(placeOf(t));
+  return [...list].sort((a, b) => at(a) - at(b) || byPriority(a, b));
+}
+function partRow(t, go) {
+  const li = el("li", flagTint(placeAt(placeOf(t)))), open = el("button", "title", t.title), person = personOf(t);
+  li.dataset.id = t.id; open.type = "button"; open.dataset.act = "open"; open.onclick = go; li.classList.toggle("finished", statusOf(t) === "done");
+  li.append(el("i"), el("span", "key", key(t)), open);
+  if (partsOf(t).n) li.append(partsClip(t));
+  li.append(el("span", "where", placeAt(placeOf(t)).name));
+  if (person) { const face = avatar(person); face.title = person.name; li.append(face); }
+  if (nameOf(t)) li.append(el("span", "sr", "for " + nameOf(t)));
+  return li;
+}
+const tuckedRow = t => tucked.get(t.id) ? [el("li", "hint", `${plural(tucked.get(t.id), "archived " + (t.epic ? "ticket" : "sub-task"))}`)] : [];
+
+// What a ticket belongs to. People pick its epic, and a sub-task says which ticket it's
+// part of instead. One that's archived isn't on the page, so its name is fetched.
+async function showAbove(t, under) {
+  const at = t ? t.parent_id || "" : under, known = byId.get(at);
+  const paint = up => {
+    const sub = !!up && !up.epic;
+    $("tpart-row").hidden = !sub; $("tepic-row").hidden = making || sub || (!up && !at && !tickets.some(x => x.epic));
+    if (sub) { $("tpart").textContent = `${key(up)} ${up.title}`; $("tpart").disabled = !byId.has(up.id); $("tpart").onclick = () => goTicket(up); }
+    const list = tickets.filter(x => x.epic && (statusOf(x) !== "done" || x.id === at));
+    $("tepic").replaceChildren(new Option("None", ""), ...(at && !known ? [new Option(up ? up.title + (up.epic ? " (archived)" : "") : "…", at)] : sub ? [new Option("", at)] : []), ...list.map(x => new Option(x.title, x.id)));
+    $("tepic").value = at;
+  };
+  paint(known);
+  if (!at || known) return;
+  const { data } = await sb.from("tickets").select("id,num,title,epic").eq("id", at);
+  if (data && data[0] && onTicket(t.id) && $("tepic").value === at) paint(data[0]);
+}
+// Opens another ticket in the same window, unless something here would be lost.
+function goTicket(t) {
+  if (saving) return;
+  if (unsaved()) { say($("tmsg"), "Save or cancel your changes before opening another ticket.", true); return paintTicket(); }
+  $("dlg").close(); openEditor(byId.get(t.id) || t);
+}
+// The box in the ticket window: an epic's tickets, or a ticket's sub-tasks.
+let partsMoved = false, partAdding = null;
+$("dlg").addEventListener("close", () => { if (partsMoved && board) render(); partsMoved = false; });
+function paintParts() {
+  const t = byId.get(editing); if (!t) return $("plist").replaceChildren();
+  const p = partsOf(t), word = t.epic ? "ticket" : "sub-task";
+  $("parts-title").textContent = t.epic ? "Tickets" : "Sub-tasks"; $("popen").textContent = `Add a ${word}`;
+  $("pcount").textContent = p.n ? `${p.done} of ${p.n} done` : "";
+  $("ptext").placeholder = `A new ${word}, or one like TKT-012`; $("ptext-name").textContent = `Add a ${word}: its title, or the number of a ticket that's already here`;
+  $("plist").replaceChildren(...inTurn(kids(t)).map(x => partRow(x, () => goTicket(x))), ...tuckedRow(t));
+}
+// The tickets that could go under this one: any an epic doesn't have yet, or for a ticket,
+// those that aren't a sub-task and don't have any.
+const canAdd = (up, t) => t.id !== up.id && !t.epic && t.parent_id !== up.id && !isSub(t) && (up.epic || !partsOf(t).n);
+function showAddPart(open) {
+  $("partform").hidden = !open; $("popen").hidden = open || !canWrite();
+  const up = byId.get(editing);
+  $("plinks").replaceChildren(...(open && up ? tickets.filter(t => canAdd(up, t) && statusOf(t) !== "done").slice(-500).map(t => new Option("", `${key(t)} ${t.title}`)) : []));
+}
+// Returns whether it worked. If not, the words stay in the box.
+function addPart() {
+  const text = $("ptext").value.replace(/\s+/g, " ").trim(), up = byId.get(editing), boardId = board && board.id;
+  if (partAdding) return partAdding;
+  if (!text || !up) return Promise.resolve(false);
+  const num = /^tkt-?\s?0*(\d+)\b/i.exec(text), was = num && tickets.find(t => t.num === Number(num[1]));
+  if (num && !(was && canAdd(up, was))) {
+    say($("partmsg"), !was ? `${num[0].toUpperCase()} isn't on this board, or it's archived.` : was.parent_id === up.id ? `${key(was)} is already here.` : was.id === up.id ? "A ticket can't be part of itself."
+      : was.epic ? `${key(was)} is an epic, so it can't be part of anything.` : isSub(was) ? `${key(was)} is already a sub-task of ${key(byId.get(was.parent_id))}.` : `${key(was)} has sub-tasks of its own, so it can't be one.`, true);
+    return Promise.resolve(false);
+  }
+  say($("partmsg"), ""); $("padd").disabled = true;
+  const into = !up.epic && statusOf(up) === "backlog" ? BACKLOG : bestFor(places(), "todo");
+  partAdding = (async () => {
+    let row = null;
+    const err = await attempt(was ? was.id : "new", async () => {
+      if (was) { const { data, error } = await sb.from("tickets").update({ parent_id: up.id }).eq("id", was.id).select("id"); if (error) throw error; if (!data.length) throw { code: "P0001", message: "That ticket isn't on this board any more." }; }
+      else { const { data, error } = await sb.from("tickets").insert({ board_id: boardId, title: text.slice(0, 140), priority: "Medium", parent_id: up.id, ...goingTo(into) }).select().single(); if (error) throw error; row = data; }
+    });
+    $("padd").disabled = false;
+    if (err) { if (onTicket(up.id)) say($("partmsg"), whyNot(err), true); else note(whyNot(err), { bad: true }); return false; }
+    if (!board || board.id !== boardId) return true;
+    if (was) was.parent_id = up.id; else if (!tickets.some(t => t.id === row.id)) tickets.push(row);
+    if (row) tellSlack();
+    countKin(); partsMoved = true;
+    if (!onTicket(up.id)) { render(); return true; }
+    if ($("ptext").value.replace(/\s+/g, " ").trim() === text) $("ptext").value = "";
+    $("parts").hidden = false; paintParts(); showAddPart(!$("partform").hidden); paintTicket();
+    return true;
+  })().finally(() => { partAdding = null; });
+  return partAdding;
+}
+$("popen").onclick = () => { showAddPart(true); $("ptext").focus(); };
+$("part-add").onclick = () => { $("ticket-menu").hidePopover(); $("parts").hidden = false; $("popen").onclick(); };
+$("partform").onsubmit = e => { e.preventDefault(); $("ptext").focus(); addPart(); };
+$("partform").addEventListener("focusout", e => {
+  if (document.hasFocus() && !$("partform").contains(e.relatedTarget) && !$("ptext").value.trim() && !partAdding) showAddPart(false);
+});
+$("partform").onkeydown = e => {
+  if (e.key !== "Escape" || e.isComposing || $("ptext").value.trim()) return;
+  e.preventDefault(); e.stopPropagation(); showAddPart(false); $("popen").focus();
+};
+// A sub-task becomes an ordinary ticket, in the same epic.
+$("part-off").onclick = async () => {
+  const t = byId.get(editing), epic = t && epicOf(t), to = epic ? epic.id : null;
+  $("ticket-menu").hidePopover();
+  if (!isSub(t)) return;
+  const up = byId.get(t.parent_id);
+  const err = await attempt(t.id, async () => { const { error } = await sb.from("tickets").update({ parent_id: to }).eq("id", t.id); if (error) throw error; });
+  if (err) { if (onTicket(t.id)) { say($("tmsg"), whyNot(err), true); paintTicket(); } else note(whyNot(err), { bad: true }); return; }
+  t.parent_id = to; countKin(); partsMoved = true;
+  if (!onTicket(t.id)) return render();
+  const was = JSON.parse(opened); showAbove(t); was[7] = $("tepic").value; opened = JSON.stringify(was);   // the rest of the form may have changes waiting
+  note(`${key(t)} isn't part of ${key(up)} any more.`); paintTicket();
+};
+
 // -------------------------------------------------------------- attachments
 // A row is added first, so the database can check the limits. The file then goes
 // to private storage, and the row is marked ready for the team to see.
@@ -3501,7 +3766,7 @@ async function refresh() {
   if (b) {
     const found = boards.find(x => x.id === b.id);
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
-    board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; columnOrder = news.order; setLabels(news.labels);
+    board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; columnOrder = news.order; setLabels(news.labels); countTucked();
     if (before !== JSON.stringify([boards, tickets, labels, columns, columnOrder])) { paintBoardName(); render(); }
   } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
   else if (onFind) await find(true);
@@ -3600,7 +3865,7 @@ function listLabels() {
   $("llist").hidden = !labels.length;
   $("ladd").disabled = labels.length >= 20;
 }
-COLOURS.forEach(c => $("lcolour").add(new Option(colourName(c), c)));
+COLOURS.forEach(c => { $("lcolour").add(new Option(colourName(c), c)); $("tcolour").add(new Option(colourName(c), c)); });
 $("lform").onsubmit = async e => {
   e.preventDefault();
   const name = $("lname").value.replace(/\s+/g, " ").trim();
@@ -3721,7 +3986,7 @@ $("export").onclick = async () => {
     name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
-      number: key(k), title: k.title, description: k.description, status: k.status, column: (o.find(m => m.id === k.column_id) || BACKLOG).name,
+      number: key(k), ...(k.epic && { epic: true }), part_of: k.parent_id && t.some(m => m.id === k.parent_id) ? key(t.find(m => m.id === k.parent_id)) : null, title: k.title, description: k.description, status: k.status, column: k.epic ? null : (o.find(m => m.id === k.column_id) || BACKLOG).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),

@@ -6,8 +6,8 @@ Facts, correct on 1 January 2027:
 
 - Price: free. There are no paid plans or adverts, and donations are optional.
 - Limits for each team: 20 people, 50 boards, 5,000 tickets and 100 MB for files, with files up to 10 MB each.
-- Features: boards with your own columns, a backlog and a calendar for each board, checklists, labels, priorities, due dates, comments with mentions, files, private boards, search across every board, email reminders and Slack updates.
-- Imports: boards from Trello (JSON) and work from Jira (CSV), up to 2,000 at a time, with comments. Attached files aren't copied: each ticket lists them as links, which need a Trello or Jira login to open.
+- Features: boards with your own columns, a backlog and a calendar for each board, epics that group tickets and show how many are done, sub-tasks, checklists, labels, priorities, due dates, comments with mentions, files, private boards, search across every board, email reminders and Slack updates.
+- Imports: boards from Trello (JSON) and work from Jira (CSV), up to 2,000 at a time, with comments. Jira's epics, tickets and sub-tasks stay linked. Attached files aren't copied: each ticket lists them as links, which need a Trello or Jira login to open.
 - What it doesn't have: phone apps, offline use, automation, add-ons other than Slack, public boards, sprints, timelines or reports.
 - It works in a phone's browser and can be added to the home screen.
 - Kanbarn isn't connected with Atlassian, which owns Trello and Jira.

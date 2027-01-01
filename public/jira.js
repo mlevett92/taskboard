@@ -100,6 +100,24 @@ const plain = text => text.replace(/\r\n?/g, "\n")
   .replace(/!([^!|\s][^!|\n]*\.(?:png|jpe?g|gif|webp|svg))(?:\|[^!\n]*)?!/gi, "(picture: $1)")
   .replace(/\n{3,}/g, "\n\n").trim();
 
+// Works out what each ticket belongs to, from the parent's key or ID. Kanbarn has three levels, an
+// epic, its tickets and their sub-tasks, so `epic` is set on the top one and `under` is the key of
+// the one above. Jira can have levels above epics too: those, and parents that aren't in the
+// file, are only named in the description (`parent`). `apart` marks the tickets that's true of.
+function family(tickets) {
+  const known = new Map(tickets.flatMap(t => [t.ref && [t.ref, t], t.key && [t.key, t]].filter(Boolean)));
+  tickets.forEach(t => { const up = t.above.map(a => known.get(a.toUpperCase())).find(Boolean); t.up = up && up !== t && up.key && t.key ? up : null; });
+  // Epics can be given another name in Jira, so whatever is two levels above something is one too.
+  const top = new Set(tickets.filter(t => t.up && t.up.up && !t.up.epic).map(t => t.up.up)); top.forEach(t => { t.epic = true; });
+  tickets.forEach(t => {
+    const up = t.up, fits = up && !t.epic && (up.epic || !up.up || up.up.epic);
+    t.under = fits ? up.key : "";
+    if (up) t.parent = up.title; else if (!t.parent) t.parent = t.above[0] || "";
+    t.apart = !fits && !!t.parent;
+  });
+  tickets.forEach(t => { delete t.up; delete t.above; delete t.ref; });
+}
+
 // Returns { tickets, projects, skipped, badDates, missed }, or { problem } in words for people.
 function read(text) {
   const [head, ...rows] = split(text);
@@ -135,6 +153,8 @@ function read(text) {
     missed += told.length - comments.length;
     tickets.push({
       key, comments, files: all(r, "attachment", "attachments").map(attached), title, description: plain(named(one(r, "description"), names)), parent: squash(one(r, "parent summary")),
+      epic: /^epic$/i.test(one(r, "issue type", "work type", "work item type", "type")), ref: one(r, "issue id", "work item id").toUpperCase(),
+      above: all(r, "parent key", "parent id", "parent", "epic link", "custom field (epic link)", "custom field (parent link)"),
       status, column: column(status, one(r, "status category")), priority: priority(one(r, "priority")),
       person: squash(one(r, "assignee")).replace(/^unassigned$/i, "").slice(0, 60), due: when,
       sprint: heads.includes("sprint") ? !!one(r, "sprint") : null,
@@ -142,6 +162,7 @@ function read(text) {
     });
   });
   if (!tickets.length) return { problem: "There are no tickets in that file." };
+  family(tickets);
   // Oldest first, so they're numbered here in the order they were made.
   const part = t => { const m = /^(.+)-(\d+)$/.exec(t.key); return m ? [m[1], Number(m[2])] : ["", 0]; };
   tickets.sort((a, b) => { const [p, n] = part(a), [q, k] = part(b); return p < q ? -1 : p > q ? 1 : n - k; });

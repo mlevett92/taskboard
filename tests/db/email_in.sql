@@ -50,7 +50,7 @@ set role anon; select pg_temp.t('settings: not for anyone logged out', pg_temp.s
 -- the team only
 set role service_role;
 select pg_temp.mail(pg_temp.key('Work'),' A@X.com ',true,E'  Paint\n the  hall ',E'In white\r\n\r\nplease\n') \g /dev/null
-select pg_temp.t('team: an email becomes a ticket, added by its sender', (select t.title='Paint the hall' and t.description=E'In white\n\nplease' and t.status='todo' and t.column_id is not null and t.num=1 and t.created_by=pg_temp.id(1) and t.assignee_id is null from pg_temp.tk('Paint the hall') t));
+select pg_temp.t('team: an email becomes a ticket, added by its sender', (select t.title='Paint the hall' and t.description=E'In white\n\nplease' and t.status='todo' and t.column_id is not null and t.num=1 and t.created_by=pg_temp.id(1) and t.assignee_id is null and t.emailed_by='Ann' from pg_temp.tk('Paint the hall') t));
 select pg_temp.mail(pg_temp.key('Work'),'b@x.com',true,'From Bo') \g /dev/null
 select pg_temp.t('team: a member can too, whatever capitals their login has', (select t.created_by=pg_temp.id(2) from pg_temp.tk('From Bo') t));
 select pg_temp.t('team: refused if the address isn''t proved', pg_temp.mail(pg_temp.key('Work'),'a@x.com',false,'Forged')->>'refused' like '%people in its team%' and pg_temp.tk('Forged') is null and pg_temp.why('Work') like '%sure who sent it%');
@@ -66,20 +66,22 @@ set role authenticated; select pg_temp.as_(2), set_board_email(pg_temp.board('Wo
 select set_board_email(pg_temp.board('Mine'),true,true), set_config('request.jwt.claim.sub','',false) \g /dev/null
 set role service_role;
 select pg_temp.mail(pg_temp.key('Work'),'sam@shop.com',true,'Broken sink','It drips') \g /dev/null
-select pg_temp.t('anyone: a stranger''s email becomes a ticket that says who sent it', (select t.created_by is null and t.description=E'It drips\n\nEmailed by Sam Jones (sam@shop.com)' and t.status='todo' from pg_temp.tk('Broken sink') t));
+select pg_temp.t('anyone: a stranger''s email becomes a ticket that says who sent it', (select t.created_by is null and t.description='It drips' and t.emailed_by='Sam Jones (sam@shop.com)' and t.status='todo' from pg_temp.tk('Broken sink') t));
 select pg_temp.t('anyone: Slack hears about it, with their name', pg_temp.num($$select count(*) from slack_messages where kind='new' and actor_name='Sam Jones' and actor_id is null$$)=1);
 select pg_temp.mail(pg_temp.key('Work'),'a@x.com',false,'Not really Ann') \g /dev/null
-select pg_temp.t('anyone: someone pretending to be in the team is never shown as them', (select t.created_by is null and t.description like '%(a@x.com, not verified)' from pg_temp.tk('Not really Ann') t));
+select pg_temp.t('anyone: someone pretending to be in the team is never shown as them', (select t.created_by is null and t.emailed_by='Sam Jones (a@x.com, not verified)' from pg_temp.tk('Not really Ann') t));
 select pg_temp.mail(pg_temp.key('Work'),'a@x.com',true,'Really Ann') \g /dev/null
-select pg_temp.t('anyone: the team still add tickets as themselves', (select t.created_by=pg_temp.id(1) and t.description='Hello' from pg_temp.tk('Really Ann') t));
+select pg_temp.t('anyone: the team still add tickets as themselves', (select t.created_by=pg_temp.id(1) and t.emailed_by='Ann' from pg_temp.tk('Really Ann') t));
 select pg_temp.mail(pg_temp.key('Mine'),'sam@shop.com',true,'To Bo') \g /dev/null
 select pg_temp.t('anyone: works for a private board, and Slack isn''t told', pg_temp.num($$select count(*) from tickets where title='To Bo'$$)=1 and pg_temp.num($$select count(*) from slack_messages m join tickets t on t.id=any(m.tickets) where t.title='To Bo'$$)=0);
 select pg_temp.mail(pg_temp.key('Work'),'',false,'','',called=>'') \g /dev/null
-select pg_temp.t('an email with nothing in it is still a ticket', (select t.description='Emailed by Someone (no address)' from pg_temp.tk('Email with no subject') t));
+select pg_temp.t('an email with nothing in it is still a ticket', (select t.description='' and t.emailed_by='Someone (no address)' from pg_temp.tk('Email with no subject') t));
 select pg_temp.mail(pg_temp.key('Work'),'long@shop.com',true,repeat('s',300),repeat('w',9000),files=>'[{"name":"a.txt","size":5}]') \g /dev/null
-select pg_temp.t('long emails are cut short and keep who sent them', (select char_length(t.title)=140 and char_length(t.description)<=3500 and t.description like '%w…%Emailed by Sam Jones (long@shop.com)' from pg_temp.tk(repeat('s',139)||'…') t));
+select pg_temp.t('long emails are cut short', (select char_length(t.title)=140 and char_length(t.description)<=3500 and t.description like '%w…' from pg_temp.tk(repeat('s',139)||'…') t));
 set role authenticated; select pg_temp.as_(1) \g /dev/null
 select pg_temp.t('refusals: the team sees why, and when', (select (x->>'refused_at') is not null from board_email(pg_temp.board('Work')) x));
+select pg_temp.t('who sent it: nobody can change it, or make it up', pg_temp.says($$update tickets set emailed_by='x'$$,'permission denied') and pg_temp.says($$insert into tickets(board_id,title,emailed_by) select id,'x','y' from boards limit 1$$,'permission denied'));
+select pg_temp.t('who sent it: search finds them by name or address', (select count(*)=1 from search_tickets('jones sink')) and (select count(*)=1 from search_tickets('sam@shop.com drips')));
 select pg_temp.t('nobody logged in can use the way in for strangers', pg_temp.says($q$do $x$ begin perform set_config('kanbarn.emailed_to',(select id from boards where name='Work')::text,true); perform set_config('request.jwt.claim.sub','33333333-3333-3333-3333-333333333333',true); insert into tickets(board_id,title) values (current_setting('kanbarn.emailed_to')::uuid,'x'); end $x$ $q$,'Board not found'));
 select set_config('request.jwt.claim.sub','',false) \g /dev/null
 set role service_role;
@@ -91,7 +93,7 @@ select pg_temp.t('files: hidden until they''ve arrived', pg_temp.num($$select co
 insert into storage.objects(bucket_id,name,metadata) select 'attachments', current_setting('x.out')::jsonb#>>'{files,0,path}', '{"size":6}';
 select finish_email_files((current_setting('x.out')::jsonb->>'ticket')::uuid, array['big.zip','b/ad','c.pdf']) \g /dev/null
 select pg_temp.t('files: shown once stored, with the real size and who sent it', pg_temp.num($$select count(*) from ticket_attachments a join tickets t on t.id=a.ticket_id where t.title='With files' and a.ready and a.size=6 and a.name='a.png' and a.uploaded_by is null and a.uploader_name='Sam Jones'$$)=1);
-select pg_temp.t('files: the description lists the rest', (select t.description=E'Hello\n\nEmailed by Sam Jones (sam@shop.com)\n\nFiles that couldn''t be added: big.zip, b/ad, c.pdf' from pg_temp.tk('With files') t));
+select pg_temp.t('files: the description lists the rest', (select t.description=E'Hello\n\nFiles that couldn''t be added: big.zip, b/ad, c.pdf' from pg_temp.tk('With files') t));
 select set_config('x.out', pg_temp.mail(pg_temp.key('Mine'),'b@x.com',true,'Private file',files=>'[{"name":"a.png","size":5}]')::text, false) \g /dev/null
 reset role; select pg_temp.t('files: those on a private board stay private', (select count(*)=1 from private_files where user_id=pg_temp.id(2) and path=current_setting('x.out')::jsonb#>>'{files,0,path}'));
 set role service_role;

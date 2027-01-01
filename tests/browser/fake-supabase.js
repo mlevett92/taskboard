@@ -134,7 +134,7 @@
       const coded = (t, [w], i) => { const c = (S.boards.find(b => b.id === t.board_id).code || "").toLowerCase(); return w.startsWith(c) && (w.slice(c.length).replace(/^[-0]+/, "") === String(t.num) || (w === c && (asked[i + 1] || [])[1] === t.num)); };
       S.fill();
       const hit = !asked.length || !inTeam() ? [] : S.tickets.filter(t => seenId(t.board_id)).filter(t => {
-        const said = [t.title, t.description, (S.members.find(m => m.user_id === t.assignee_id) || { name: t.assignee }).name, ...S.labels.filter(l => (t.label_ids || []).includes(l.id)).map(l => l.name)].join("\n").toLowerCase();
+        const said = [t.title, t.description, t.emailed_by, (S.members.find(m => m.user_id === t.assignee_id) || { name: t.assignee }).name, ...S.labels.filter(l => (t.label_ids || []).includes(l.id)).map(l => l.name)].join("\n").toLowerCase();
         return asked.every((a, i) => a[1] === t.num || coded(t, a, i) || said.includes(a[0]));
       });
       const rank = t => [asked.some((x, i) => x[1] === t.num || coded(t, x, i)), asked.every(x => t.title.toLowerCase().includes(x[0])), t.status !== "done", !t.archived].map(x => x ? 0 : 1).join("");

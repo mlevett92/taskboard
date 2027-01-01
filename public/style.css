@@ -882,10 +882,11 @@ legend{padding:0;margin-bottom:5px}
 .labels .clip{margin:0 4px 0 0}
 .clip.parts{--icon:url("parts.svg")}
 /* Epics and sub-tasks. An epic's name on a card is like a label, with a picture for the dot */
-.partof{margin:0;font-size:13px;line-height:20px;color:var(--muted);overflow-wrap:anywhere}
+.partof,.mailed{margin:0;font-size:13px;line-height:20px;color:var(--muted);overflow-wrap:anywhere}
 .partof b{font-weight:600;color:var(--fg)}
-.partof::before{content:"";display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("parts.svg") center/contain no-repeat;-webkit-mask:url("parts.svg") center/contain no-repeat}
-.card .partof{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mailed::before{--icon:url("mail.svg")}
+.partof::before,.mailed::before{content:"";display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:var(--icon,url("parts.svg")) center/contain no-repeat;-webkit-mask:var(--icon,url("parts.svg")) center/contain no-repeat}
+.card :is(.partof,.mailed){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tpart{text-align:left;min-height:0;font-size:inherit}
 .label.in-epic i{width:13px!important;height:13px!important;border-radius:0;mask:url("epic.svg") center/contain no-repeat;-webkit-mask:url("epic.svg") center/contain no-repeat}
 .ename{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}

@@ -142,6 +142,7 @@ create table public.tickets (
   moved_at    timestamptz not null default now(),  -- when it last changed column. Cards that stay put fade
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
+  emailed_by  text check (char_length(emailed_by) <= 400),  -- who sent it, if it came by email. Only email_ticket() sets it
   unique (board_id, num),
   constraint tickets_assignee_id_fkey foreign key (team_id, assignee_id) references public.team_members (team_id, user_id)
 );
@@ -1532,7 +1533,8 @@ end $$;
 -- Turns an email into a ticket, for the email-in function. `verified` is whether the address
 -- it says it's from was proved (DMARC): without that it never counts as someone in the team.
 -- Someone who can edit the board adds the ticket as themselves. Anyone else needs the board's
--- `anyone` switch, and the ticket says who it's from. `files` is a list of { name, size }.
+-- `anyone` switch. Either way `emailed_by` says who sent it, apart from the description, which
+-- people can edit. `files` is a list of { name, size }.
 -- Returns { refused }, { again } for an email that's been here before, or the ticket and where
 -- to put its files: each has a place, `n`, in the list it was given.
 create function public.email_ticket(to_key text, sender text, sender_name text, verified boolean, subject text, words text, message text, files jsonb) returns jsonb
@@ -1542,7 +1544,7 @@ declare
   addr text := left(lower(trim(coalesce(sender, ''))), 254); day timestamptz := now() - interval '24 hours'; most int;
   who text := trim(regexp_replace(coalesce(sender_name, ''), '[[:space:][:cntrl:]\u202a-\u202e\u2066-\u2069]+', ' ', 'g'));
   title text := trim(regexp_replace(coalesce(subject, ''), '[[:space:][:cntrl:]]+', ' ', 'g'));
-  body text := trim(regexp_replace(coalesce(words, ''), E'\r\n?', E'\n', 'g'), E' \t\n'); tail text := '';
+  body text := trim(regexp_replace(coalesce(words, ''), E'\r\n?', E'\n', 'g'), E' \t\n'); sent_by text;
 begin
   select * into box from board_emails where key = to_key and is_on;
   if not found then return jsonb_build_object('refused', 'There''s no board at this address.'); end if;
@@ -1569,7 +1571,9 @@ begin
     perform act_as(null, null);
     who := left(coalesce(nullif(who, ''), nullif(addr, ''), 'Someone'), 60);
     perform set_config('kanbarn.emailed_to', home.id::text, true), set_config('kanbarn.emailed_by', who, true);
-    tail := E'\n\nEmailed by ' || who || case when addr = '' then ' (no address)' when verified then ' (' || addr || ')' else ' (' || addr || ', not verified)' end;
+    sent_by := who || case when addr = '' then ' (no address)' when verified then ' (' || addr || ')' else ' (' || addr || ', not verified)' end;
+  else
+    select m.name into sent_by from team_members m where m.user_id = person and m.team_id = home.team_id;
   end if;
   if exists (select 1 from banned_people b join auth.users u on u.id = b.user_id where lower(u.email) = addr) then
     said := 'This board can''t take emails from you.'; why := 'Its sender is banned from Kanbarn.';
@@ -1582,11 +1586,11 @@ begin
 
   if said is null then
     -- Files that can't be added are listed at the end, so leave room for that.
-    most := 4000 - char_length(tail) - case when jsonb_array_length(files) > 0 then 500 else 0 end;
+    most := 4000 - case when jsonb_array_length(files) > 0 then 500 else 0 end;
     if char_length(body) > most then body := left(body, most - 1) || '…'; end if;
     begin
-      insert into tickets (board_id, title, description)
-        values (home.id, case when title = '' then 'Email with no subject' when char_length(title) > 140 then left(title, 139) || '…' else title end, trim(body || tail, E'\n')) returning * into made;
+      insert into tickets (board_id, emailed_by, title, description)
+        values (home.id, sent_by, case when title = '' then 'Email with no subject' when char_length(title) > 140 then left(title, 139) || '…' else title end, body) returning * into made;
     exception when raise_exception then
       why := sqlerrm; said := case when person is null then 'This board can''t take any more tickets at the moment.' else sqlerrm end;
     end;
@@ -2335,7 +2339,7 @@ $$;
 
 -- Finds tickets on every board the person can open, for the search page. It runs as them, so
 -- row level security leaves out boards in the bin and other people's private ones. A ticket
--- needs every word somewhere in its title, description, person or labels, or a word that's
+-- needs every word somewhere in its title, description, person, labels or who emailed it, or a word that's
 -- its number (14, #14, or with its board's code: BP-14, BP14 or BP 14). TKT-014 finds that number
 -- on any board, as every ticket was written like that before boards had codes. Gives the best
 -- 100, and how many there are.
@@ -2355,7 +2359,7 @@ language sql stable security invoker set search_path = public as $$
       from tickets t join boards b on b.id = t.board_id
       left join team_members m on m.team_id = t.team_id and m.user_id = t.assignee_id
       cross join lateral (
-        select lower(b.code) as code, lower(concat_ws(E'\n', t.title, t.description, coalesce(m.name, t.assignee),
+        select lower(b.code) as code, lower(concat_ws(E'\n', t.title, t.description, t.emailed_by, coalesce(m.name, t.assignee),
           (select string_agg(l.name, E'\n') from labels l where l.id = any (t.label_ids)))) as said
       ) x
      where exists (select 1 from asked)

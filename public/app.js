@@ -2360,6 +2360,7 @@ function openBoardDialog(m, who = "team") {
   $("bdel").hidden = m === "new" || board.can_delete === false; $("bdel").textContent = "Delete board";
   $("bsave").disabled = m === "new" ? !canAddBoard() : !canWrite();
   $("bcolumns").hidden = $("blabels").hidden = m !== "edit" || !canWrite();
+  $("bemail").hidden = $("blabels").hidden || !CFG.TICKETS_EMAIL;
   $("bdlg").showModal();
 }
 $("new-board").onclick = $("first-board").onclick = $("add-shared").onclick = () => openBoardDialog("new");
@@ -3167,7 +3168,7 @@ async function loadHistory() {
   say($("hmsg"), "");
   const nameFor = (who, kept) => (members.find(m => m.user_id === who) || { name: kept || "Someone" }).name;
   const line = (who, did, at) => { const li = el("li"), when = el("span", "hint", ago(at)); when.title = new Date(at).toLocaleString("en-GB"); li.append(el("b", "", who), ` ${did} `, when); return li; };
-  $("hlist").replaceChildren(...data.reverse().map(h => line(nameFor(h.actor_id, h.actor_name), whatHappened(h), h.created_at)), line(nameFor(t.created_by), "added it", t.created_at));
+  $("hlist").replaceChildren(...data.reverse().map(h => line(nameFor(h.actor_id, h.actor_name), whatHappened(h), h.created_at)), line(nameFor(t.created_by, !t.created_by && (/^Emailed by (.+) \(.*\)$/m.exec(t.description) || [])[1]), "added it", t.created_at));
 }
 $("history").addEventListener("toggle", loadHistory);
 
@@ -4225,6 +4226,53 @@ $("ldlg").addEventListener("close", () => { if ($("dlg").open) showTicketLabels(
 $("labels-edit").onclick = openLabels;
 $("bcolumns").onclick = () => { $("bdlg").close(); openColumns(); };
 $("blabels").onclick = () => { $("bdlg").close(); openLabels(); };
+
+// ---------------------------------------------------------- tickets by email
+// Each change is saved as it's made. The database makes the address, and only says it to
+// people who can change the board.
+let mailbox = null, mailFor = "";
+const mailAddress = () => CFG.TICKETS_EMAIL.replace("@", `+${(board.code || "TKT").toLowerCase()}-${mailbox.key}@`);
+async function openMail() {
+  if (!board || !canWrite()) return;
+  const id = mailFor = board.id;
+  mailbox = null; paintMail(); say($("mail-msg"), "Loading…"); $("maildlg").showModal();
+  const { data, error } = await sb.rpc("board_email", { board: id });
+  if (mailFor !== id || !$("maildlg").open) return;
+  if (error) { offline(error); return say($("mail-msg"), "This couldn't be loaded. Close it and try again.", true); }
+  say($("mail-msg"), ""); mailbox = data; paintMail(); $("mail-on").focus();
+}
+function paintMail() {
+  const m = mailbox || {};
+  $("mail-on").disabled = !mailbox; $("mail-on").checked = !!m.on; $("mail-more").hidden = !m.on;
+  twoStep($("mail-new"), "Confirm: stop the old address working", () => saveMail({ fresh: true }, "This board has a new address. The old one has stopped working."));
+  $("mail-new").textContent = "Get a new address";
+  if (!m.on || !board) return;
+  $("mail-addr").value = mailAddress(); $("mail-any").checked = m.anyone;
+  const team = board.private ? "Only you can send to it" : `Only people in ${access.team_name} can send to it`;
+  $("mail-hint").textContent = m.anyone ? "Anyone who has this address can add tickets, including by mistake or as spam. Each ticket says who sent it. You can forward another address here, such as your support inbox."
+    : `${team}, from the email address they log in with. Emails forwarded automatically from another inbox need this turned on.`;
+  $("mail-no").hidden = !m.refused_at;
+  if (m.refused_at) $("mail-no").textContent = `The last email turned away was ${ago(m.refused_at)}. ${m.refused_why}`;
+}
+async function saveMail(change, done) {
+  const id = mailFor, want = { ...mailbox, ...change };
+  const err = await attempt("mail:" + id, async () => {
+    const { data, error } = await sb.rpc("set_board_email", { board: id, turn_on: want.on, let_anyone: want.anyone, fresh: !!change.fresh });
+    if (error) throw error;
+    if (mailFor === id) mailbox = data;
+  });
+  if (mailFor !== id) return;
+  paintMail(); say($("mail-msg"), err ? whyNot(err) : done, !!err);
+}
+$("bemail").onclick = () => { $("bdlg").close(); openMail(); };
+$("mail-on").onchange = () => saveMail({ on: $("mail-on").checked }, $("mail-on").checked ? "Saved. Emails to this address now become tickets." : "Saved. Emails to this board are now turned away.");
+$("mail-any").onchange = () => saveMail({ anyone: $("mail-any").checked }, $("mail-any").checked ? "Saved. Anyone can now send to it." : "Saved. Only the team can send to it.");
+$("mail-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(mailAddress()); say($("mail-msg"), "Copied."); }
+  catch (_) { $("mail-addr").select(); say($("mail-msg"), "Your browser didn't allow that. The address is selected, so you can copy it yourself.", true); }
+};
+$("mail-addr").onfocus = () => $("mail-addr").select();
+$("mail-close").onclick = () => $("maildlg").close();
 
 // ------------------------------------------------------------------ columns
 // Every column works the same way: a colour, a name, and whether tickets in it are finished.

@@ -427,6 +427,37 @@ create table public.slack_messages (
 create index slack_messages_team_idx on public.slack_messages (team_id, created_at);
 alter table public.slack_messages enable row level security;
 
+-- Boards that take tickets by email. The address is the one in public/config.js with the
+-- board's code and `key` after a plus: board+bp-3f9c…@example.com. Only `key` counts, so an
+-- address still works after the code changes. `anyone` is whether people outside the team can
+-- use it. refused_why says why the latest email was turned away, never who sent it. No
+-- policies: the website uses board_email() and set_board_email(), which check who's asking,
+-- so this needs no trigger for suspended teams.
+create table public.board_emails (
+  board_id    uuid primary key references public.boards on delete cascade,
+  team_id     uuid not null references public.teams on delete cascade,
+  key         text not null unique default left(replace(gen_random_uuid()::text, '-', ''), 12),
+  is_on       boolean not null default true,
+  anyone      boolean not null default false,
+  refused_at  timestamptz,
+  refused_why text
+);
+create index board_emails_team_idx on public.board_emails (team_id);
+alter table public.board_emails enable row level security;
+
+-- Emails that became tickets, kept for two days for the limits, and so that one delivered
+-- twice only makes one. Not linked to boards, as deleting one must not reset the count.
+create table public.emailed_tickets (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null references public.teams on delete cascade,
+  board_id   uuid not null,
+  sender     text not null,
+  message_id text not null,
+  created_at timestamptz not null default now()
+);
+create index emailed_tickets_team_idx on public.emailed_tickets (team_id, created_at);
+alter table public.emailed_tickets enable row level security;
+
 -- ------------------------------------------------------------- site admins
 -- The people who run the website, not a team. Nobody can be added from the website:
 -- it takes a line of SQL (see README). No policies on any of these tables. The admin
@@ -526,6 +557,13 @@ $$;
 create function public.suspended() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from teams where id = my_team() and suspended_at is not null);
+$$;
+
+-- The board an email from someone outside its team is for, while email_ticket() adds it.
+-- Nobody is logged in then, so my_team() is empty. Never set for anyone who is.
+create function public.emailed_to() returns uuid
+language sql stable set search_path = public as $$
+  select case when auth.uid() is null then nullif(current_setting('kanbarn.emailed_to', true), '')::uuid end;
 $$;
 
 -- The plan a team is on right now. While payments are switched off everyone has
@@ -830,7 +868,7 @@ declare above tickets;
 begin
   if tg_op = 'INSERT' then
     update boards set ticket_counter = ticket_counter + 1
-     where id = new.board_id and team_id = my_team()
+     where id = new.board_id and (team_id = my_team() or id = emailed_to())
     returning ticket_counter, team_id into new.num, new.team_id;
     if not found then
       raise exception 'Board not found';
@@ -1305,7 +1343,10 @@ begin
   if not exists (select 1 from slack_connections c where c.team_id = team and c.url is not null and case what
       when 'assigned' then c.tell_assigned when 'comment' then c.tell_comment when 'done' then c.tell_done else c.tell_new end) then return; end if;
   select * into actor from team_members where user_id = auth.uid() and team_id = team;
-  if not found then return; end if;
+  if not found then
+    if emailed_to() is null then return; end if;
+    actor.name := current_setting('kanbarn.emailed_by');   -- someone outside the team
+  end if;
   perform 1 from teams where id = team for no key update;  -- one at a time, so the limit holds
   delete from slack_messages where team_id = team and created_at < now() - interval '2 days';
   if (select count(*) from slack_messages where team_id = team and created_at > now() - interval '24 hours') >= 200 then return; end if;
@@ -1456,6 +1497,130 @@ language sql security definer set search_path = public as $$
   delete from email_log where id = any (ids) and kind = 'due';
 $$;
 
+-- ---------------------------------------------------------- tickets by email
+-- A board's email settings, for anyone who can change the board.
+create function public.board_email(board uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare e board_emails;
+begin
+  if not exists (select 1 from boards where id = board and team_id = my_team()) or not can_edit_board(board) then raise exception 'You can''t change this board.'; end if;
+  select * into e from board_emails where board_id = board;
+  return jsonb_build_object('on', coalesce(e.is_on, false), 'anyone', coalesce(e.anyone, false), 'key', e.key, 'refused_at', e.refused_at, 'refused_why', e.refused_why);
+end $$;
+-- Changes them. `fresh` gives the board a new address, and the old one stops working. Turning
+-- it off keeps the address, so forwarding set up elsewhere works again if it's turned back on.
+create function public.set_board_email(board uuid, turn_on boolean, let_anyone boolean, fresh boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform board_email(board);   -- checks who's asking
+  insert into board_emails as e (board_id, team_id, is_on, anyone) values (board, my_team(), turn_on, let_anyone)
+    on conflict (board_id) do update set is_on = turn_on, anyone = let_anyone,
+      key = case when fresh then excluded.key else e.key end,
+      refused_at = case when fresh then null else e.refused_at end, refused_why = case when fresh then null else e.refused_why end;
+  return board_email(board);
+end $$;
+
+-- Makes the rest of this request run as this person, in this team, so that every usual rule
+-- applies to them. With no person, as nobody. Only for the server code below.
+create function public.act_as(person uuid, team uuid) returns void
+language plpgsql set search_path = public as $$
+begin
+  perform set_config('request.jwt.claim.sub', coalesce(person::text, ''), true),
+          set_config('request.headers', case when person is null then '' else jsonb_build_object('x-team', team)::text end, true);
+end $$;
+
+-- Turns an email into a ticket, for the email-in function. `verified` is whether the address
+-- it says it's from was proved (DMARC): without that it never counts as someone in the team.
+-- Someone who can edit the board adds the ticket as themselves. Anyone else needs the board's
+-- `anyone` switch, and the ticket says who it's from. `files` is a list of { name, size }.
+-- Returns { refused }, { again } for an email that's been here before, or the ticket and where
+-- to put its files: each has a place, `n`, in the list it was given.
+create function public.email_ticket(to_key text, sender text, sender_name text, verified boolean, subject text, words text, message text, files jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  box board_emails; home boards; person uuid; made tickets; why text; said text; f record; place uuid; puts jsonb := '[]'; missed text[] := '{}';
+  addr text := left(lower(trim(coalesce(sender, ''))), 254); day timestamptz := now() - interval '24 hours'; most int;
+  who text := trim(regexp_replace(coalesce(sender_name, ''), '[[:space:][:cntrl:]\u202a-\u202e\u2066-\u2069]+', ' ', 'g'));
+  title text := trim(regexp_replace(coalesce(subject, ''), '[[:space:][:cntrl:]]+', ' ', 'g'));
+  body text := trim(regexp_replace(coalesce(words, ''), E'\r\n?', E'\n', 'g'), E' \t\n'); tail text := '';
+begin
+  select * into box from board_emails where key = to_key and is_on;
+  if not found then return jsonb_build_object('refused', 'There''s no board at this address.'); end if;
+  perform 1 from teams where id = box.team_id for update;   -- one at a time, so the limits hold
+  select * into home from boards where id = box.board_id;
+  delete from emailed_tickets where created_at < now() - interval '2 days';
+  if exists (select 1 from emailed_tickets e where e.board_id = home.id and e.message_id = left(message, 300)) then return jsonb_build_object('again', true); end if;
+
+  if verified then
+    select m.user_id into person from team_members m join auth.users u on u.id = m.user_id
+     where m.team_id = home.team_id and lower(u.email) = addr and u.email_confirmed_at is not null;
+    perform act_as(person, home.team_id);
+    if person is not null and not can_edit_board(home.id) then person := null; end if;
+  end if;
+  if person is null then
+    if not box.anyone then
+      said := 'This board only takes emails from people in its team, sent from the address they log in to Kanbarn with.';
+      why := case when verified then 'It wasn''t from the login address of someone who can change this board.' else 'We couldn''t be sure who sent it.' end;
+    else
+      -- It has to be a board that can be changed at all: not in the bin, suspended or read-only.
+      perform act_as(coalesce(home.private_to, (select owner_id from teams where id = home.team_id)), home.team_id);
+      if not can_edit_board(home.id) then said := 'This board can''t take any tickets at the moment.'; why := 'Nothing could be added to this board.'; end if;
+    end if;
+    perform act_as(null, null);
+    who := left(coalesce(nullif(who, ''), nullif(addr, ''), 'Someone'), 60);
+    perform set_config('kanbarn.emailed_to', home.id::text, true), set_config('kanbarn.emailed_by', who, true);
+    tail := E'\n\nEmailed by ' || who || case when addr = '' then ' (no address)' when verified then ' (' || addr || ')' else ' (' || addr || ', not verified)' end;
+  end if;
+  if exists (select 1 from banned_people b join auth.users u on u.id = b.user_id where lower(u.email) = addr) then
+    said := 'This board can''t take emails from you.'; why := 'Its sender is banned from Kanbarn.';
+  end if;
+  if said is null and (select count(*) from emailed_tickets e where e.team_id = home.team_id and e.sender = addr and e.created_at > day) >= 50 then
+    said := 'You''ve sent this team 50 emails in a day, which is the most allowed. Please try again tomorrow.'; why := 'Its sender had already sent 50 in a day.';
+  elsif said is null and (select count(*) from emailed_tickets e where e.team_id = home.team_id and e.created_at > day) >= 200 then
+    said := 'This board can''t take any more emails today. Please try again tomorrow.'; why := 'Your team had already had 200 in a day, which is the most allowed.';
+  end if;
+
+  if said is null then
+    -- Files that can't be added are listed at the end, so leave room for that.
+    most := 4000 - char_length(tail) - case when jsonb_array_length(files) > 0 then 500 else 0 end;
+    if char_length(body) > most then body := left(body, most - 1) || '…'; end if;
+    begin
+      insert into tickets (board_id, title, description)
+        values (home.id, case when title = '' then 'Email with no subject' when char_length(title) > 140 then left(title, 139) || '…' else title end, trim(body || tail, E'\n')) returning * into made;
+    exception when raise_exception then
+      why := sqlerrm; said := case when person is null then 'This board can''t take any more tickets at the moment.' else sqlerrm end;
+    end;
+  end if;
+  if said is not null then
+    update board_emails set refused_at = now(), refused_why = why where board_id = home.id;
+    return jsonb_build_object('refused', said);
+  end if;
+  insert into emailed_tickets (team_id, board_id, sender, message_id) values (home.team_id, home.id, addr, left(message, 300));
+  for f in select x.v ->> 'name' as name, (x.v ->> 'size')::bigint as size, x.n::int - 1 as n from jsonb_array_elements(files) with ordinality x(v, n) loop
+    begin
+      if f.n >= 10 then raise exception 'Too many'; end if;
+      insert into ticket_attachments (ticket_id, name, size) values (made.id, f.name, f.size) returning id into place;
+      puts := puts || jsonb_build_object('n', f.n, 'id', place, 'path', made.team_id || '/' || place);
+    exception when raise_exception or check_violation then missed := missed || f.name;
+    end;
+  end loop;
+  return jsonb_build_object('ticket', made.id, 'team', made.team_id, 'files', puts, 'missed', to_jsonb(missed));
+end $$;
+-- Called once its files have been stored. Shows those that arrived, and lists the rest in the
+-- description, so nobody thinks an email came without any.
+create function public.finish_email_files(ticket uuid, missed text[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare line text;
+begin
+  update ticket_attachments a set ready = true, size = (o.metadata->>'size')::bigint
+    from storage.objects o
+   where a.ticket_id = ticket and not a.ready and o.bucket_id = 'attachments' and o.name = a.team_id || '/' || a.id;
+  if cardinality(missed) = 0 then return; end if;
+  line := 'Files that couldn''t be added: ' || array_to_string(missed, ', ');
+  if char_length(line) > 490 then line := left(line, 489) || '…'; end if;
+  update tickets t set description = trim(left(t.description, 4000 - 2 - char_length(line)) || E'\n\n' || line, E'\n') where t.id = ticket;
+end $$;
+
 -- --------------------------------------------------------------- attachments
 -- The space a team uses: every file really stored for it, including ones waiting
 -- to be cleared away, plus files on their way. Counting the stored files means
@@ -1481,7 +1646,7 @@ $$;
 create function public.attachments_before_insert() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
+  select team_id into new.team_id from tickets where id = new.ticket_id and (team_id = my_team() or board_id = emailed_to());
   if not found then raise exception 'Ticket not found'; end if;
   perform 1 from teams where id = new.team_id for update;  -- one at a time, so the limits hold
   delete from ticket_attachments where team_id = new.team_id and not ready and created_at < now() - interval '1 hour';
@@ -1496,6 +1661,7 @@ begin
     raise exception 'There isn''t enough room left in your team''s file storage.';
   end if;
   select user_id, name into new.uploaded_by, new.uploader_name from team_members where user_id = auth.uid() and team_id = new.team_id;
+  if emailed_to() is not null then new.uploader_name := current_setting('kanbarn.emailed_by'); end if;
   new.id := gen_random_uuid(); new.ready := false; new.created_at := now();
   insert into private_files (path, team_id, user_id)
     select new.team_id || '/' || new.id, new.team_id, b.private_to from tickets t join boards b on b.id = t.board_id
@@ -2584,7 +2750,7 @@ end $$;
 revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
   public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.private_files, public.ticket_history, public.labels, public.board_columns, public.expected_people, public.notifications, public.email_log,
   public.comment_reactions, public.ticket_followers, public.ticket_covers, public.saved_filters,
-  public.slack_connections, public.slack_codes, public.slack_messages,
+  public.slack_connections, public.slack_codes, public.slack_messages, public.board_emails, public.emailed_tickets,
   public.site_admins, public.banned_people, public.admin_log, public.error_reports, public.error_people, public.contact_messages from anon, authenticated;
 grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
 grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
@@ -2633,6 +2799,7 @@ grant execute on function public.import_tickets(uuid, jsonb), public.link_ticket
 grant execute on function public.expect_people(text[]), public.expect_at(uuid, text), public.forget_person(uuid) to authenticated;
 grant execute on function public.hidden_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid), public.share_board(uuid), public.hidden_file(text) to authenticated;
 grant execute on function public.my_slack(), public.set_slack(boolean, boolean, boolean, boolean), public.disconnect_slack() to authenticated;
+grant execute on function public.board_email(uuid), public.set_board_email(uuid, boolean, boolean, boolean) to authenticated;
 -- Each admin_ function checks for itself that the caller is an admin.
 grant execute on function public.my_admin(), public.admin_teams(text, int), public.admin_team(uuid), public.admin_suspend(uuid, boolean, text),
   public.admin_ban(uuid, boolean, text), public.admin_set_plan(uuid, text, text),
@@ -2646,6 +2813,7 @@ grant execute on function public.new_slack_code(uuid, uuid), public.use_slack_co
   public.claim_slack(uuid[]), public.retry_slack(uuid, text, uuid[], int), public.stop_slack(uuid, text, text) to service_role;  -- server code only
 grant execute on function public.claim_reminders(timestamptz), public.release_reminders(uuid[]) to service_role;  -- server code only
 grant execute on function public.save_contact(text, text, text, text) to service_role;  -- server code only
+grant execute on function public.email_ticket(text, text, text, boolean, text, text, text, jsonb), public.finish_email_files(uuid, text[]) to service_role;  -- server code only
 grant execute on function public.release_files(uuid), public.set_free_plan(uuid, uuid, text, text), public.note_admin(uuid, text, text, text) to service_role;  -- server code only
 
 -- ------------------------------------------------------------- file storage

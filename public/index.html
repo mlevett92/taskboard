@@ -698,6 +698,24 @@
   </div>
 </dialog>
 
+<!-- Turning emails into tickets -->
+<dialog id="maildlg" aria-labelledby="mail-title">
+  <div class="stack">
+    <strong id="mail-title">Tickets by email</strong>
+    <p class="hint">Send or forward an email to this board's own address, and it becomes a ticket. The subject is its title, and files are added too.</p>
+    <label class="check"><input type="checkbox" id="mail-on" disabled><span>Turn emails into tickets on this board</span></label>
+    <div id="mail-more" class="stack" hidden>
+      <label>This board's address<input id="mail-addr" readonly></label>
+      <div class="row"><button type="button" id="mail-copy">Copy address</button><button type="button" class="link" id="mail-new">Get a new address</button></div>
+      <label class="check"><input type="checkbox" id="mail-any"><span>Let anyone send to it</span></label>
+      <p id="mail-hint" class="hint"></p>
+      <p id="mail-no" class="hint" hidden></p>
+    </div>
+    <p id="mail-msg" class="msg" role="status" hidden></p>
+    <div class="row end"><button type="button" id="mail-close">Done</button></div>
+  </div>
+</dialog>
+
 <!-- A board's columns -->
 <dialog id="cdlg" aria-labelledby="coltitle">
   <div class="stack">
@@ -734,6 +752,7 @@
     </div>
     <button type="button" class="link" id="bcolumns">Edit this board's columns</button>
     <button type="button" class="link" id="blabels">Edit this board's labels</button>
+    <button type="button" class="link" id="bemail">Tickets by email</button>
     <div class="row end">
       <button type="button" id="bdel" class="danger first">Delete board</button>
       <button type="button" id="bcancel">Cancel</button>

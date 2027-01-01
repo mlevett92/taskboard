@@ -36,6 +36,7 @@
 <ul>
 <li><strong>Your account:</strong> your name, email address, password, colours you choose, picture if you add one, and whether you want emails. Passwords are stored scrambled, so we can't read them. We need this to give you an account.</li>
 <li><strong>Your team's work:</strong> boards, epics, tickets, checklists, labels, comments and reactions to them, files, who wrote, moved or is doing what, and when. If your team imports tickets from Trello or Jira, this includes the names of the people they were assigned to, the names and web addresses of their files, and comments with the names of the people who wrote them. The team's owner sees those names in the team settings, and can invite the person or remove them from the list. We need this to provide the service your team signed up for.</li>
+<li><strong>Emails sent to a board:</strong> a team can let emails become tickets. The ticket holds the subject, the words and the files. If the sender isn't in the team, it also holds their name and email address. We keep a short record of who sent each one, to limit spam and avoid adding one twice.</li>
 <li><strong>Your own lists:</strong> the tickets you follow and the filters you save. Your team can't see these.</li>
 <li><strong>Invitations:</strong> if a team's owner invites you, they give us your email address, and we use it to send the invitation.</li>
 <li><strong>Login records:</strong> the internet address and browser you log in from. These keep accounts secure.</li>
@@ -51,7 +52,7 @@
 <p>UK law asks us to have a reason for using your information. These are ours:</p>
 <ul>
 <li><strong>Contract:</strong> to run your account, show your team its work, send emails about it, such as reminders of due dates, and, if your team's owner connects Slack, post updates there.</li>
-<li><strong>Legitimate interests:</strong> to keep Kanbarn secure, stop bots and spam, fix errors, deal with misuse, send invitations and answer your messages. We use as little as we can for these.</li>
+<li><strong>Legitimate interests:</strong> to keep Kanbarn secure, stop bots and spam, turn emails sent to a board into tickets, fix errors, deal with misuse, send invitations and answer your messages. We use as little as we can for these.</li>
 <li><strong>Legal obligation:</strong> where the law says we must keep or share something.</li>
 </ul>
 <p>No decisions with a serious effect on you are made by computer alone.</p>
@@ -64,7 +65,7 @@
 <p>These companies handle information for us:</p>
 <ul>
 <li><strong>Supabase</strong> stores accounts, boards, files and messages from the contact page. Our database is in Frankfurt, Germany.</li>
-<li><strong>Cloudflare</strong> delivers the website, forwards emails sent to support, and runs Turnstile, which checks that a person and not a bot is logging in or using the contact page. Turnstile uses your internet address and details of your browser. Cloudflare also uses these to improve Turnstile, as its <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener">Turnstile privacy notice</a> explains.</li>
+<li><strong>Cloudflare</strong> delivers the website, forwards emails sent to support, receives emails sent to boards and passes them to us, and runs Turnstile, which checks that a person and not a bot is logging in or using the contact page. Turnstile uses your internet address and details of your browser. Cloudflare also uses these to improve Turnstile, as its <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener">Turnstile privacy notice</a> explains.</li>
 <li><strong>Resend</strong> sends our emails, so it handles your email address and what each email says. It also brings us messages from the contact page.</li>
 <li><strong>GitHub</strong> keeps our nightly backups of accounts, boards and messages from the contact page. We encrypt them first, and attached files aren't included, except for the small copies of pictures that Kanbarn shows on tickets and cards.</li>
 <li><strong>Google</strong> provides the inbox that support emails arrive in.</li>
@@ -83,6 +84,7 @@
 <li><strong>Backups:</strong> each one is deleted after 30 days, so something you delete can stay in them until then. We only open them to put things right after a serious problem.</li>
 <li><strong>Invitations:</strong> they stop working after 14 days. The address stays on the team's list until the owner removes it or you join.</li>
 <li><strong>Email records:</strong> ours are cleared after a few days, as new emails are sent. Resend keeps its copies for about 30 days.</li>
+<li><strong>Records of emails sent to boards:</strong> a few days, cleared as new ones arrive. The tickets they made stay until the team deletes them.</li>
 <li><strong>Slack:</strong> the private address is deleted when the owner disconnects it, or when Slack stops accepting it. Our records of updates are cleared after a few days, as new ones are sent.</li>
 <li><strong>Error reports:</strong> about 30 days after the error last happened.</li>
 <li><strong>Notes of action on accounts:</strong> for as long as we need to show what we did and why. If an account is banned, we keep its login so it can't sign up again.</li>

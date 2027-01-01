@@ -231,6 +231,13 @@
     },
     purge_board: a => { if (!owner() && !S.bin.some(b => b.id === a.board && b.private_to === me())) return no("Only the team owner can do that."); S.bin = S.bin.filter(x => x.id !== a.board); return ok(null); },
     // Slack: tests put { connected, channel, workspace, problem, settings_url, assigned... } in __fake.slack.
+    // Tickets by email: __fake.mail holds each board's settings, by its ID.
+    board_email: a => canEdit(a.board) ? ok({ on: false, anyone: false, key: null, refused_at: null, refused_why: null, ...(S.mail || {})[a.board] }) : no("You can't change this board."),
+    set_board_email: a => {
+      if (!canEdit(a.board)) return no("You can't change this board.");
+      const m = (S.mail ||= {})[a.board] ||= {}; if (!m.key || a.fresh) m.key = String(++S.n).padStart(12, "0");
+      Object.assign(m, { on: a.turn_on, anyone: a.let_anyone }, a.fresh && { refused_at: null, refused_why: null }); S.calls.push(["set_board_email", a]); return rpcs.board_email(a);
+    },
     my_slack: () => ok(!S.slack || !inTeam() ? { connected: false } : owner() ? { ...S.slack } : { connected: S.slack.connected, channel: S.slack.channel, workspace: S.slack.workspace }),
     set_slack: a => { if (!owner()) return no("Only the team owner can do that."); if (S.noSlack) return no("Slack isn't connected any more."); Object.assign(S.slack, a); S.calls.push(["set_slack", a]); return ok(null); },
     disconnect_slack: () => { if (!owner()) return no("Only the team owner can do that."); S.slack = null; return ok(null); },

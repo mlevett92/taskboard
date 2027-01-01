@@ -43,6 +43,7 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    - `023_mentions.sql` lets people mention a team-mate with `@` in a comment, which emails them. Deploy `notify` first, then run it, then put the new website online.
    - `035_small_things.sql` adds start dates, cover pictures, reactions, following a ticket, saved filters and when each ticket last moved. Deploy `notify` first, then run it, then put the new website online: the old website works with it, but the new one can't show boards without it.
    - `034_epics.sql` adds epics and sub-tasks. Run it before you put the new website online: the old website works with it, but the new one can't show boards without it. Nothing you already have changes.
+   - `037_email_tickets.sql` lets emails become tickets. Run it before you put the new website online: the old website works with it. Then follow "Tickets by email" below.
    - `036_board_codes.sql` gives every board a ticket code from its name, so `TKT-012` on Board Portal becomes `BP-12`. Numbers and links stay the same. Run it before you put the new website online (the old website works with it, but the new one can't save a board's settings without it), then deploy `notify` and `remind` again.
    - `033_import_comments.sql` lets an import from Trello or Jira bring comments. Run it before you put the new website online: without it, comments don't load.
    - `032_trello.sql` lets an import from Trello bring checklists. Run it before you put the new website online: without it, tickets arrive without them.
@@ -115,6 +116,22 @@ Costs while testing: £0. Payments stay switched off until you turn them on (Par
    Messages are emailed to `support@` at your website's address, and replying answers the person who wrote. To use another address, set `SUPPORT_EMAIL` the same way, and change it in `public/config.js`, `public/contact.html` and the legal pages.
 
    Keep the API key out of `public/`. These emails count towards Resend's daily limit. Emails that were waiting for less than a day when you set this up are sent the next time someone in that team assigns a ticket or comments.
+
+   **Tickets by email** (optional) needs your domain on Cloudflare. It uses one address, such as `board@example.com`, and each board's own goes after a plus.
+
+   1. Run `037_email_tickets.sql` if your database is older than it.
+   2. Make a long password with your password manager, using only letters and numbers. Save it, then give it to Supabase and deploy the function:
+
+      ```
+      supabase secrets set EMAIL_IN_SECRET=xxx
+      supabase functions deploy email-in --no-verify-jwt
+      ```
+
+   3. In Cloudflare, open **Workers & Pages** and create a Worker from the "Hello World" starter, called `email-to-board`. Choose **Edit code**, replace everything with `cloudflare/email-worker.js` and deploy it.
+   4. In that Worker's settings, add two variables: `FUNCTION_URL`, which is `https://YOUR-PROJECT.supabase.co/functions/v1/email-in`, and `EMAIL_IN_SECRET`, as a **Secret**, with the same password.
+   5. Open your domain's **Email Routing**. Check in its settings that subaddressing (addresses with a plus) is on. Then create a routing rule for `board`, with the action **Send to a Worker**, and choose `email-to-board`. Leave your other rules as they are.
+   6. Put that address in `TICKETS_EMAIL` in `public/config.js` and put the website online. While it's empty, the website doesn't mention emails to boards.
+   7. On a board, open **Board settings > Tickets by email**, turn it on and send it an email from your login address. If nothing arrives, that window says why the last one was turned away.
 
 9. Set up Slack (optional: without this, everything else works, and **Add to Slack** says it isn't set up). It's free.
 
@@ -342,6 +359,7 @@ Once a month, open **Actions** in `kanbarn-backups`. The latest run should be fr
 - Pictures show a small preview, made when they're added, so the full picture is only fetched when someone downloads it. Every other file is stored as plain data, so it can only be downloaded and never opens as a page. Files are not scanned for viruses.
 - Deleting a ticket, a board or a file removes it from the database at once, and the website then deletes the stored copy. If that's interrupted, the next time someone in the team opens the site it finishes the job. Until then the space still counts.
 - **Emails** go to the person a ticket is given to, and when someone comments, to the person it's assigned to, whoever made it and everyone who has commented on it. Typing `@` in a comment lists the team, and anyone mentioned gets an email saying so instead. Whoever added a ticket is told when someone else finishes it (several finished together are one email), and a team's owner when someone joins. Nobody is emailed about their own actions, and each person can switch these off in their profile.
+- **Tickets by email:** in Board settings, anyone who can edit a board can turn on its own email address. The subject becomes the title, the words the description, and up to 10 files of 10 MB each are added (20 MB an email). Small pictures inside the words, such as logos, are left out, and files that can't be added are listed on the ticket. It takes emails only from the team, sent from the address they log in with, unless **Let anyone send to it** is on. Then a ticket from someone outside the team says who sent it, and only the team's owner can delete its files. In 24 hours, one address can send a team 50, and a team can get 200. Anything refused goes back to its sender with the reason.
 - **Slack:** a team's owner can connect one channel on the Team tab, and choose what it's told about: tickets given to someone, comments, tickets moved to Done and new tickets (off at first). It never gets what a comment says. Changes made together are one message, and a team can send up to 200 updates a day. If Slack is busy, they're sent the next time someone changes something, for up to a day. If the app is removed or the channel archived, updates stop and the Team tab says why.
 - **Make owner**, on the Team tab, hands the team to another member straight away. The plan stays with the team and keeps using the same card, so the new owner should change it under Plan > Manage subscription.
 - **Account** has tabs for Profile, Team, Plan and Your data. The owner's Plan tab also lists the team's invoices, which come straight from Stripe.

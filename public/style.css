@@ -410,9 +410,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .bcard h3 a{min-width:0}
 .bcard p{margin:0;font-size:13px;line-height:20px;color:var(--muted)}
 .bcard h3+p{margin-top:8px}   /* an empty board has no bar between them */
-.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--lane);margin:12px 0 10px}
-.seg{min-width:4px}
-.seg,#sdot,#collist i{background:var(--dot)}
+.bar{height:6px;border-radius:3px;overflow:hidden;background:var(--line);margin:12px 0 10px}
+.bar span{display:block;height:100%;border-radius:3px;background:var(--primary)}
+#sdot,#collist i{background:var(--dot)}
 /* Looks like part of the line. ::after makes it easier to press without making the card taller */
 .doing-on{position:relative;z-index:1;min-height:0;padding:0;border:0;background:none;font:inherit;color:var(--fg);text-decoration:underline;text-underline-offset:2px}
 .doing-on::after{content:"";position:absolute;inset:-6px -8px}

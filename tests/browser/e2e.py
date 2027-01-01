@@ -74,7 +74,7 @@ with sync_playwright() as p:
     check('home lists board with counts', pg.locator('.bcard').count()==1 and '4 tickets' in pg.inner_text('.bcard') and '1 done' in pg.inner_text('.bcard'))
     check('summary line', '1 board' in pg.inner_text('#home-summary') and '3 open tickets' in pg.inner_text('#home-summary') and '1 done' in pg.inner_text('#home-summary'))
     check('home leaves out in progress when there is none', 'in progress' not in pg.inner_text('.bcard'))
-    check('progress bar has a segment per status used', pg.locator('.bcard .seg').count()==3)
+    check('progress bar shows how much is done', pg.locator('.bcard .bar').get_attribute('aria-label')=='25% done' and pg.evaluate('(b=>b.firstChild.offsetWidth/b.offsetWidth)(document.querySelector(".bcard .bar"))*100|0') in (24,25))
     pg.click('#new-board'); pg.fill('#bname','Home'); pg.click('#bsave'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(150)
     check('second board starts at TKT-001', True)
     create('Paint fence','Medium','todo'); check('numbering is per board', 'TKT-001' in pg.text_content('.col.col-todo'))

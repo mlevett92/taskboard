@@ -1153,13 +1153,11 @@ function renderHome() {
     const a = el("article", "bcard"), name = el("h3"), link = el("a", null, b.name);
     link.href = "#/b/" + b.id; name.append(el("i", tint(b)), link);
     a.append(name);
-    const filled = [...(b.backlog ? [{ ...BACKLOG, tickets: b.backlog }] : []), ...(b.columns || [])];
-    if (filled.length) {
-      const bar = el("div", "bar");
-      bar.setAttribute("role", "img");
-      bar.setAttribute("aria-label", filled.map(c => `${c.tickets} ${shownName(c.name)}`).join(", "));
-      filled.forEach(c => { const s = el("span", "seg " + flagTint(c)); s.style.flexGrow = c.tickets; bar.append(s); });
-      a.append(bar);
+    if (b.total) {
+      // How much is done. Rounded down, so it's only full when everything is.
+      const bar = el("div", "bar"), fill = el("span"), part = Math.floor(b.done / b.total * 100);
+      bar.setAttribute("role", "img"); bar.setAttribute("aria-label", part + "% done");
+      fill.style.width = part + "%"; bar.append(fill); a.append(bar);
     }
     a.append(countsOn(b), el("p", "ago", "Updated " + ago(b.last_activity)));
     return a;

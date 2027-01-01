@@ -1289,18 +1289,31 @@ function tickBox(t, change) {
   hit.append(tick, el("span", "sr", "Select " + t.title));
   return [tick, hit];
 }
-// The bar for tickets ticked on the board. The backlog's is above its table.
+// The box on a column's heading that ticks everything showing in it. It takes the flag's
+// place once any ticket on the board is ticked, so nothing moves.
+function tickColumn(at, list) {
+  const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.column = at.id;
+  hit.title = "Select all in " + at.name; hit.append(tick, el("span", "sr", hit.title));
+  tick.onchange = () => { list.forEach(t => { if (tick.checked) ticked.add(t.id); else ticked.delete(t.id); }); paintPicked(); };
+  return hit;
+}
+// The bar for tickets ticked on the board, and the ticks themselves. The backlog's is above its table.
 function paintPicked() {
   const n = partNow() || !canWrite() ? 0 : tickedNow().length, bar = $("picked"), to = $("pick-to"), was = to.value;
-  const inBar = bar.contains(document.activeElement);
+  const on = document.activeElement, inBar = bar.contains(on), column = on && on.dataset.column && on.closest(".col");
   bar.hidden = !n; $("board-view").classList.toggle("picking", n > 0);
-  document.querySelectorAll("#board .card").forEach(c => c.classList.toggle("on", ticked.has(c.dataset.id)));
+  document.querySelectorAll("#board .col").forEach(col => {
+    const cards = [...col.querySelectorAll(".card")], some = cards.filter(c => ticked.has(c.dataset.id)).length, all = col.querySelector("[data-column]");
+    cards.forEach(c => { const yes = ticked.has(c.dataset.id), tick = c.querySelector("[data-act=pick]"); c.classList.toggle("on", yes); if (tick) tick.checked = yes; });
+    if (all) { all.checked = some === cards.length; all.indeterminate = some > 0 && some < cards.length; }
+  });
   $("pick-count").textContent = `${plural(n, "ticket")} selected`;
   const list = places(); list.push(list.shift());   // the backlog last
   to.replaceChildren(new Option("Move to...", ""), ...list.map(p => new Option(p.name, p.id)));
   to.value = n && list.some(p => p.id === was) ? was : "";
   $("pick-go").disabled = !to.value;
   if (!n && inBar) $("on-board").focus({ preventScroll: true });
+  if (!n && column) column.querySelector("[data-act=pick]").focus({ preventScroll: true });   // its box has just gone
 }
 $("pick-to").onchange = () => { $("pick-go").disabled = !$("pick-to").value; };
 $("pick-go").onclick = () => { if ($("pick-to").value) moveTicked($("pick-to").value); };
@@ -1333,7 +1346,7 @@ function render() {
     const i = all.indexOf(at), k = at.status;
     const c = el("section", `col col-${k} ${flagTint(at)}`), h = el("h2"); h.append(el("span", "name", at.name));
     const list = work.filter(t => placeOf(t) === at.id).sort(byPriority);
-    const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); top.append(h); c.append(top);
+    const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); if (writable && list.length) top.append(tickColumn(at, list)); top.append(h); c.append(top);
     n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
     add.type = "button"; add.title = "New ticket in " + at.name; add.setAttribute("aria-label", add.title); add.disabled = !writable; add.onclick = () => openEditor(null, at.id);
     if (at === lastDone) top.append(doneDots());
@@ -1610,6 +1623,10 @@ function focusSpot() {
   if (on && /^(pick-all|move-picked)$/.test(on.id)) return () => {
     const to = [$(on.id), $("pick-all"), tabNow()].find(x => x && !x.hidden);
     to.focus({ preventScroll: !on.matches(":focus-visible") });
+  };
+  if (on && on.dataset.column) return () => {
+    const to = document.querySelector(`#board [data-column="${on.dataset.column}"]`);
+    (to && to.checkVisibility() ? to : tabNow()).focus({ preventScroll: !on.matches(":focus-visible") });
   };
   const day = !card && on && on.closest("#board [data-day]");      // a button on the calendar
   if (day) return () => {

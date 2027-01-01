@@ -83,13 +83,22 @@
   const settle = t => {
     const b = S.boards.find(x => x.id === t.board_id), c = b && S.columns.find(x => x.id === t.column_id && x.board_id === b.id);
     if (!b) return;
+    // An epic is in no column, and is open or done.
+    if (t.epic) { t.column_id = null; t.status = t.status === "done" ? "done" : "todo"; return; }
     if (c && (!t.status || (wasIn.has(t) && wasIn.get(t) !== c.id))) t.status = c.status;
     else if (t.status === "backlog") t.column_id = null;
     else if (!c || c.status !== t.status) { const to = bestFor(b, t.status); t.column_id = to ? to.id : null; if (to) t.status = to.status; }
     wasIn.set(t, t.column_id);
   };
+  // Three levels, as tickets_before_write keeps them. Returns what's wrong, if anything.
+  const misfit = (t, id) => {
+    const up = S.tickets.find(x => x.id === id && x.board_id === t.board_id && x !== t), over = up && S.tickets.find(x => x.id === up.parent_id);
+    return !up ? "That ticket isn't on this board any more." : t.epic ? "An epic can't be part of another ticket."
+      : !up.epic && ((over && !over.epic) || S.tickets.some(x => x.parent_id === t.id)) ? "A sub-task can't have sub-tasks of its own." : "";
+  };
   S.stamp = () => {
     S.fill();
+    S.tickets.forEach(t => { t.epic = !!t.epic; t.parent_id ??= null; const mine = S.tickets.filter(x => x.parent_id === t.id); t.parts = mine.length; t.parts_done = mine.filter(x => x.status === "done").length; });
     S.tickets.forEach(t => { const mine = S.steps.filter(s => s.ticket_id === t.id); t.steps = mine.length; t.steps_done = mine.filter(s => s.done).length; });
     const next = new Map(S.tickets.map(t => [t.id, shape(t)]));
     if (last) S.tickets.forEach(t => { if (last.get(t.id) !== next.get(t.id)) t.updated_at = new Date().toISOString(); });
@@ -112,7 +121,7 @@
       });
       const rank = t => [asked.some(x => x[1] === t.num), asked.every(x => t.title.toLowerCase().includes(x[0])), t.status !== "done", !t.archived].map(x => x ? 0 : 1).join("");
       return ok(hit.sort((x, y) => rank(x).localeCompare(rank(y)) || String(y.updated_at).localeCompare(String(x.updated_at)) || x.id.localeCompare(y.id)).slice(0, 100)
-        .map(t => ({ id: t.id, board_id: t.board_id, num: t.num, title: t.title, status: t.status, column_name: (S.columns.find(c => c.id === t.column_id) || {}).name || null, priority: t.priority, due_date: t.due_date || null, archived: !!t.archived, total: hit.length })));
+        .map(t => ({ id: t.id, board_id: t.board_id, num: t.num, title: t.title, status: t.status, column_name: (S.columns.find(c => c.id === t.column_id) || {}).name || null, priority: t.priority, due_date: t.due_date || null, archived: !!t.archived, total: hit.length, epic: !!t.epic })));
     },
     my_invites: () => ok(everyTeam().flatMap(t => (t.invites || []).filter(i => S.session && i.email === S.session.user.email).map(i => ({ id: i.id, team_name: t.team.name, invited_by: t.members.find(m => m.user_id === t.team.owner).name })))),
     decline_invite: a => { everyTeam().forEach(t => { t.invites = (t.invites || []).filter(i => i.id !== a.invite); }); return ok(null); },
@@ -160,6 +169,16 @@
       a.items.forEach(i => { const row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, created_at: now(), updated_at: now(), ...i }; delete row.steps; nameIt(row); tidy(row); settle(row); S.tickets.push(row); (i.steps || []).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: !!s.done, created_at: now() })); }); S.stamp();
       return ok(a.items.length);
     },
+    // Links tickets to the one above, once they're all in. Any that don't fit are left alone.
+    link_tickets: a => {
+      if (a.items.length > 200) return no("Up to 200 tickets can be linked at a time.");
+      S.calls.push(["link_tickets", a.items]); let n = 0;
+      [...a.items].sort((x, y) => !!y.epic - !!x.epic).forEach(i => {
+        const t = S.tickets.find(x => x.id === i.ticket && x.board_id === a.to_board); if (!t || t.epic || t.parent_id) return;
+        if (i.epic) { t.epic = true; t.colour = i.colour || "purple"; settle(t); n++; } else if (!misfit(t, i.parent)) { t.parent_id = i.parent; n++; }
+      });
+      S.stamp(); return ok(n);
+    },
     // As in the database: marked with where they're from, nobody's here, and never twice.
     import_comments: a => {
       if (S.failSaid) return { data: null, error: err("broken", "XX000") };
@@ -172,7 +191,7 @@
     duplicate_ticket: a => {
       const t = S.tickets.find(x => x.id === a.ticket); if (!t) return no("That ticket has been deleted.");
       if (!canEdit(t.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
-      const b = S.boards.find(x => x.id === t.board_id), done = t.status === "done", row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, title: t.title.slice(0, 133) + " (copy)", description: t.description, status: done ? "todo" : t.status, column_id: done ? null : t.column_id || null, priority: t.priority, label_ids: [...(t.label_ids || [])], assignee: "", assignee_id: null, due_date: null, archived: false, created_by: me(), created_at: now(), updated_at: now() };
+      const b = S.boards.find(x => x.id === t.board_id), done = t.status === "done", row = { id: "t" + (++S.n), num: ++b.ticket_counter, board_id: b.id, title: t.title.slice(0, 133) + " (copy)", description: t.description, status: done ? "todo" : t.status, column_id: done ? null : t.column_id || null, priority: t.priority, label_ids: [...(t.label_ids || [])], epic: !!t.epic, colour: t.colour, parent_id: t.parent_id || null, assignee: "", assignee_id: null, due_date: null, archived: false, created_by: me(), created_at: now(), updated_at: now() };
       S.tickets.push(row); S.steps.filter(s => s.ticket_id === t.id).forEach(s => S.steps.push({ id: "s" + (++S.n), team_id: "team", ticket_id: row.id, body: s.body, done: false, created_at: now() })); S.stamp(); S.ping(); return ok(row.id);
     },
     delete_board: a => {
@@ -243,6 +262,7 @@
         return { data: null, error: null };
       }
       if (table === "tickets" && payload && payload.column_id && !S.columns.some(c => c.id === payload.column_id)) return no("That column isn't on this board.");
+      if (table === "tickets" && payload && payload.parent_id) { const t = op === "insert" ? { ...payload, id: "new" } : S.tickets.find(x => x.id === filt[1]), bad = t && misfit(t, payload.parent_id); if (bad) return no(bad); }
       if (table === "tickets" && payload && payload.label_ids && payload.label_ids.length > 5) return no("A ticket can have up to 5 labels.");
       if (op === "select" && table === "boards") tests.push(seen);
       if (op === "select" && table === "tickets") tests.push(r => seenId(r.board_id));
@@ -259,10 +279,10 @@
         else if (table === "ticket_steps") row = { id: "s" + (++S.n), team_id: "team", done: false, created_at: now(), ...payload };
         else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), mentions: [], ...payload };
         else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), private_to: payload.private_to || null, ticket_counter: 0, created_at: now(), updated_at: now() };
-        else {
+        else if (table === "tickets") {
           const b = S.boards.find(b => b.id === payload.board_id);
           if (!b) return { data: null, error: err("Board not found") };
-          row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, due_date: null, created_at: now(), updated_at: now(), ...payload };
+          row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, due_date: null, epic: false, colour: "purple", parent_id: null, parts: 0, parts_done: 0, created_at: now(), updated_at: now(), ...payload };
           nameIt(row); tidy(row); settle(row);
         }
         rows().push(row); if (table === "boards") S.fill(); return { data: { ...row }, error: null };
@@ -272,7 +292,7 @@
         const hit = rows().filter(r => tests.every(f => f(r)));
         if (table === "ticket_comments") { const mine = hit.filter(r => r.author_id === me()); mine.forEach(r => { if (payload.body !== r.body) r.edited_at = now(); Object.assign(r, payload); }); return { data: mine.map(r => ({ id: r.id })), error: null }; }
         // As tickets_history does, closely enough to show
-        const placed = t => t.column_id ? (S.columns.find(c => c.id === t.column_id) || { name: "a deleted column" }).name : "Backlog";
+        const placed = t => t.epic ? (t.status === "done" ? "Finished" : "Open") : t.column_id ? (S.columns.find(c => c.id === t.column_id) || { name: "a deleted column" }).name : "Backlog";
         if (table === "tickets") hit.forEach(r => { const was = [placed(r), r.assignee_id, r.assignee, r.due_date || ""]; setTimeout(() => { const add = (kind, was, became) => S.history.push({ id: "h" + (S.history.length + 1), ticket_id: r.id, actor_id: me(), actor_name: S.members.find(m => m.user_id === me())?.name || "", kind, was, became, created_at: now() });
           if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); }, 0); });
         const when = now();
@@ -281,6 +301,7 @@
       }
       if (op === "delete") {
         const [gone] = rows().splice(i, 1);
+        if (table === "tickets") S.tickets.forEach(t => { if (t.parent_id === gone.id) { t.parent_id = null; t.updated_at = now(); } });
         if (table === "boards") S.tickets = S.tickets.filter(t => t.board_id !== gone.id);
         if (table === "labels") S.tickets.forEach(t => { if ((t.label_ids || []).includes(gone.id)) { t.label_ids = t.label_ids.filter(x => x !== gone.id); t.updated_at = now(); } });
         return { data: null, error: null };
@@ -290,9 +311,9 @@
   }
   function myBoards() {
     return S.boards.filter(seen).map(b => {
-      const ts = S.tickets.filter(t => t.board_id === b.id && !t.archived), c = s => ts.filter(t => t.status === s).length;
-      const last = [b.updated_at, ...ts.map(t => t.updated_at)].sort().pop();
-      return { id: b.id, name: b.name, created_at: b.created_at, last_activity: last, total: ts.length,
+      const all = S.tickets.filter(t => t.board_id === b.id && !t.archived), ts = all.filter(t => !t.epic), c = s => ts.filter(t => t.status === s).length;
+      const last = [b.updated_at, ...all.map(t => t.updated_at)].sort().pop();
+      return { id: b.id, name: b.name, created_at: b.created_at, last_activity: last, total: ts.length, epics: all.length - ts.length,
         backlog: c("backlog"), todo: c("todo"), doing: c("doing"), review: c("review"), done: c("done"), can_edit: canEdit(b.id), can_delete: owner() || !!b.private_to || b.created_by === me(), private: !!b.private_to, colour: b.colour, archived: S.tickets.filter(t => t.board_id === b.id && t.archived).length,
         columns: inOrder(b).map(c => ({ name: c.name, colour: c.colour, tickets: ts.filter(t => t.column_id === c.id).length })).filter(c => c.tickets) };
     }).sort((a, b) => b.last_activity.localeCompare(a.last_activity));

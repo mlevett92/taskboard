@@ -47,6 +47,13 @@ const marks = text => words(text).replace(/\r\n?/g, "\n")
 // A checklist step is only words.
 const step = text => squash(marks(text).replace(/\[([^[\]\n]+)\]\(([^\s]+)\)/g, "$1 ($2)").replace(/\*\*/g, "").replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, "$1"));
 
+// Trello's steps can have a person and a date, which ours can't, so they go after the words.
+function stepWith(words, who, due) {
+  const date = due && new Date(due + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const extra = [who, date].filter(Boolean).join(", "), end = extra ? ` (${cut(extra, 80)})` : "";
+  return cut(words, 200 - end.length) + end;
+}
+
 const WRONG = "That doesn't look like a Trello board. In Trello, open the board's menu and choose Print, export and share, then Export as JSON.";
 
 // Returns the same as Jira.read(), with what Trello has that Jira's file doesn't: each
@@ -89,8 +96,8 @@ function read(text) {
     if (others.length) shared++;
     // A ticket has one checklist, so with several each step says which it was in.
     const own = (checks.get(c.id) || []).filter(k => list(k.checkItems).length);
-    const steps = own.flatMap(k => list(k.checkItems).sort(inOrder).map(i => [squash(k.name), step(i.name), i.state === "complete"]))
-      .filter(([, body]) => body).map(([name, body, done]) => ({ body: cut(own.length > 1 && name ? `${cut(name, 60)}: ${body}` : body, 200), done }));
+    const steps = own.flatMap(k => list(k.checkItems).sort(inOrder).map(i => [squash(k.name), step(i.name), i.state === "complete", people.get(i.idMember), i.due && day(i.due)]))
+      .filter(([, body]) => body).map(([name, body, done, who, by]) => ({ body: stepWith(own.length > 1 && name ? `${cut(name, 60)}: ${body}` : body, who, by), done }));
     spareSteps += Math.max(0, steps.length - MOST_STEPS);
     const comments = (said.get(c.id) || []).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     missed += Math.max(0, (Number((c.badges || {}).comments) || 0) - comments.length);
@@ -98,7 +105,7 @@ function read(text) {
     const files = list(c.attachments).sort(inOrder).map(a => ({ name: squash(a.name), url: words(a.url).trim() })).filter(a => a.name || a.url);
     tickets.push({
       comments, key: /^[a-z0-9]{4,20}$/i.test(words(c.shortLink)) ? "https://trello.com/c/" + c.shortLink : "",
-      title, description: marks(c.desc), parent: "", others, files,
+      title, description: marks(c.desc), parent: "", under: "", epic: false, others, files,
       status: from.name, at: from.at, column: Jira.column(from.name.replace(/^[^\p{L}\p{N}]+/u, ""), ""), priority: "Medium",
       person, due, sprint: null, finished: !!c.dueComplete, steps: steps.slice(0, MOST_STEPS), labels: [...labels.values()],
     });

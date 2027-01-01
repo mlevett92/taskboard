@@ -16,11 +16,11 @@ SEED = '''__fake.n=100;__fake.users["priya@x.com"]="password123";__fake.addTeam(
 ["purple","teal","orange"].forEach((c,i)=>__fake.members[i].colour=c);
 {const at="2027-04-20T09:00:00Z",b="%s";
 __fake.boards=[[b,"Spring jobs","green"],[b.slice(0,-1)+"b","Shop refit","teal"],[b.slice(0,-1)+"c","Website","orange"]].map(([id,name,colour])=>({id,name,colour,created_by:"u:priya@x.com",ticket_counter:20,created_at:at,updated_at:at}));
-__fake.labels=[["l1","Open day","pink"],["l2","Website","blue"],["l3","Print","green"]].map(([id,name,colour])=>({id,board_id:b,name,colour,created_at:at}));
-__fake.tickets=[[14,"Order new signs","Two for the front, one for the car park","todo","Medium","priya","2027-05-14",[]],[15,"Book the photographer","","todo","Low","tom",null,["l1"]],
-[11,"Update the price list","Check every price with the shop","doing","High","sam","2027-05-09",["l2"],5,3],[12,"Plan the open day","","doing","Medium","priya",null,["l1"],4,1],
-[9,"Check the new leaflet","Spelling, dates and phone number","review","Urgent","tom","2027-05-08",["l3"]],[7,"Reply to Mrs Patel","","done","High","tom",null,[]],[8,"Choose the venue","","done","Medium","sam",null,["l1"]]]
-.map(([num,title,description,status,priority,who,due_date,label_ids,steps=0,steps_done=0])=>({id:"t"+num,board_id:b,num,title,description,status,priority,assignee:"",assignee_id:"u:"+who+"@x.com",due_date,label_ids,steps,steps_done,created_by:"u:priya@x.com",created_at:at,updated_at:at}));}''' % B
+__fake.labels=[["l2","Website","blue"],["l3","Print","green"]].map(([id,name,colour])=>({id,board_id:b,name,colour,created_at:at}));
+__fake.tickets=[[14,"Order new signs","Two for the front, one for the car park","todo","Medium","priya","2027-05-14",[]],[15,"Book the photographer","","todo","Low","tom",null,[],0,0,"t6"],
+[11,"Update the price list","Check every price with the shop","doing","High","sam","2027-05-09",["l2"],5,3],[12,"Plan the open day","","doing","Medium","priya",null,[],4,1,"t6"],
+[9,"Check the new leaflet","Spelling, dates and phone number","review","Urgent","tom","2027-05-08",["l3"]],[7,"Reply to Mrs Patel","","done","High","tom",null,[]],[8,"Choose the venue","","done","Medium","sam",null,[],0,0,"t6"],[6,"Open day","","todo","Medium","priya","2027-06-12",[],0,0,null,true]]
+.map(([num,title,description,status,priority,who,due_date,label_ids,steps=0,steps_done=0,parent_id=null,epic=false])=>({parent_id,epic,colour:"pink",id:"t"+num,board_id:b,num,title,description,status,priority,assignee:"",assignee_id:"u:"+who+"@x.com",due_date,label_ids,steps,steps_done,created_by:"u:priya@x.com",created_at:at,updated_at:at}));}''' % B
 CSV = '''Summary,Issue key,Status,Project name,Priority,Assignee,Due date,Labels,Description,Sprint,Status Category
 New homepage,WEB-1,Done,Website,High,Priya Shah,,design,,Sprint 1,Done
 Fix the contact form,WEB-2,In Development,Website,Highest,Tom Reed,14/May/27 12:00 AM,bug,,Sprint 1,In Progress

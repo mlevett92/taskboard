@@ -1,10 +1,10 @@
 // Posting to a team's Slack channel, for notify and slack-connect.
-import { admin, siteUrl } from "./shared.ts";
+import { admin, siteUrl, ticketKey } from "./shared.ts";
 
 // The only addresses anything is ever sent to. The database checks this too.
 export const SLACK_URL = /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
 
-type Ticket = { id: string; num: number; title: string; board_id: string; board: string };
+type Ticket = { id: string; num: number; title: string; board_id: string; board: string; code?: string };
 type Update = { id: string; kind: string; actor: string; whom: string; tickets: Ticket[] };
 type Piece = { type: "text"; text: string; style?: { bold: true } } | { type: "link"; text: string; url: string };
 
@@ -38,7 +38,7 @@ export function message(updates: Update[]) {
       const one = list.every((t) => t.board_id === list[0].board_id);
       line(one ? { type: "link", text: `${list.length} tickets`, url: `${siteUrl}/#/b/${list[0].board_id}` } : plain(`${list.length} tickets`), one ? ` on ${short(list[0].board, 60)}` : "");
     } else {
-      for (const t of list) line({ type: "link", text: `TKT-${String(t.num).padStart(3, "0")} ${short(t.title, 150)}`, url: `${siteUrl}/#/b/${t.board_id}/${t.num}` }, ` on ${short(t.board, 60)}`);
+      for (const t of list) line({ type: "link", text: `${ticketKey(t.code, t.num)} ${short(t.title, 150)}`, url: `${siteUrl}/#/b/${t.board_id}/${t.num}` }, ` on ${short(t.board, 60)}`);
     }
   }
   if (!lines.length) return null;

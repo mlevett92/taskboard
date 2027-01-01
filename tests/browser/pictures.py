@@ -15,7 +15,7 @@ B = '00000000-0000-4000-8000-0000000000aa'
 SEED = '''__fake.n=100;__fake.users["priya@x.com"]="password123";__fake.addTeam("Mill Lane Shop","priya@x.com","Priya");__fake.addMember("tom@x.com","Tom");__fake.addMember("sam@x.com","Sam");
 ["purple","teal","orange"].forEach((c,i)=>__fake.members[i].colour=c);
 {const at="2027-04-20T09:00:00Z",b="%s";
-__fake.boards=[[b,"Spring jobs","green"],[b.slice(0,-1)+"b","Shop refit","teal"],[b.slice(0,-1)+"c","Website","orange"]].map(([id,name,colour])=>({id,name,colour,created_by:"u:priya@x.com",ticket_counter:20,created_at:at,updated_at:at}));
+__fake.boards=[[b,"Spring jobs","green","SJ"],[b.slice(0,-1)+"b","Shop refit","teal","SR"],[b.slice(0,-1)+"c","Website","orange","WEB"]].map(([id,name,colour,code])=>({id,name,colour,code,created_by:"u:priya@x.com",ticket_counter:20,created_at:at,updated_at:at}));
 __fake.labels=[["l2","Website","blue"],["l3","Print","green"]].map(([id,name,colour])=>({id,board_id:b,name,colour,created_at:at}));
 __fake.tickets=[[14,"Order new signs","Two for the front, one for the car park","todo","Medium","priya","2027-05-14",[]],[15,"Book the photographer","","todo","Low","tom",null,[],0,0,"t6"],
 [11,"Update the price list","Check every price with the shop","doing","High","sam","2027-05-09",["l2"],5,3],[12,"Plan the open day","","doing","Medium","priya",null,[],4,1,"t6"],

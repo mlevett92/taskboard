@@ -5,29 +5,30 @@
 // adds a ticket too.
 import { esc, layout, para, ticketBox, plain } from "../_shared/email.ts";
 import { canEmail, type Message, sendAll } from "../_shared/resend.ts";
-import { admin, corsHeaders, getUser, json, siteUrl } from "../_shared/shared.ts";
+import { admin, corsHeaders, getUser, json, siteUrl, ticketKey } from "../_shared/shared.ts";
 import { sendSlack } from "../_shared/slack.ts";
 
 type Waiting = {
   id: string; kind: string; actor_name: string; body: string;
   team_members: { name: string; email: string; email_me: boolean };
   teams: { name: string };
-  tickets: { num: number; title: string; board_id: string; boards: { name: string } } | null;
+  tickets: { num: number; title: string; board_id: string; boards: { name: string; code?: string } } | null;
 };
 
 function email(n: Waiting): Message {
   // For finished tickets, the body is how many others were finished at the same time.
-  const others = n.kind === "finished" ? Number(n.body) || 0 : 0, said = n.kind === "finished" ? "" : plain(n.body);
-  const t = n.tickets, ticket = t && `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
+  const done = n.kind === "finished" || n.kind === "followed", mine = n.kind === "followed" ? "follow" : "added";
+  const others = done ? Number(n.body) || 0 : 0, said = done ? "" : plain(n.body);
+  const t = n.tickets, ticket = t && `${ticketKey(t.boards.code, t.num)} ${t.title}`;
   const subject = n.kind === "assigned" ? `${n.actor_name} gave you a ticket: ${ticket}`
     : n.kind === "mention" ? `${n.actor_name} mentioned you on ${ticket}`
     : n.kind === "comment" ? `${n.actor_name} commented on ${ticket}`
-    : n.kind === "finished" ? (others ? `${n.actor_name} finished ${others + 1} tickets you added` : `${n.actor_name} finished a ticket you added: ${ticket}`)
+    : done ? (others ? `${n.actor_name} finished ${others + 1} tickets you ${mine}` : `${n.actor_name} finished a ticket you ${mine}: ${ticket}`)
     : n.kind === "joined" ? `${n.actor_name} has joined ${n.teams.name} on Kanbarn`
     : `You now own ${n.teams.name} on Kanbarn`;
   // What they did, to follow their name.
   const did = n.kind === "assigned" ? "gave you a ticket" : n.kind === "mention" ? "mentioned you in a comment on a ticket"
-    : n.kind === "finished" ? (others ? `finished ${others + 1} tickets you added` : "finished a ticket you added") : "commented on a ticket";
+    : done ? (others ? `finished ${others + 1} tickets you ${mine}` : `finished a ticket you ${mine}`) : "commented on a ticket";
   const where = t && `${t.boards.name}${others ? ", including this one" : ""}:`;
   const lines = [`Hello ${n.team_members.name},`, ""];
   if (t) {
@@ -46,7 +47,7 @@ function email(n: Waiting): Message {
   const html = t
     ? layout({
       site: siteUrl, title: n.kind === "assigned" ? "You have a new ticket" : n.kind === "mention" ? "You were mentioned"
-        : n.kind === "finished" ? (others ? "Your tickets are finished" : "Your ticket is finished") : "New comment", preview: said || ticket!,
+        : done ? (mine === "follow" ? (others ? "Tickets you follow are finished" : "A ticket you follow is finished") : others ? "Your tickets are finished" : "Your ticket is finished") : "New comment", preview: said || ticket!,
       body: para(`${who} ${did} on ${esc(where!)}`) + ticketBox(ticket!, said),
       button: "Open the ticket", url: `${siteUrl}/#/b/${t.board_id}/${t.num}`,
       foot: `Don't want these? ${off("Turn off emails about tickets and comments")}.`,
@@ -89,7 +90,7 @@ Deno.serve(async (req) => {
       .update({ sent_at: new Date().toISOString() })
       .in("team_id", mine.map((m) => m.team_id)).is("sent_at", null)
       .gt("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-      .select("id,kind,actor_name,body,team_members(name,email,email_me),teams(name),tickets(num,title,board_id,boards(name))");
+      .select("id,kind,actor_name,body,team_members(name,email,email_me),teams(name),tickets(num,title,board_id,boards(name,code))");
     if (error) throw error;
 
     const waiting = data as unknown as Waiting[];

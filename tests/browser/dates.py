@@ -70,7 +70,7 @@ with sync_playwright() as p:
     pg.fill('#search', ''); pg.select_option('#filter', 'High'); check('so do the filters', pg.locator('.dcard .name').all_inner_texts() == ['Late job']); pg.select_option('#filter', '')
 
     pg.evaluate('__fake.calls=[]'); drag(pg, 'Late job', day(pg, '2027-05-18')); until(pg, '__fake.tickets[0].due_date=="2027-05-18"')
-    check('dragging changes the date, and nothing else', names(pg, '2027-05-18') == ['Late job'] and pg.evaluate('JSON.stringify(__fake.calls.filter(c=>c[1]=="tickets"))') == '[["update","tickets",{"due_date":"2027-05-18"}]]' and 'TKT-001 is now due Tuesday 18 May' in pg.inner_text('#notice'))
+    check('dragging changes the date, and nothing else', names(pg, '2027-05-18') == ['Late job'] and pg.evaluate('JSON.stringify(__fake.calls.filter(c=>c[1]=="tickets"))') == '[["update","tickets",{"due_date":"2027-05-18"}]]' and 'TKT-1 is now due Tuesday 18 May' in pg.inner_text('#notice'))
     pg.locator('#notice').get_by_role('button', name='Undo').click(); until(pg, '__fake.tickets[0].due_date=="2027-05-03"'); check('Undo puts it back', names(pg, '2027-05-03') == ['Late job'])
     drag(pg, 'Late job', day(pg, '2027-05-18')); until(pg, '__fake.tickets[0].due_date=="2027-05-18"')
     pg.evaluate('Object.assign(__fake.tickets[0],{due_date:"2027-05-25",updated_at:"2027-05-04T11:00:00Z"});__fake.ping()'); until(pg, 'document.querySelector("[data-day=\\"2027-05-25\\"] .dcard")!==null'); check("a team-mate's change shows up live", names(pg, '2027-05-18') == [])

@@ -60,7 +60,8 @@
     "A calendar for each board",
     "Epics and sub-tasks",
     "Checklists and labels",
-    "Comments, mentions and files",
+    "Comments, mentions, reactions and files",
+    "Start dates, cover pictures and saved filters",
     "Private boards",
     "Search across every board",
     "Reminders of due dates by email",
@@ -102,19 +103,19 @@
         <div class="dhead"><strong><i class="p-green"></i>Spring jobs</strong><span class="on">Board</span><span>Backlog</span><span>Calendar</span><span>Epics</span><b>+ New ticket</b></div>
         <div class="dcols">
           <div class="col-todo"><b>To do<small>2</small></b>
-            <div><p><small>TKT-014</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
-            <div><p><small>TKT-015</small><span class="flag Low">Low</span></p><strong>Book the photographer</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-teal">T</i>Tom</footer></div>
+            <div><p><small>SJ-14</small><span class="flag Medium">Medium</span></p><strong>Order new signs</strong><span>Two for the front, one for the car park</span><p class="dfacts"><span class="ddue">Due 14 May</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
+            <div><p><small>SJ-15</small><span class="flag Low">Low</span></p><strong>Book the photographer</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-teal">T</i>Tom</footer></div>
           </div>
           <div class="col-doing"><b>In progress<small>2</small></b>
-            <div><p><small>TKT-011</small><span class="flag High">High</span></p><strong>Update the price list</strong><span>Check every price with the shop</span><p class="labels"><em class="label"><i class="p-blue"></i>Website</em></p><p class="dfacts"><span class="ddue">Due 9 May</span><span class="did">3/5</span></p><footer><i class="p-orange">S</i>Sam</footer></div>
-            <div><p><small>TKT-012</small><span class="flag Medium">Medium</span></p><strong>Plan the open day</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><p class="dfacts"><span class="did">1/4</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
+            <div><p><small>SJ-11</small><span class="flag High">High</span></p><strong>Update the price list</strong><span>Check every price with the shop</span><p class="labels"><em class="label"><i class="p-blue"></i>Website</em></p><p class="dfacts"><span class="ddue">Due 9 May</span><span class="did">3/5</span></p><footer><i class="p-orange">S</i>Sam</footer></div>
+            <div><p><small>SJ-12</small><span class="flag Medium">Medium</span></p><strong>Plan the open day</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><p class="dfacts"><span class="did">1/4</span></p><footer><i class="p-purple">P</i>Priya</footer></div>
           </div>
           <div class="col-review"><b>Review<small>1</small></b>
-            <div><p><small>TKT-009</small><span class="flag Urgent">Urgent</span></p><strong>Check the new leaflet</strong><span>Spelling, dates and phone number</span><p class="labels"><em class="label"><i class="p-green"></i>Print</em></p><p class="dfacts"><span class="ddue">Due 8 May</span></p><footer><i class="p-teal">T</i>Tom</footer></div>
+            <div><p><small>SJ-9</small><span class="flag Urgent">Urgent</span></p><strong>Check the new leaflet</strong><span>Spelling, dates and phone number</span><p class="labels"><em class="label"><i class="p-green"></i>Print</em></p><p class="dfacts"><span class="ddue">Due 8 May</span></p><footer><i class="p-teal">T</i>Tom</footer></div>
           </div>
           <div class="col-done"><b>Done<small>2</small></b>
-            <div><p><small>TKT-007</small><span class="flag High">High</span></p><strong>Reply to Mrs Patel</strong><footer><i class="p-teal">T</i>Tom</footer></div>
-            <div><p><small>TKT-008</small><span class="flag Medium">Medium</span></p><strong>Choose the venue</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-orange">S</i>Sam</footer></div>
+            <div><p><small>SJ-7</small><span class="flag High">High</span></p><strong>Reply to Mrs Patel</strong><footer><i class="p-teal">T</i>Tom</footer></div>
+            <div><p><small>SJ-8</small><span class="flag Medium">Medium</span></p><strong>Choose the venue</strong><p class="labels"><em class="label in-epic"><i class="p-pink"></i>Open day</em></p><footer><i class="p-orange">S</i>Sam</footer></div>
           </div>
         </div>
       </div>
@@ -339,11 +340,15 @@
       </div>
     </div>
     <div class="tools">
-      <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets">
+      <input id="search" type="search" placeholder="Search tickets" aria-label="Search tickets" maxlength="100">
       <select id="filter" aria-label="Filter by priority"><option value="">All priorities</option></select>
       <select id="pfilter" aria-label="Filter by person" hidden><option value="">Everyone</option></select>
       <select id="lfilter" aria-label="Filter by label" hidden><option value="">All labels</option></select>
       <select id="efilter" aria-label="Filter by epic" hidden><option value="">All epics</option></select>
+      <select id="saved" aria-label="Saved filters" hidden></select>
+      <button type="button" id="save-filter" hidden>Save filter</button>
+      <button type="button" id="drop-filter" class="danger plain" hidden>Delete filter</button>
+      <label id="subs-box" class="subs" hidden><input id="subs" type="checkbox"><span>Hide sub-tasks<span id="subs-count"></span></span></label>
     </div>
     <div id="cal-bar" class="cal-bar" hidden>
       <h2 id="cal-month" aria-live="polite"></h2>
@@ -392,6 +397,11 @@
         <p>For buttons and whatever is selected. Only you see it, on every device you log in on.</p>
         <div id="mains" class="colours" role="radiogroup" aria-labelledby="mains-title"></div>
         <p id="mains-msg" class="msg" role="status" hidden></p>
+      </section>
+      <section class="setting" id="keys-setting">
+        <h2>Keyboard shortcuts</h2>
+        <p>Press one key to start a ticket, search or change tab.</p>
+        <button type="button" id="keys-open">See shortcuts</button>
       </section>
       <section class="setting" id="install">
         <h2>Add Kanbarn to your phone</h2>
@@ -511,6 +521,7 @@
   </div>
   <div class="thead">
     <strong id="dhead" tabindex="-1" autofocus></strong>
+    <button type="button" id="follow" aria-pressed="false" hidden>Follow</button>
     <button type="button" id="ticket-dots" class="dots" popovertarget="ticket-menu" title="Ticket options"><span aria-hidden="true">⋯</span><span class="sr">Ticket options</span></button>
     <button type="button" id="tclose" class="dots" title="Close"><span aria-hidden="true">×</span><span class="sr">Close ticket</span></button>
   </div>
@@ -518,7 +529,7 @@
   <div class="tgrid">
     <div class="tmain">
       <form id="form" class="stack">
-        <p id="tpart-row" class="partof" hidden>Part of <button type="button" id="tpart" class="link"></button></p>
+        <p id="tpart-row" class="partof" hidden><b>Sub-task</b> of <button type="button" id="tpart" class="link"></button></p>
         <label><span class="cap">Title</span><textarea id="title" rows="1" required maxlength="140" placeholder="What needs doing?"></textarea></label>
         <!-- The buttons come after the box, so Tab goes from the title to the description. CSS puts them above it -->
         <div class="field dfield">
@@ -572,6 +583,7 @@
         <label><span class="cap">Priority</span><span class="pick"><select id="priority" form="form"></select></span></label>
         <label id="tepic-row"><span class="cap">Epic</span><span class="pick"><i id="edot"></i><select id="tepic" form="form"></select></span></label>
         <label id="tcolour-row" hidden><span class="cap">Colour</span><span class="pick"><i id="cdot"></i><select id="tcolour" form="form"></select></span></label>
+        <label><span class="cap">Start date</span><span class="pick"><input id="starts" type="date" form="form"></span></label>
         <label><span class="cap">Due date</span><span class="pick"><input id="due" type="date" form="form"></span></label>
         <details id="tlabels">
           <summary><span class="cap">Labels</span><span id="tlabel-now"></span></summary>
@@ -609,6 +621,35 @@
       <button class="primary" id="wlink-ok"></button>
     </div>
   </form>
+</dialog>
+
+<!-- Naming a filter to save it -->
+<dialog id="fdlg" aria-labelledby="ftitle">
+  <form id="fform" class="stack" novalidate>
+    <strong id="ftitle">Save this filter</strong>
+    <label>Name<input id="fname" maxlength="40" autocomplete="off" placeholder="For example: My urgent tickets"></label>
+    <p id="fwhere" class="hint"></p>
+    <p id="fsaid" class="msg" role="status" hidden></p>
+    <div class="row end">
+      <button type="button" id="fcancel" class="plain">Cancel</button>
+      <button class="primary" id="fsave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Keyboard shortcuts -->
+<dialog id="kdlg" aria-labelledby="ktitle">
+  <div class="stack">
+    <strong id="ktitle" tabindex="-1" autofocus>Keyboard shortcuts</strong>
+    <dl class="keys">
+      <div><dt><kbd>N</kbd></dt><dd>New ticket, or a new epic on the Epics tab</dd></div>
+      <div><dt><kbd>/</kbd></dt><dd>Search this board, or every board from anywhere else</dd></div>
+      <div><dt><kbd>1</kbd> to <kbd>4</kbd></dt><dd>Board, Backlog, Calendar and Epics</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
+    </dl>
+    <label class="check"><input type="checkbox" id="keys-on"><span>Use these shortcuts on this device</span></label>
+    <div class="row end"><button type="button" id="kclose">Close</button></div>
+  </div>
 </dialog>
 
 <!-- Closing a ticket with unsaved changes -->
@@ -677,6 +718,8 @@
   <form id="bform" class="stack">
     <strong id="bdtitle"></strong>
     <label>Board name<input id="bname" required maxlength="80" placeholder="For example: Website redesign"></label>
+    <label>Ticket code<input id="bcode" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="bcode-hint"></label>
+    <p id="bcode-hint" class="hint"></p>
     <fieldset><legend class="field">Colour</legend><div id="bcolours" class="colours"></div></fieldset>
     <fieldset id="bwho"><legend class="field">Who can see it?</legend>
       <div class="steps">

@@ -35,7 +35,8 @@
 <h2>What we store, and why</h2>
 <ul>
 <li><strong>Your account:</strong> your name, email address, password, colours you choose, picture if you add one, and whether you want emails. Passwords are stored scrambled, so we can't read them. We need this to give you an account.</li>
-<li><strong>Your team's work:</strong> boards, epics, tickets, checklists, labels, comments, files, who wrote, moved or is doing what, and when. If your team imports tickets from Trello or Jira, this includes the names of the people they were assigned to, the names and web addresses of their files, and comments with the names of the people who wrote them. The team's owner sees those names in the team settings, and can invite the person or remove them from the list. We need this to provide the service your team signed up for.</li>
+<li><strong>Your team's work:</strong> boards, epics, tickets, checklists, labels, comments and reactions to them, files, who wrote, moved or is doing what, and when. If your team imports tickets from Trello or Jira, this includes the names of the people they were assigned to, the names and web addresses of their files, and comments with the names of the people who wrote them. The team's owner sees those names in the team settings, and can invite the person or remove them from the list. We need this to provide the service your team signed up for.</li>
+<li><strong>Your own lists:</strong> the tickets you follow and the filters you save. Your team can't see these.</li>
 <li><strong>Invitations:</strong> if a team's owner invites you, they give us your email address, and we use it to send the invitation.</li>
 <li><strong>Login records:</strong> the internet address and browser you log in from. These keep accounts secure.</li>
 <li><strong>Error reports:</strong> when something breaks, the site sends us the error, which part of the site it was, your browser and, if you're logged in, which account it affected. We remove email addresses, IDs and quoted text, and use the reports to fix problems.</li>
@@ -65,7 +66,7 @@
 <li><strong>Supabase</strong> stores accounts, boards, files and messages from the contact page. Our database is in Frankfurt, Germany.</li>
 <li><strong>Cloudflare</strong> delivers the website, forwards emails sent to support, and runs Turnstile, which checks that a person and not a bot is logging in or using the contact page. Turnstile uses your internet address and details of your browser. Cloudflare also uses these to improve Turnstile, as its <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener">Turnstile privacy notice</a> explains.</li>
 <li><strong>Resend</strong> sends our emails, so it handles your email address and what each email says. It also brings us messages from the contact page.</li>
-<li><strong>GitHub</strong> keeps our nightly backups of accounts, boards and messages from the contact page. We encrypt them first, and attached files aren't included.</li>
+<li><strong>GitHub</strong> keeps our nightly backups of accounts, boards and messages from the contact page. We encrypt them first, and attached files aren't included, except for the small copies of pictures that Kanbarn shows on tickets and cards.</li>
 <li><strong>Google</strong> provides the inbox that support emails arrive in.</li>
 </ul>
 <p>A team's owner can choose to connect a <strong>Slack</strong> channel. Kanbarn then posts updates there, such as who finished or commented on a ticket. They include people's names and the titles of tickets and boards, but not what comments say. Anyone in that channel can see them, even if they aren't in your team. Slack keeps its own copy under the agreement it has with whoever runs that workspace, and we can't delete it, even if the ticket is deleted here. The Team tab in Account settings shows everyone in the team where updates go. We can't read anything in Slack.</p>
@@ -90,7 +91,7 @@
 <p>If you leave a team, or delete your account while you're a member of one, the work stays with the team and your name stays on it. That includes your private boards, which pass to the team's owner, so delete any you don't want them to see first, and then delete them for good from the bin. Logs kept by the companies above clear on their own schedules.</p>
 
 <h2>Cookies and your browser</h2>
-<p>Kanbarn doesn't use advertising or analytics cookies. It keeps three things in your browser: what's needed to keep you logged in, how you last chose to group My tickets, and which team you last opened. Turnstile may store what it needs to tell people from bots. Clearing your browser's data removes all of it and signs you out.</p>
+<p>Kanbarn doesn't use advertising or analytics cookies. It keeps a few things in your browser: what's needed to keep you logged in, which team you last opened, and the choices you make for that device, which are how My tickets is grouped, whether sub-tasks are hidden and whether keyboard shortcuts are on. Turnstile may store what it needs to tell people from bots. Clearing your browser's data removes all of it and signs you out.</p>
 
 <h2>Your rights</h2>
 <p>You can ask us to:</p>

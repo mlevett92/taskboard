@@ -42,7 +42,7 @@ with sync_playwright() as p:
         pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card')
         return pg
     def ticket(pg, n=1):
-        pg.locator('.card', has_text='TKT-00%d' % n).locator('.title').click(); until(pg, 'document.querySelector("#dlg").open'); pg.wait_for_timeout(120)
+        pg.locator('.card', has_text='TKT-%d' % n).locator('.title').click(); until(pg, 'document.querySelector("#dlg").open'); pg.wait_for_timeout(120)
     value = lambda pg: pg.evaluate('document.querySelector("#ctext").value')
     pg = start(viewport={'width': 1280, 'height': 900}); ticket(pg)
     row = lambda i: pg.locator('#clist > li').nth(i)
@@ -75,7 +75,7 @@ with sync_playwright() as p:
     pg.fill('#title', 'Changed'); pg.click('#ticket-dots'); check('duplicate: waits for changes to be saved', pg.is_disabled('#copy-one') and pg.is_visible('#copy-why')); pg.keyboard.press('Escape'); pg.click('#tclose'); pg.click('#sure-go'); ticket(pg)
     pg.click('#ticket-dots'); check('duplicate: offered', pg.is_enabled('#copy-one') and not pg.is_visible('#copy-why')); pg.wait_for_timeout(200); pg.screenshot(path='shot-extras-menu.png')
     pg.evaluate('__fake.fail={code:"X",message:"no"}'); pg.click('#copy-one'); until(pg, 'document.querySelector("#tmsg").textContent.includes("wasn\'t duplicated")'); check('duplicate: a failure is explained', pg.is_visible('#dlg')); pg.evaluate('__fake.fail=null')
-    pg.click('#ticket-dots'); pg.click('#copy-one'); until(pg, 'document.querySelector("#dhead").textContent=="TKT-002"'); until(pg, 'document.querySelectorAll("#slist li").length==2')
+    pg.click('#ticket-dots'); pg.click('#copy-one'); until(pg, 'document.querySelector("#dhead").textContent=="TKT-2"'); until(pg, 'document.querySelectorAll("#slist li").length==2')
     check('duplicate: the copy opens, with its words, labels and checklist', pg.input_value('#title') == 'Paint the hall (copy)' and pg.inner_text('#desc b') == 'Two' and pg.evaluate('document.querySelector("#status").selectedOptions[0].text') == 'Review' and 'Bug' in pg.inner_text('#tlabel-now') and pg.locator('#slist :checked').count() == 0)
     check('duplicate: but not who, when or what was said', pg.input_value('#assignee') == '' and pg.input_value('#due') == '' and pg.locator('#clist li').count() == 0 and not pg.is_visible('#save'))
     pg.click('#tclose'); check('duplicate: both are on the board', pg.locator('.card').count() == 2)
@@ -105,7 +105,7 @@ with sync_playwright() as p:
     # messages in the corner
     pg = start(viewport={'width': 1280, 'height': 700}); at = lambda n='t1': pg.evaluate('n=>(t=>(__fake.columns.find(c=>c.id==t.column_id)||{name:"Backlog"}).name)(__fake.tickets.find(t=>t.id==n))', n); notes = lambda: pg.locator('#notice .note').count()
     said = lambda t: until(pg, 'document.querySelector("#notice").textContent.includes(%s)' % repr(t)); top = pg.locator('#board').bounding_box()['y']
-    pg.click('.card [data-act=next]'); said('TKT-001 moved to Review'); until(pg, '__fake.tickets[0].status=="review"'); check('messages: moving a ticket says so, without pushing the page down', pg.locator('#board').bounding_box()['y'] == top and 'moved to Review' in pg.inner_text('#moved')); pg.wait_for_timeout(250); pg.screenshot(path='shot-extras-note.png')
+    pg.click('.card [data-act=next]'); said('TKT-1 moved to Review'); until(pg, '__fake.tickets[0].status=="review"'); check('messages: moving a ticket says so, without pushing the page down', pg.locator('#board').bounding_box()['y'] == top and 'moved to Review' in pg.inner_text('#moved')); pg.wait_for_timeout(250); pg.screenshot(path='shot-extras-note.png')
     pg.click('#notice .undo'); until(pg, '__fake.tickets[0].status=="doing"'); check('undo: puts it back, and the message goes', at() == 'In progress' and notes() == 0 and pg.locator('.col-doing .card').count() == 1 and 'back in In progress' in pg.inner_text('#moved'))
     pg.click('.card [data-act=next]'); said('moved to Review'); until(pg, '__fake.tickets[0].status=="review"'); pg.evaluate('__fake.tickets[0].status="done";__fake.ping()'); until(pg, 'document.querySelectorAll(".col-done .card").length==1'); pg.click('#notice .undo'); said('moved again since'); check("undo: leaves a ticket a team-mate has moved since", at() == 'Done')
     pg.click('#notice .shut'); check('messages: can be closed', notes() == 0 and not pg.is_visible('#notice'))

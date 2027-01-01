@@ -105,9 +105,9 @@ await test("test message: if the app was removed, the connection is stopped", as
 
 // sending
 await test("updates: say who did what, with links", async () => {
-  claims = [team(update("assigned", [ticket(1)], { whom: "Bo" }), update("assigned", [ticket(2)], { id: "a2" }), update("comment", [ticket(3)]), update("done", [ticket(4)]), update("new", [ticket(5)]))];
+  claims = [team(update("assigned", [ticket(1, { code: "BP" })], { whom: "Bo" }), update("assigned", [ticket(2)], { id: "a2" }), update("comment", [ticket(3)]), update("done", [ticket(4)]), update("new", [ticket(5)]))];
   const r = await call("notify"), links = pieces().filter((p) => p.type === "link");
-  return r.sent === 0 && posts.length === 1 && said() === ["Ann gave Bo TKT-001 Job 1 on Work", "Ann took TKT-002 Job 2 on Work", "Ann commented on TKT-003 Job 3 on Work", "Ann moved TKT-004 Job 4 to Done on Work", "Ann added TKT-005 Job 5 on Work"].join("\n")
+  return r.sent === 0 && posts.length === 1 && said() === ["Ann gave Bo BP-1 Job 1 on Work", "Ann took TKT-2 Job 2 on Work", "Ann commented on TKT-3 Job 3 on Work", "Ann moved TKT-4 Job 4 to Done on Work", "Ann added TKT-5 Job 5 on Work"].join("\n")
     && links[0].url === "https://site.test/#/b/B/1" && did("claim_slack")[0].teams.join() === "T,T2" && rpcs.length === 1;
 });
 await test("updates: many together are one line, counting each ticket once", async () => {
@@ -127,7 +127,7 @@ await test("updates: what people typed can't make links, mentions or markup", as
   return [...kinds].sort().join() === "link,text" && pieces().filter((p) => p.type === "link").every((p) => p.url === "https://site.test/#/b/B/1") && !/[<>]/.test(b.text) && b.text.includes("&lt;!channel&gt;") && b.text.includes("&amp;") && b.unfurl_links === false;
 });
 await test("updates: long titles are shortened, without breaking an emoji", async () => {
-  claims = [team(update("new", [ticket(1, { title: "😀".repeat(300) })]))]; await call("notify"); const t = pieces().find((p) => p.type === "link")!.text; return [...t].length === 158 && t.endsWith("😀…");
+  claims = [team(update("new", [ticket(1, { title: "😀".repeat(300) })]))]; await call("notify"); const t = pieces().find((p) => p.type === "link")!.text; return [...t].length === 156 && t.endsWith("😀…");
 });
 
 // when Slack says no
@@ -152,22 +152,28 @@ await test("a comment's formatting marks are left out of its email, and a link s
   return sent.includes("Big job <b>\\n- see the page (https://x.com/a_(b)) my_file_name 2**3") && sent.includes("Big job &lt;b&gt;") && !sent.includes('href=\\"https://x.com');
 });
 await test("finished tickets: one, or several together, with the title made safe", async () => {
-  const done = (body: string) => ({ ...mail, kind: "finished", body, tickets: { num: 1, title: "<b>Hall</b>", board_id: "B", boards: { name: "R&D" } } });
+  const done = (body: string) => ({ ...mail, kind: "finished", body, tickets: { num: 1, title: "<b>Hall</b>", board_id: "B", boards: { name: "R&D", code: "RD" } } });
   waiting = [done(""), done("2")]; await call("notify"); const [a, b] = emails;
-  return a.subject === "Ann finished a ticket you added: TKT-001 <b>Hall</b>" && a.text.includes("Ann finished a ticket you added on R&D:") && a.text.includes("https://site.test/#/b/B/1") && a.html.includes("Your ticket is finished") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall")
+  return a.subject === "Ann finished a ticket you added: RD-1 <b>Hall</b>" && a.text.includes("Ann finished a ticket you added on R&D:") && a.text.includes("https://site.test/#/b/B/1") && a.html.includes("Your ticket is finished") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall")
     && b.subject === "Ann finished 3 tickets you added" && b.text.includes("Ann finished 3 tickets you added on R&D, including this one:") && b.html.includes("Your tickets are finished") && !/\n2\n/.test(b.text);
+});
+await test("followed tickets: says they follow it, one or several", async () => {
+  const done = (body: string) => ({ ...mail, kind: "followed", body, tickets: { num: 1, title: "<b>Hall</b>", board_id: "B", boards: { name: "R&D", code: "RD" } } });
+  waiting = [done(""), done("2")]; await call("notify"); const [a, b] = emails;
+  return a.subject === "Ann finished a ticket you follow: RD-1 <b>Hall</b>" && a.text.includes("Ann finished a ticket you follow on R&D:") && a.html.includes("A ticket you follow is finished") && !a.html.includes("<b>Hall")
+    && b.subject === "Ann finished 3 tickets you follow" && b.html.includes("Tickets you follow are finished") && !/\n2\n/.test(b.text);
 });
 await test("joining: the owner is told who and which team, and sent to the Team tab", async () => {
   waiting = [{ ...mail, kind: "joined", actor_name: "<i>Bo", teams: { name: "A&B" } }]; await call("notify"); const [m] = emails;
   return m.subject === "<i>Bo has joined A&B on Kanbarn" && m.html.includes("&lt;i&gt;Bo") && m.html.includes("A&amp;B") && !m.html.includes("<i>Bo") && m.html.includes('href="https://site.test/#/account/team"') && !m.text.includes("owner");
 });
-const due = (n: number, late: boolean, title = `Job ${n}`) => ({ late, num: n, title, board_id: "B", board: "R&D" });
+const due = (n: number, late: boolean, title = `Job ${n}`) => ({ late, num: n, title, board_id: "B", board: "R&D", code: "RD" });
 await test("reminders: one email each, late ones first, with links and nothing typed left raw", async () => {
   reminders = [{ id: "r1", email: "a@x.com", name: "Ann", total: 22, items: [due(1, true, "<b>Hall</b>"), due(2, false)] }, { id: "r2", email: "b@x.com", name: "Bo", total: 1, items: [due(3, false)] }];
   const r = await call("remind"), [a, b] = emails;
   return r.status === 200 && JSON.stringify(r) === '{"status":200,"ok":true}' && emails.length === 2 && a.to[0] === "a@x.com" && a.subject === "22 tickets are due tomorrow or now late"
-    && a.text.indexOf("TKT-001 <b>Hall</b> (R&D)") < a.text.indexOf("TKT-002") && a.text.includes("https://site.test/#/b/B/2") && a.text.includes("And 20 more") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall") && a.html.includes("R&amp;D")
-    && b.subject === "Due tomorrow: TKT-003 Job 3" && b.html.includes('href="https://site.test/#/b/B/3"') && b.from === "Kanbarn <t@site.test>" && !did("release_reminders").length;
+    && a.text.includes("RD-1 <b>Hall</b> (R&D)") && a.text.indexOf("RD-1") < a.text.indexOf("RD-2") && a.text.includes("https://site.test/#/b/B/2") && a.text.includes("And 20 more") && a.html.includes("&lt;b&gt;Hall") && !a.html.includes("<b>Hall") && a.html.includes("R&amp;D")
+    && b.subject === "Due tomorrow: RD-3 Job 3" && b.html.includes('href="https://site.test/#/b/B/3"') && b.from === "Kanbarn <t@site.test>" && !did("release_reminders").length;
 });
 await test("reminders: put back if they can't be sent, and nothing sent when there are none", async () => {
   reminders = [{ id: "r1", email: "a@x.com", name: "Ann", total: 1, items: [due(1, true)] }]; mailDown = true; await call("remind"); const back = did("release_reminders"); mailDown = false; reminders = []; await call("remind");

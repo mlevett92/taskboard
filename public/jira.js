@@ -114,8 +114,9 @@ function family(tickets) {
     t.under = fits ? up.key : "";
     if (up) t.parent = up.title; else if (!t.parent) t.parent = t.above[0] || "";
     t.apart = !fits && !!t.parent;
+    t.alone = t.sub && !t.parent;   // a sub-task, in a file that doesn't say what of
   });
-  tickets.forEach(t => { delete t.up; delete t.above; delete t.ref; });
+  tickets.forEach(t => { delete t.up; delete t.sub; delete t.above; delete t.ref; });
 }
 
 // Returns { tickets, projects, skipped, badDates, missed }, or { problem } in words for people.
@@ -153,7 +154,7 @@ function read(text) {
     missed += told.length - comments.length;
     tickets.push({
       key, comments, files: all(r, "attachment", "attachments").map(attached), title, description: plain(named(one(r, "description"), names)), parent: squash(one(r, "parent summary")),
-      epic: /^epic$/i.test(one(r, "issue type", "work type", "work item type", "type")), ref: one(r, "issue id", "work item id").toUpperCase(),
+      epic: /^epic$/i.test(one(r, "issue type", "work type", "work item type", "type")), sub: /^sub-?\s?task$/i.test(one(r, "issue type", "work type", "work item type", "type")), ref: one(r, "issue id", "work item id").toUpperCase(),
       above: all(r, "parent key", "parent id", "parent", "epic link", "custom field (epic link)", "custom field (parent link)"),
       status, column: column(status, one(r, "status category")), priority: priority(one(r, "priority")),
       person: squash(one(r, "assignee")).replace(/^unassigned$/i, "").slice(0, 60), due: when,

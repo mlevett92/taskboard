@@ -116,7 +116,7 @@ with sync_playwright() as p:
     check('import: cards on the board leave out the link back', 'From Trello' not in pg.inner_text('#board') and pg.locator('.card .about').count() == 2)
     pg.locator('.card .title', has_text='Whole card').click(); pg.wait_for_selector('#dlg[open]'); pg.wait_for_timeout(200)
     check('import: the ticket links back to the card', pg.locator('#desc a[href="https://trello.com/c/Abcd0003"]').count() == 1); pg.screenshot(path='shot-trello-ticket.png')
-    pg.wait_for_selector('#clist li'); told = pg.locator('#clist li'); tops = told.locator('.said > div').all_inner_texts()
+    pg.wait_for_selector('#clist li'); told = pg.locator('#clist li'); tops = told.locator('.said > div:not(.reacts)').all_inner_texts()
     check('comments: oldest first, with who wrote them, and a long one split', [t.split(' ')[0] for t in tops] == ['Tom', 'Tom', 'Gone', 'Tom'] and all(', from Trello' in t for t in tops) and told.nth(0).locator('p').inner_text().startswith('First word'))
     check('comments: they keep their dates and words, shown as text', pg.evaluate('__fake.comments.map(c=>c.created_at.slice(0,10))') == ['2026-03-01', '2026-03-01', '2026-03-02', '2026-03-03'] and '<b>Second</b>' in told.nth(2).inner_text() and 'Third, really @Priya @nobody' in told.nth(3).inner_text())
     check('comments: nothing is lost where one is split', pg.evaluate('__fake.comments.slice(0,2).map(c=>c.body).join(" ")') == ('First ' + 'word ' * 500).strip() and pg.evaluate('__fake.comments.every(c=>c.body.length<=2000)'))

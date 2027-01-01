@@ -94,9 +94,11 @@ function read(text) {
     spareSteps += Math.max(0, steps.length - MOST_STEPS);
     const comments = (said.get(c.id) || []).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     missed += Math.max(0, (Number((c.badges || {}).comments) || 0) - comments.length);
+    // Attached files and links. Trello's file only says where they are, and people need to log in there to open them.
+    const files = list(c.attachments).sort(inOrder).map(a => ({ name: squash(a.name), url: words(a.url).trim() })).filter(a => a.name || a.url);
     tickets.push({
       comments, key: /^[a-z0-9]{4,20}$/i.test(words(c.shortLink)) ? "https://trello.com/c/" + c.shortLink : "",
-      title, description: marks(c.desc), parent: "", others,
+      title, description: marks(c.desc), parent: "", others, files,
       status: from.name, at: from.at, column: Jira.column(from.name.replace(/^[^\p{L}\p{N}]+/u, ""), ""), priority: "Medium",
       person, due, sprint: null, finished: !!c.dueComplete, steps: steps.slice(0, MOST_STEPS), labels: [...labels.values()],
     });

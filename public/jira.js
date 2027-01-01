@@ -66,6 +66,12 @@ function comment(cell, monthFirst, names) {
 }
 const named = (text, names) => text.replace(/\[~(?:accountid:)?([^\]\n]+)\]/gi, (all, who) => names.get(who.trim()) ? "@" + names.get(who.trim()) : all);
 
+// A file's cell is "30/Dec/26 9:00 AM;<who>;plan.pdf;https://…". Any other kind is kept as it is, with no address.
+function attached(cell) {
+  const m = /^[^;]*;[^;]*;([\s\S]*);\s*(https?:\/\/\S+)\s*$/i.exec(cell), bare = /^https?:\/\/\S+$/i.test(cell);
+  return m ? { name: squash(m[1]), url: m[2] } : { name: bare ? "" : squash(cell), url: bare ? cell : "" };
+}
+
 // Which column a Jira status belongs in. People can change it before importing.
 function column(status, category) {
   const s = status.toLowerCase(), c = category.toLowerCase();
@@ -128,7 +134,7 @@ function read(text) {
     }).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     missed += told.length - comments.length;
     tickets.push({
-      key, comments, title, description: plain(named(one(r, "description"), names)), parent: squash(one(r, "parent summary")),
+      key, comments, files: all(r, "attachment", "attachments").map(attached), title, description: plain(named(one(r, "description"), names)), parent: squash(one(r, "parent summary")),
       status, column: column(status, one(r, "status category")), priority: priority(one(r, "priority")),
       person: squash(one(r, "assignee")).replace(/^unassigned$/i, "").slice(0, 60), due: when,
       sprint: heads.includes("sprint") ? !!one(r, "sprint") : null,

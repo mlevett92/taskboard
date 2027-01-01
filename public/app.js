@@ -12,7 +12,25 @@ const phone = window.matchMedia("(max-width:600px)");
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");   // people who asked for less movement
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const key = t => "TKT-" + String(t.num).padStart(3, "0");
+// A ticket's number with its board's code in front, such as BP-12. Boards have had codes
+// since 036_board_codes.sql, and before that every ticket was written like TKT-012.
+const codeOf = id => (boards.find(b => b.id === id) || {}).code || "TKT";
+const key = (t, code = codeOf(t.board_id)) => `${code}-${t.num}`;
+// The code for a new board's name, and the next one free if another board has it. These are
+// copies of code_from() and free_code() in the database, which decides, as it also counts
+// boards this person can't see.
+function codeFrom(name) {
+  const words = (name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").match(/[A-Za-z0-9]+/g) || []).map(w => w.toUpperCase());
+  const firsts = words.map(w => w[0]).join("").replace(/^[0-9]+/, "").slice(0, 4);
+  return firsts.length > 1 ? firsts : (words.find(w => /^[A-Z]/.test(w)) || "TKT").slice(0, 3);
+}
+function freeCode(code, taken) {
+  const [, stem, end] = /^(.*?)(\d*)$/.exec(code);
+  let n = Number(end || 1), next = code;
+  if (n > 900) n = 1;
+  while (taken.includes(next)) next = stem.slice(0, 6 - String(++n).length) + n;
+  return next;
+}
 const priOf = t => PRI.includes(t.priority) ? t.priority : "Low";
 const flag = t => el("span", "flag " + priOf(t), priOf(t));
 const byPriority = (a, b) => PRI.indexOf(a.priority) - PRI.indexOf(b.priority) || a.num - b.num;
@@ -59,16 +77,24 @@ const TAB_ROUTE = /^#\/account(?:\/(profile|team|plan|data))?$/;
 const isoDay = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 const dayFromNow = n => { const d = new Date(); d.setDate(d.getDate() + n); return isoDay(d); };
 const isLate = t => !!t.due_date && statusOf(t) !== "done" && t.due_date < dayFromNow(0);
+// "12 Dec", with the year if it isn't this one.
+function shortDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number), other = y !== new Date().getFullYear();
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(other && { year: "numeric" }) });
+}
 // "Overdue, 12 Dec". Finished tickets and those without a date get nothing.
 function dueText(t) {
   if (!t.due_date || statusOf(t) === "done") return "";
   if (t.due_date === dayFromNow(0)) return "Due today";
   if (t.due_date === dayFromNow(1)) return "Due tomorrow";
-  const [y, m, d] = t.due_date.split("-").map(Number), other = y !== new Date().getFullYear();
-  const date = new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(other && { year: "numeric" }) });
-  return (isLate(t) ? "Overdue, " : "Due ") + date;
+  return (isLate(t) ? "Overdue, " : "Due ") + shortDay(t.due_date);
 }
-const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), dueText(t));
+// The same, after when it starts if that's still to come: "Starts 3 Dec, due 12 Dec".
+function datesText(t) {
+  const due = dueText(t), starts = t.start_date && statusOf(t) !== "done" && t.start_date > dayFromNow(0) ? "Starts " + shortDay(t.start_date) : "";
+  return starts && due ? `${starts}, ${due[0].toLowerCase()}${due.slice(1)}` : starts || due;
+}
+const dueLine = t => el("p", "due" + (isLate(t) ? " late" : ""), datesText(t));
 const LOGIN_ROUTE = /^#\/(login|signup|forgot)$/;
 const FORMS = { login: "in", signup: "up", forgot: "forgot" };   // the address of each form, and its mode
 const LINK_ROUTE = /^#\/link\/(confirm|login|invite|reset)\/([\w-]{16,200})$/;   // from an email: see showLink()
@@ -310,7 +336,7 @@ async function route(event) {
     access = {}; members = []; invites = []; expected = []; inviting = null;
     $("members").replaceChildren(); $("invoices").replaceChildren(); $("invoices").hidden = true; $("boards").replaceChildren(); $("own-boards").replaceChildren(); $("board").replaceChildren(); $("me").replaceChildren();
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
-    $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); clearFind(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; access = {}; goLive();
+    $("rlist").replaceChildren(); bin = []; binAsked = false; $("bin-open").hidden = $("side-bin").hidden = true; $("mine-list").replaceChildren(); clearFind(); $("clist").replaceChildren(); $("flist").replaceChildren(); $("slist").replaceChildren(); steps = []; saved = []; covers.clear(); access = {}; goLive();
     boards = []; boardsLoaded = false; renderSide(); doing = null; board = null; tickets = []; loaded = false;
     clearTimeout(tellTimer); slack = null; renderSlack(); say($("slack-msg"), "");
     $("newpw-form").hidden = true; $("auth-form").hidden = false;
@@ -437,6 +463,13 @@ async function fetchMine() {
     .eq("assignee_id", session.user.id).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true }));
   if (error) { offline(error); return null; }   // logs the details
   const names = new Map(((await own).data || []).map(c => [c.id, shownName(c.name)]));
+  // Then the ones they follow. If these can't be fetched, their own tickets still show.
+  const ids = ((await allRows(() => sb.from("ticket_followers").select("ticket_id").eq("user_id", session.user.id).order("ticket_id", { ascending: true }))).data || [])
+    .map(f => f.ticket_id).filter(id => !data.some(t => t.id === id));
+  for (let i = 0; i < ids.length; i += 100) {
+    const more = await sb.from("tickets").select("id,board_id,num,title,status,column_id,priority,due_date,epic").in("id", ids.slice(i, i + 100)).neq("status", "done").order("num", { ascending: true }).order("id", { ascending: true });
+    (more.data || []).forEach(t => data.push({ ...t, followed: true }));
+  }
   return data.map(t => ({ ...t, at: t.epic ? "Epic" : names.get(t.column_id) }));
 }
 let mineShown = "", mineList = [];
@@ -449,13 +482,15 @@ function groupBy(choice) {
 }
 const byDue = (a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999") || byPriority(a, b);
 const boardName = t => (boards.find(b => b.id === t.board_id) || { name: "" }).name;
-function renderMine(list, by = groupBy()) {
-  mineList = list; mineShown = JSON.stringify([list, boards.map(b => b.name)]);
+function renderMine(every, by = groupBy()) {
+  mineList = every; mineShown = JSON.stringify([every, boards.map(b => [b.name, b.code])]);
+  const list = every.filter(t => !t.followed), followed = every.filter(t => t.followed).sort(byDue);
+  const also = followed.length ? [el("h2", "also", "Following"), nameTable(mineTable([["", followed]], "due"), "Tickets you follow")] : [];
   const late = list.filter(isLate), soon = dayFromNow(7), all = [...list].sort(byDue);
   $("mine-summary").textContent = list.length ? `${list.length} open ${list.length === 1 ? "ticket" : "tickets"}` + (late.length ? `, ${late.length} overdue` : "") : "";
   $("group").hidden = !list.length;
   document.getElementsByName("group").forEach(r => { r.checked = r.value === by; });
-  if (!list.length) return $("mine-list").replaceChildren(el("p", "hint", "Nothing is assigned to you. Tickets you're given will appear here."));
+  if (!list.length) return $("mine-list").replaceChildren(el("p", "hint", "Nothing is assigned to you. Tickets you're given will appear here."), ...also);
   const groups = by === "board"
     ? [...new Set(all.map(t => t.board_id))].map(id => all.filter(t => t.board_id === id))
         .map(some => [boardName(some[0]), some]).sort((a, b) => a[0].localeCompare(b[0]))
@@ -465,6 +500,10 @@ function renderMine(list, by = groupBy()) {
       ["Due later", all.filter(t => t.due_date && t.due_date > soon)],
       ["No due date", all.filter(t => !t.due_date)],
     ].filter(g => g[1].length);
+  $("mine-list").replaceChildren(nameTable(mineTable(groups, by), "My tickets"), ...also);
+}
+// `groups` is [name, tickets] for each. One with no name has no heading.
+function mineTable(groups, by) {
   const table = el("table", "tlist by-" + by), head = el("thead"), names = el("tr");
   const titles = ["Ticket", "Title", ...(by === "board" ? [] : ["Board"]), "Status", "Priority", "Due date"];
   names.append(...titles.map(n => part("columnheader", "th", "", n)), part("columnheader", "th", "", el("span", "sr", "Link")));
@@ -472,12 +511,12 @@ function renderMine(list, by = groupBy()) {
   table.append(head, ...groups.map(([name, some]) => {
     const body = el("tbody"), row = el("tr", "group"), title = part("rowheader", "th", "", name);
     title.colSpan = titles.length + 1; title.append(" ", el("span", "count", String(some.length)));
-    row.append(title);
-    body.append(row, ...some.map(t => ticketRow(t, [
+    row.append(title); if (name) body.append(row);
+    body.append(...some.map(t => ticketRow(t, [
       ...(by === "board" ? [] : [["where", boardName(t)]]), ["at", t.at || "Backlog"]])));
     return body;
   }));
-  $("mine-list").replaceChildren(nameTable(table, "My tickets"));
+  return table;
 }
 // Roles are written out because phones lay these tables out as blocks.
 function nameTable(table, name) {
@@ -521,7 +560,7 @@ async function find(quiet) {
   $("find-summary").textContent = offline(error) ? "The search didn't work. Check your connection and try again." : "The search didn't work" + OUR_SIDE;
 }
 function renderFound(words, list) {
-  const now = JSON.stringify([words, list, boards.map(b => b.name)]);
+  const now = JSON.stringify([words, list, boards.map(b => [b.name, b.code])]);
   if (now === foundShown) return;        // so a live update doesn't move the keyboard
   foundShown = words ? now : "";
   const total = list.length ? list[0].total : 0;
@@ -570,7 +609,7 @@ async function openBoard(id, part) {
   // Coming back to the same board, such as from another tab, keeps the search.
   if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; $("efilter").value = ""; calMonth = ""; calOpen.clear(); epicOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
   paintBoardName();
-  render();
+  render(); loadFilters();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
   if (seq !== navSeq) return;
   if (found === null) return;
@@ -915,7 +954,7 @@ async function loadPeople() {
   peopleAt = at;
   const changed = JSON.stringify(members) !== JSON.stringify(m.data);
   members = m.data; invites = i.data; expected = x.data || [];
-  if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); paintTicket(); }
+  if ($("dlg").open) { const was = $("assignee").value; listAssignees(tickets.find(t => t.id === editing), was); paintTicket(); loadFollow(); }
   renderAccess();
   const mine = myself();
   $("me").replaceChildren(...(mine ? [avatar(mine)] : []));
@@ -1012,6 +1051,7 @@ function whyNot(err) {
     return access.max_boards ? `That board wasn't added. Your team's plan allows ${plural(access.max_boards, "board")}.` : "That board wasn't added. Your team has reached its limit.";
   if (err && /ticket isn't on this board any more/.test(err.message || "")) return "That change wasn't saved, because the epic or ticket it's part of has been deleted.";
   if (err && /sub-tasks of its own|can't be part of another/.test(err.message || "")) return "That change wasn't saved, because a sub-task can't have sub-tasks of its own.";
+  if (err && /start after it's due/.test(err.message || "")) return "That change wasn't saved, because the ticket would start after it's due.";
   if (err && /column isn't on this board/.test(err.message || "")) return "That column has been deleted. Choose another one.";
   return offline(err) ? "That change wasn't saved. Check your connection and try again." : "That change wasn't saved" + OUR_SIDE;
 }
@@ -1035,7 +1075,7 @@ function move(id, place) {
   const t = tickets.find(x => x.id === id), to = placeAt(place);
   if (!t || !canWrite() || placeOf(t) === to.id) return;
   const at = goingTo(to), was = [{ id, place: placeOf(t) }];
-  Object.assign(t, at, { status: to.status }); render();
+  Object.assign(t, at, { status: to.status }, justMoved()); render();
   note(`${key(t)} moved to ${to.name}` + (to.status === "done" ? stillOpen(t) : ""), { undo: () => undoMove(was, to) });
   serial(id, async () => {
     const { error } = await sb.from("tickets").update(at).eq("id", id);
@@ -1063,9 +1103,9 @@ function moveTicked(place) {
   if (!canWrite()) return;
   const at = goingTo(to);
   const from = list.map(t => ({ id: t.id, place: placeOf(t) }));
-  const was = list.map(t => ({ t, status: t.status, column_id: t.column_id })), before = list.map(t => queue[t.id]);
+  const was = list.map(t => ({ t, status: t.status, column_id: t.column_id, moved_at: t.moved_at })), before = list.map(t => queue[t.id]);
   tickedNow().forEach(t => ticked.delete(t.id));
-  list.forEach(t => Object.assign(t, at, { status: to.status })); render();
+  list.forEach(t => Object.assign(t, at, { status: to.status }, justMoved())); render();
   if (!list.length) return;
   note(`${plural(list.length, "ticket")} moved to ${to.name}`, { undo: () => undoMove(from, to) });
   const run = attempt("ticked:" + board.id, async () => {
@@ -1082,7 +1122,7 @@ function moveTicked(place) {
   list.forEach(t => { queue[t.id] = run; });   // later changes to these tickets wait for this one
   run.then(err => {
     if (!err) return;
-    was.forEach(({ t, status, column_id }) => { Object.assign(t, { status, column_id }); ticked.add(t.id); });   // still ticked, to try again
+    was.forEach(({ t, status, column_id, moved_at }) => { Object.assign(t, { status, column_id, moved_at }); ticked.add(t.id); });   // still ticked, to try again
     return failed(err);
   });
 }
@@ -1093,7 +1133,7 @@ function undoMove(was, to) {
   const back = was.map(w => ({ ...w, t: tickets.find(t => t.id === w.id) })).filter(w => w.t && placeOf(w.t) === to.id);
   if (!back.length) return note(was.length === 1 ? "That ticket has been moved again since, so it was left where it is." : "Those tickets have been moved again since, so they were left where they are.");
   const before = back.map(w => queue[w.id]), groups = new Map();
-  back.forEach(w => { const from = placeAt(w.place); groups.set(from, [...(groups.get(from) || []), w.id]); Object.assign(w.t, goingTo(from), { status: from.status }); });
+  back.forEach(w => { const from = placeAt(w.place); groups.set(from, [...(groups.get(from) || []), w.id]); Object.assign(w.t, goingTo(from), { status: from.status }, justMoved()); });
   render();
   $("moved").textContent = back.length === 1 ? `${key(back[0].t)} is back in ${placeAt(back[0].place).name}` : `${plural(back.length, "ticket")} put back`;
   const run = attempt("ticked:" + board.id, async () => {
@@ -1106,6 +1146,13 @@ function undoMove(was, to) {
   back.forEach(w => { queue[w.id] = run; });
   run.then(err => { if (err) return failed(err); });
 }
+// Unfinished cards fade once they've been in the same column this many days, and say so.
+const STILL_DAYS = 14;
+function stillFor(t) {
+  const days = t.moved_at && !t.epic && !["backlog", "done"].includes(statusOf(t)) ? Math.floor((Date.now() - Date.parse(t.moved_at)) / 864e5) : 0;
+  return days < STILL_DAYS ? "" : days < 60 ? plural(Math.floor(days / 7), "week") : plural(Math.floor(days / 30), "month");
+}
+const justMoved = () => ({ moved_at: new Date().toISOString() });   // as the database does, until the page hears from it
 // Where a dragged ticket is dropped. A ticked one takes the other ticked ones with it.
 const dropTicket = (id, place) => ticked.has(id) ? moveTicked(place) : move(id, place);
 
@@ -1277,12 +1324,84 @@ const matching = () => {
   const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value, ef = $("efilter").value;
   const inEpic = t => ef === "none" ? !t.epic && !epicOf(t) : t.id === ef || (epicOf(t) || {}).id === ef;
   return tickets.filter(t => (!ef || inEpic(t)) && (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
-    (!q || `${key(t)} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+    (!q || `${key(t)} ${q.startsWith("tkt") ? "TKT-" + String(t.num).padStart(3, "0") : ""} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+};
+// Filters people have saved, only for themselves. One that uses a label or an epic is only
+// for that board, which the database works out, and the rest are on every board.
+let saved = [], dropping = "";          // dropping: the one Delete filter is set up for
+const filterNow = () => { const epic = $("efilter").value; return { words: $("search").value.trim(), priority: $("filter").value, person: $("pfilter").value, label_id: $("lfilter").value || null, epic_id: epic && epic !== "none" ? epic : null, no_epic: epic === "none" }; };
+const sameFilter = (f, now = filterNow()) => Object.keys(now).every(k => String(f[k] || "").toLowerCase() === String(now[k] || "").toLowerCase());
+const anyFilter = () => Object.values(filterNow()).some(Boolean);
+function setFilter(f) {
+  $("search").value = f ? f.words : ""; $("filter").value = f ? f.priority : ""; $("pfilter").value = f ? f.person : "";
+  $("lfilter").value = f && f.label_id || ""; $("efilter").value = f ? f.no_epic ? "none" : f.epic_id || "" : "";
+  render();
+}
+async function loadFilters() {
+  const { data, error } = await sb.from("saved_filters").select("id,name,words,priority,person,label_id,epic_id,no_epic,board_id")
+    .eq("user_id", session.user.id).order("created_at", { ascending: true }).order("id", { ascending: true });
+  if (error) return offline(error);      // the filters themselves still work
+  saved = data; if (board) paintFilters();
+}
+function paintFilters() {
+  const list = saved.filter(f => !f.board_id || f.board_id === board.id), on = list.find(f => sameFilter(f)), box = $("saved"), shown = JSON.stringify(list);
+  if (box.dataset.shown !== shown) { box.replaceChildren(new Option("Saved filters", ""), ...list.map(f => new Option(f.name, f.id))); box.dataset.shown = shown; }
+  box.value = on ? on.id : ""; box.hidden = !list.length;
+  const left = [$("save-filter"), $("drop-filter")].includes(document.activeElement);
+  $("save-filter").hidden = !loaded || !!on || !anyFilter(); $("drop-filter").hidden = !on;
+  if (left && !document.activeElement.checkVisibility()) ($("save-filter").hidden ? $("drop-filter").hidden ? $("search") : $("drop-filter") : $("save-filter")).focus();
+  if (dropping === (on ? on.id : "")) return;
+  dropping = on ? on.id : ""; $("drop-filter").textContent = "Delete filter";
+  if (on) twoStep($("drop-filter"), "Confirm: delete filter", async () => {
+    const { error } = await sb.from("saved_filters").delete().eq("id", on.id);
+    dropping = ""; $("drop-filter").textContent = "Delete filter";
+    if (error) { note(whyNot(error), { bad: true }); return paintFilters(); }
+    saved = saved.filter(f => f !== on && f.id !== on.id); note(`Deleted the filter “${on.name}”`); if (board) paintFilters();
+    if ([document.body, $("drop-filter")].includes(document.activeElement)) ($("save-filter").hidden ? $("search") : $("save-filter")).focus();
+  });
+}
+$("saved").onchange = () => {
+  const f = saved.find(x => x.id === $("saved").value);
+  setFilter(f);
+  if (!f || sameFilter(f)) return;
+  setFilter(null); note(`“${f.name}” can't be used on this board, because it's for a person, label or epic that isn't here.`);
+};
+$("save-filter").onclick = () => {
+  const now = filterNow(), named = ["filter", "pfilter", "lfilter", "efilter"].filter(id => $(id).value).map(id => $(id).selectedOptions[0].text);
+  $("fname").value = [...named, ...(now.words ? [now.words] : [])].join(", ").slice(0, 40).trim(); say($("fsaid"), "");
+  $("fwhere").textContent = now.label_id || now.epic_id ? `Only you will see it, and only on this board, as it uses ${now.label_id ? "a label" : "an epic"} from here.` : "Only you will see it, on every board in this team.";
+  $("fdlg").showModal(); $("fname").select();
+};
+$("fcancel").onclick = () => $("fdlg").close();
+$("fform").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("fname").value.replace(/\s+/g, " ").trim(), now = filterNow();
+  if (!name) return say($("fsaid"), "Type a name for the filter.", true);
+  $("fsave").disabled = true;
+  const { data, error } = await sb.from("saved_filters").insert({ name, ...now }).select().single();
+  $("fsave").disabled = false;
+  if (error) return say($("fsaid"), error.code === "P0001" && !access.suspended ? error.message : whyNot(error), true);
+  saved.push(data); $("fdlg").close(); if (board) paintFilters(); note(`Saved the filter “${data.name}”`);
 };
 // A ticked ticket hidden by the search or a filter keeps its tick but isn't counted or moved.
 // Nothing can be ticked on the calendar or the Epics tab.
 const onView = t => !dated && !grouped && !t.epic && (statusOf(t) === "backlog") === planning;
-const tickedNow = () => matching().filter(t => ticked.has(t.id) && onView(t));
+// Sub-tasks can be hidden on the board and the backlog, which is remembered on this device. One
+// whose ticket is archived isn't a sub-task here (see isSub), so it can't go missing.
+let noSubs = false;
+try { noSubs = localStorage.getItem("hide-subs") === "yes"; } catch (_) { /* storage can be switched off */ }
+const hiddenSub = t => noSubs && isSub(t);
+function paintSubs(shown) {
+  $("subs-box").hidden = !!partNow() || !tickets.some(isSub); $("subs").checked = noSubs;
+  const n = shown.filter(t => hiddenSub(t) && onView(t)).length;
+  $("subs-count").textContent = n ? ` (${n})` : "";   // how many are out of sight, so a search isn't a puzzle
+}
+$("subs").onchange = () => {
+  noSubs = $("subs").checked;
+  try { if (noSubs) localStorage.setItem("hide-subs", "yes"); else localStorage.removeItem("hide-subs"); } catch (_) { /* as above */ }
+  render();
+};
+const tickedNow = () => matching().filter(t => ticked.has(t.id) && onView(t) && !hiddenSub(t));
 function tickBox(t, change) {
   const tick = el("input"), hit = el("label", "tick"); tick.type = "checkbox"; tick.dataset.act = "pick"; tick.checked = ticked.has(t.id);
   tick.onchange = () => { if (tick.checked) ticked.add(t.id); else ticked.delete(t.id); change(); };
@@ -1323,7 +1442,8 @@ function render() {
   const filtered = !!($("search").value.trim() || ["filter", "lfilter", "pfilter", "efilter"].some(id => $(id).value));
   const writable = canWrite();
   $("new").disabled = !writable; $("new").textContent = grouped ? "New epic" : "New ticket";
-  const shown = matching(), work = shown.filter(t => !t.epic);     // epics are only on their own tab and the calendar
+  const shown = matching(), work = shown.filter(t => !t.epic && !hiddenSub(t));     // epics are only on their own tab and the calendar
+  paintSubs(shown);
   if (loaded) ticked.forEach(id => { if (!tickets.some(t => t.id === id && onView(t))) ticked.delete(id); });
 
   const spot = focusSpot(), was = cardSpots();
@@ -1404,24 +1524,26 @@ function render() {
         num.append(el("span", "key", key(t))); meta.append(num);
       }
       meta.append(flag(t));
-      card.append(meta, title);
+      if (t.cover) card.append(coverOf(t));
+      card.append(meta, ...[partLine(t)].filter(Boolean), title);
       // The links back to Trello or Jira's files are only worth showing inside the ticket.
       const about = plain(t.description).replace(FROM.Trello, "").replace(ATTACHED, "").trim();
       if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
-      if (partLine(t)) card.append(partLine(t));
       if (labelsOf(t).length || epicOf(t)) card.append(tagsOf(t));
-      if (dueText(t) || t.steps || partsOf(t).n) {
-        const line = el("div", "facts"); if (dueText(t)) line.append(dueLine(t)); if (partsOf(t).n) line.append(partsClip(t)); if (t.steps) line.append(ticksOf(t));
+      if (datesText(t) || t.steps || partsOf(t).n) {
+        const line = el("div", "facts"); if (datesText(t)) line.append(dueLine(t)); if (partsOf(t).n) line.append(partsClip(t)); if (t.steps) line.append(ticksOf(t));
         card.append(line);
       }
+      const still = stillFor(t); if (still) { card.classList.add("still"); card.append(el("p", "unmoved", `Not moved for ${still}`)); }
       card.append(foot); c.append(card);
     });
     if (!list.length) c.append(el("p", "empty", none));
     return c;
   }));
-  paintPicked();
+  paintPicked(); paintFilters();
   glide(was);
   spot();
+  loadCovers();
 }
 // How far a ticket's checklist has got, such as 3/5.
 function ticksOf(t) {
@@ -1484,8 +1606,11 @@ function backlogTable(list, writable) {
 // a list of the days that have any. The bar above it is in the page, so changing month
 // doesn't take the keyboard off its buttons.
 const DAY_FULL = 3;                    // how many tickets a day shows before "more"
+const BARS_FULL = 3;                   // and how many bars, for tickets that have started but aren't due yet
 const dateOf = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
 const dayWords = (iso, how = { weekday: "long", day: "numeric", month: "long" }) => dateOf(iso).toLocaleDateString("en-GB", how);
+const dayAfter = (iso, n) => { const d = dateOf(iso); d.setDate(d.getDate() + n); return isoDay(d); };
+const daysFrom = (from, to) => Math.round((dateOf(to) - dateOf(from)) / 864e5);
 const monthNow = () => calMonth || dayFromNow(0).slice(0, 7);
 function showMonth(by) {
   const [y, m] = monthNow().split("-").map(Number), to = isoDay(new Date(y, m - 1 + by, 1)).slice(0, 7);
@@ -1507,6 +1632,10 @@ function calendar(shown, writable, filtered) {
   const days = phone.matches ? all.filter(d => d.startsWith(month)) : all, on = new Map(days.map(d => [d, []]));
   shown.forEach(t => { if (on.has(t.due_date)) on.get(t.due_date).push(t); });
   on.forEach(list => list.sort((a, b) => (statusOf(a) === "done") - (statusOf(b) === "done") || byPriority(a, b)));
+  // Tickets that start before they're due have a bar from that day until the day before, where
+  // their card is. One with no due date has a bar on the day it starts.
+  const running = shown.filter(t => t.start_date && (!t.due_date || t.start_date < t.due_date)).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.num - b.num);
+  const lastOf = t => t.due_date ? dayAfter(t.due_date, -1) : t.start_date;
   const here = [...on.values()].flat().length, elsewhere = shown.filter(t => t.due_date).length - here;
   const undated = shown.filter(t => !t.epic && !t.due_date && statusOf(t) !== "done").length;
   $("cal-month").textContent = words;
@@ -1514,11 +1643,30 @@ function calendar(shown, writable, filtered) {
     !here && (filtered ? "No matches here" : "Nothing due this month"),
     (!here || filtered) && elsewhere && `${plural(elsewhere, "ticket")} due in other months`,
     undated && `${plural(undated, "open ticket")} with no due date`].filter(Boolean).join(" · ");
-  const parts = day => {
-    const list = on.get(day), open = calOpen.has(day) || list.length <= DAY_FULL + 1, out = [];   // never "1 more"
+  // Each ticket keeps one line all week, so its bar is straight. Returns each day's lines.
+  const linesFor = week => {
+    const lines = new Map(week.map(d => [d, []]));
+    running.forEach(t => {
+      const days = week.filter(d => d >= t.start_date && d <= lastOf(t)); if (!days.length) return;
+      let i = 0; while (days.some(d => lines.get(d)[i])) i++;
+      days.forEach(d => { lines.get(d)[i] = { t, days }; });
+    });
+    return lines;
+  };
+  // The bar is drawn in its first cell of the week and reaches over the rest, which leave a gap for it.
+  const bars = (day, lines, all) => {
+    const list = Array.from(lines.get(day)).slice(0, all ? undefined : BARS_FULL); if (!list.some(Boolean)) return [];
+    const ul = el("ul", "spans");
+    ul.append(...list.map(x => { if (x && x.days[0] === day) return spanBar(x.t, x.days, lastOf(x.t)); const gap = el("li", "gap"); gap.setAttribute("aria-hidden", "true"); return gap; }));
+    return [ul];
+  };
+  const parts = (day, lines, allBars) => {
+    const list = on.get(day), open = calOpen.has(day) || list.length <= DAY_FULL + 1, out = lines ? bars(day, lines, allBars) : [];   // never "1 more"
+    const spare = lines ? lines.get(day).slice(BARS_FULL).filter(Boolean).length : 0;
     if (list.length) { const ul = el("ul"); ul.append(...(open ? list : list.slice(0, DAY_FULL)).map(t => dueCard(t, writable))); out.push(ul); }
-    if (list.length > DAY_FULL + 1) {
-      const more = el("button", "more", open ? "Show fewer" : `${list.length - DAY_FULL} more`); more.type = "button"; more.dataset.act = "more"; more.setAttribute("aria-expanded", open);
+    const hidden = (open ? 0 : list.length - DAY_FULL) + (allBars ? 0 : spare);
+    if (hidden || calOpen.has(day) && (spare || list.length > DAY_FULL + 1)) {
+      const open = !hidden, more = el("button", "more", open ? "Show fewer" : `${hidden} more`); more.type = "button"; more.dataset.act = "more"; more.setAttribute("aria-expanded", open);
       more.append(el("span", "sr", ", " + dayWords(day)));
       more.onclick = () => { if (open) calOpen.delete(day); else calOpen.add(day); render(); };
       out.push(more);
@@ -1531,10 +1679,13 @@ function calendar(shown, writable, filtered) {
     add.onclick = () => openEditor(null, "", day);
     return add;
   };
-  if (phone.matches) return days.filter(d => on.get(d).length).map(day => {
+  // A phone has no room for bars, so a ticket is listed on the day it starts as well.
+  const begin = day => running.filter(t => t.start_date === day);
+  if (phone.matches) return days.filter(d => on.get(d).length || begin(d).length).map(day => {
     const box = el("section", "cday"), top = el("div", "ctop"), h = el("h3", null, dayWords(day));
     box.dataset.day = day; if (day === today) { box.classList.add("now-day"); h.append(el("span", "count", "Today")); }
-    top.append(h, adder(day)); box.append(top, ...parts(day));
+    const starts = el("ul"); starts.append(...begin(day).map(t => dueCard(t, false, true)));
+    top.append(h, adder(day)); box.append(top, ...(begin(day).length ? [starts] : []), ...parts(day));
     return box;
   });
 
@@ -1543,14 +1694,14 @@ function calendar(shown, writable, filtered) {
   names.append(...all.slice(0, 7).map(d => { const th = el("th", null, dayWords(d, { weekday: "short" })); th.scope = "col"; return th; }));
   head.append(names); table.append(head, body);
   for (let i = 0; i < days.length; i += 7) {
-    const row = el("tr"); body.append(row);
-    row.append(...days.slice(i, i + 7).map(day => {
+    const row = el("tr"), week = days.slice(i, i + 7), lines = linesFor(week), allBars = week.some(d => calOpen.has(d)); body.append(row);
+    row.append(...week.map(day => {
       const cell = el("td"), top = el("div", "dtop"), num = el("time", null), n = dateOf(day).getDate();
       cell.dataset.day = num.dateTime = day; cell.classList.toggle("out", !day.startsWith(month));
       const short = el("span", null, n === 1 ? dayWords(day, { day: "numeric", month: "short" }) : String(n)); short.setAttribute("aria-hidden", "true");
       num.append(short, el("span", "sr", dayWords(day)));
       if (day === today) cell.setAttribute("aria-current", "date");
-      top.append(num, adder(day)); cell.append(top, ...parts(day));
+      top.append(num, adder(day)); cell.append(top, ...parts(day, lines, allBars));
       cell.ondragover = e => { if (dragId) { e.preventDefault(); cell.classList.add("over"); } };
       cell.ondragleave = e => { if (!cell.contains(e.relatedTarget)) cell.classList.remove("over"); };
       cell.ondrop = e => { e.preventDefault(); cell.classList.remove("over"); const id = dragId; dragId = null; if (id) moveDue(id, day); };
@@ -1559,41 +1710,57 @@ function calendar(shown, writable, filtered) {
   }
   return [table];
 }
-// One ticket on its day. The link covers all of it, and opens the ticket here unless
-// someone asks for a new tab.
-function dueCard(t, writable) {
+const openFrom = (link, t) => { link.href = `#/b/${t.board_id}/${t.num}`; link.draggable = false; link.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openEditor(t); }; };
+// A ticket's bar for one week, over `days`. An end that carries on into another week is square.
+function spanBar(t, days, last) {
+  const li = el("li", "dspan " + flagTint(t.epic ? t : placeAt(placeOf(t)))), link = el("a", null, t.title), from = t.start_date, n = days.length;
+  const words = t.due_date ? `${dayWords(from)} to ${dayWords(t.due_date)}` : `starts ${dayWords(from)}`;
+  li.classList.toggle("finished", statusOf(t) === "done"); li.classList.toggle("before", from < days[0]); li.classList.toggle("after", last > days[n - 1]);
+  li.style.width = `calc(${n * 100}% + ${(n - 1) * 9}px)`;      // 9px is a cell's padding and border
+  li.title = `${key(t)}: ${t.title}\n${words[0].toUpperCase()}${words.slice(1)}`;
+  link.dataset.act = "span"; link.dataset.ticket = t.id; openFrom(link, t);
+  link.append(el("span", "sr", `, ${words}`)); li.append(link);
+  return li;
+}
+// One ticket on its day, or with `starts` the day it begins. The link covers all of it, and
+// opens the ticket here unless someone asks for a new tab.
+function dueCard(t, writable, starts) {
   const li = el("li", "dcard " + flagTint(t.epic ? t : placeAt(placeOf(t)))), link = el("a", "title"), at = t.epic ? (statusOf(t) === "done" ? "Finished epic" : "Epic") : placeAt(placeOf(t)).name, late = isLate(t), who = nameOf(t) || "Unassigned";
-  li.dataset.id = t.id; li.classList.toggle("finished", statusOf(t) === "done"); li.title = `${key(t)}: ${t.title}\n${late ? "Overdue, " : ""}${at}, ${priOf(t)} priority, ${who}`;
-  link.href = `#/b/${t.board_id}/${t.num}`; link.dataset.act = "open"; link.draggable = false;
-  link.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openEditor(t); };
-  const where = el("span", "in"); if (late) where.append(el("strong", "late", "Overdue"), " "); where.append(at);
+  if (!starts) li.dataset.id = t.id;
+  li.classList.toggle("finished", statusOf(t) === "done"); li.title = `${key(t)}: ${t.title}\n${late ? "Overdue, " : ""}${at}, ${priOf(t)} priority, ${who}`;
+  link.dataset.act = starts ? "span" : "open"; if (starts) link.dataset.ticket = t.id; openFrom(link, t);
+  const where = el("span", "in"); if (starts) where.append(t.due_date ? `Starts, due ${shortDay(t.due_date)}. ` : "Starts. "); else if (late) where.append(el("strong", "late", "Overdue"), " "); where.append(at);
   link.append(where, el("span", "sr", ": "), el("span", "name", t.title));
   li.append(link);
   if (phone.matches) { const more = el("div", "dmeta"), person = personOf(t); more.append(flag(t)); if (person) more.append(avatar(person)); more.append(el("span", "who", who)); li.append(more); }
   else link.append(el("span", "sr", `, ${priOf(t)} priority, ${who}`));
   li.draggable = writable && !phone.matches;
-  li.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); };
-  li.ondragend = () => { dragId = null; if (stale) refreshSoon(); };
+  // Bars reach over other days, so they let a ticket through while it's being dragged.
+  li.ondragstart = e => { dragId = t.id; e.dataTransfer.setData("text/plain", t.id); setTimeout(() => $("board").classList.add("moving")); };
+  li.ondragend = () => { dragId = null; $("board").classList.remove("moving"); if (stale) refreshSoon(); };
   return li;
 }
+// A start date moves with it, so the ticket still takes as long.
 function moveDue(id, day) {
-  const t = tickets.find(x => x.id === id), was = t && t.due_date;
-  if (!t || !canWrite() || was === day) return;
-  t.due_date = day; render();
-  note(`${key(t)} is now due ${dayWords(day)}`, { undo: () => undoDue(id, was, day) });
+  const t = tickets.find(x => x.id === id);
+  if (!t || !canWrite() || t.due_date === day) return;
+  const both = t.start_date && t.due_date, was = { due_date: t.due_date, ...(both && { start_date: t.start_date }) };
+  const to = { due_date: day, ...(both && { start_date: dayAfter(t.start_date, daysFrom(t.due_date, day)) }) };
+  Object.assign(t, to); render();
+  note(`${key(t)} ${both ? `now starts ${dayWords(to.start_date)} and is due` : "is now due"} ${dayWords(day)}`, { undo: () => undoDue(id, was, to) });
   serial(id, async () => {
-    const { error } = await sb.from("tickets").update({ due_date: day }).eq("id", id);
+    const { error } = await sb.from("tickets").update(to).eq("id", id);
     if (error) throw error;
   });
 }
-// Puts the date back, unless someone has changed it again since.
-function undoDue(id, was, day) {
+// Puts the dates back, unless someone has changed them again since.
+function undoDue(id, was, to) {
   const t = board && canWrite() && tickets.find(x => x.id === id);
-  if (!t || t.due_date !== day) return note("That ticket has changed again since, so it was left as it is.");
-  t.due_date = was; render();
-  $("moved").textContent = `${key(t)} is due ${dayWords(was)} again`;
+  if (!t || Object.keys(to).some(k => t[k] !== to[k])) return note("That ticket has changed again since, so it was left as it is.");
+  Object.assign(t, was); render();
+  $("moved").textContent = `${key(t)} is due ${dayWords(was.due_date)} again`;
   serial(id, async () => {
-    const { error } = await sb.from("tickets").update({ due_date: was }).eq("id", id).eq("due_date", day);
+    const { error } = await sb.from("tickets").update(was).eq("id", id).eq("due_date", to.due_date);
     if (error) throw error;
   });
 }
@@ -1630,7 +1797,8 @@ function focusSpot() {
   };
   const day = !card && on && on.closest("#board [data-day]");      // a button on the calendar
   if (day) return () => {
-    const to = document.querySelector(`#board [data-day="${day.dataset.day}"] [data-act="${on.dataset.act}"]:enabled`) || tabNow();
+    const to = on.dataset.ticket && document.querySelector(`#board [data-act=span][data-ticket="${on.dataset.ticket}"]`)
+      || document.querySelector(`#board [data-day="${day.dataset.day}"] [data-act="${on.dataset.act}"]:enabled`) || tabNow();
     to.focus({ preventScroll: true });
   };
   if (!card && (!on || on.id !== "done-dots")) return () => {};
@@ -2060,17 +2228,17 @@ function openProfile() {
   pickColour("colour", p.colour);
   say($("pmsg"), ""); $("psave").disabled = false; paintLook(); $("pdlg").showModal();
 }
-// Crops to a square and shrinks it, so any photo becomes a few kilobytes. Redrawing
-// also drops hidden details such as where the photo was taken.
-async function shrink(file, size = 192, most = 40000) {
-  const img = await createImageBitmap(file), side = Math.min(img.width, img.height);
-  const c = el("canvas"); c.width = c.height = size;
+// Crops to a square, or to `tall`, and shrinks it, so any photo becomes a few kilobytes.
+// Redrawing also drops hidden details such as where the photo was taken.
+async function shrink(file, size = 192, most = 40000, tall = size) {
+  const img = await createImageBitmap(file), by = Math.min(img.width / size, img.height / tall), wide = size * by, high = tall * by;
+  const c = el("canvas"); c.width = size; c.height = tall;
   const g = c.getContext("2d");
-  g.fillStyle = "#fff"; g.fillRect(0, 0, size, size);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, size, tall);
   g.imageSmoothingQuality = "high";
-  g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  g.drawImage(img, (img.width - wide) / 2, (img.height - high) / 2, wide, high, 0, 0, size, tall);
   img.close();
-  // The database limits how long it can be: 40,000 characters, or 8,000 for a preview.
+  // The database limits how long it can be: 40,000 characters, 30,000 for a cover or 8,000 for a preview.
   for (const q of [.85, .7, .5, .3]) { const out = c.toDataURL("image/jpeg", q); if (out.length <= most) return out; }
   throw new Error("Picture too detailed to shrink");
 }
@@ -2157,6 +2325,29 @@ $("bshare").onclick = () => {
     note(`Everyone in ${access.team_name} can now see ${name}.`);
   });
 };
+// The board's ticket code. For a new board it follows the name until someone types their own.
+let codeTyped = false;
+const codesTaken = () => boards.filter(b => boardMode === "new" || !board || b.id !== board.id).map(b => b.code);
+const codeNow = () => freeCode($("bcode").value || codeFrom($("bname").value), codesTaken());
+function paintCode() {
+  const typed = $("bcode").value, code = codeNow(), other = typed && code !== typed && boards.find(b => b.code === typed);
+  $("bcode-hint").textContent = (other ? `${other.name} already uses ${typed}. ` : "")
+    + (boardMode === "edit" && code !== board.code ? `Every ticket here changes too, so ${board.code}-1 becomes ${code}-1. Links to them still work.`
+      : typed ? `Tickets on this board are numbered ${code}-1, ${code}-2 and so on.` : "It goes in front of each ticket's number. Leave it empty to use the board's initials.");
+}
+$("bcode").oninput = () => {
+  const box = $("bcode"), at = box.selectionStart, tidy = text => text.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^[0-9]+/, "");
+  const now = tidy(box.value), caret = tidy(box.value.slice(0, at)).length;
+  if (now !== box.value) { box.value = now; box.setSelectionRange(caret, caret); }
+  codeTyped = !!now; paintCode();
+};
+$("bname").oninput = () => {
+  if (boardMode === "new" && !codeTyped) { $("bcode").value = ""; if ($("bname").value.trim()) $("bcode").value = codeNow(); }
+  paintCode();
+};
+// The database may have had to give a different one. It isn't said why, as the board that has
+// it could be private to someone else.
+const codeNote = (wanted, got) => got && got !== wanted ? `${wanted} wasn't free, so this board's ticket code is ${got}.` : "";
 // `who` is the choice to start with for a new board: "team" or "me".
 function openBoardDialog(m, who = "team") {
   boardMode = m; boardArmed = shareArmed = false;
@@ -2164,6 +2355,7 @@ function openBoardDialog(m, who = "team") {
   $("bshare-row").hidden = m === "new" || !board.private || !canWrite(); paintShare();
   $("bdtitle").textContent = m === "new" ? "New board" : "Board settings";
   $("bname").value = m === "new" ? "" : board.name;
+  $("bcode").value = m === "new" ? "" : board.code || ""; codeTyped = m !== "new"; paintCode();
   pickColour("bcolour", m === "new" ? "grey" : board.colour);
   $("bdel").hidden = m === "new" || board.can_delete === false; $("bdel").textContent = "Delete board";
   $("bsave").disabled = m === "new" ? !canAddBoard() : !canWrite();
@@ -2194,24 +2386,32 @@ $("bdel").onclick = () => {
 $("bform").onsubmit = e => {
   e.preventDefault();
   const name = $("bname").value.trim(), colour = pickedColour("bcolour"), secret = $("bform").elements.bwho.value === "me";
+  const code = codeNow(), chosen = codeTyped;
   if (!name) { $("bname").value = ""; $("bname").reportValidity(); return; }
   if (boardMode === "new" ? !canAddBoard() : !canWrite()) return;
   $("bdlg").close();
   if (boardMode === "new") {
     serial("board:new", async () => {
-      const { data, error } = await sb.from("boards").insert({ name, ...(colour !== "grey" && { colour }), ...(secret && { private_to: session.user.id }) }).select().single();
+      const { data, error } = await sb.from("boards").insert({ name, ...(colour !== "grey" && { colour }), ...(chosen && { code }), ...(secret && { private_to: session.user.id }) }).select().single();
       if (error) throw error;
+      if (chosen) carryNote = codeNote(code, data.code);
       location.hash = "#/b/" + data.id;     // opens the new board
     });
   } else {
     const id = board.id;
     // Only send what changed, so a team-mate's edit to the other isn't undone.
-    const changed = { ...(name !== board.name && { name }), ...(colour !== (board.colour || "grey") && { colour }) };
+    const changed = { ...(name !== board.name && { name }), ...(colour !== (board.colour || "grey") && { colour }), ...(code !== board.code && { code }) };
     if (!Object.keys(changed).length) return;
     Object.assign(board, changed); paintBoardName(); document.title = name + " · Kanbarn";
+    if (changed.code) render();
     serial("board:" + id, async () => {
-      const { error } = await sb.from("boards").update(changed).eq("id", id);
+      const { data, error } = await sb.from("boards").update(changed).eq("id", id).select("id,code");
       if (error) throw error;
+      const got = changed.code && data[0] && data[0].code, mine = boards.find(b => b.id === id);
+      if (!got || got === code) return;
+      if (mine) mine.code = got;
+      if (board && board.id === id) { board.code = got; render(); }
+      note(codeNote(code, got));
     });
   }
 };
@@ -2293,7 +2493,11 @@ function showImport() {
   if (job.spareSteps) notes.push(`${plural(job.spareSteps, "checklist step")} won't fit, as a ticket can have up to 50.`);
   if (found.some(t => t.comments.length)) notes.push("Comments keep their writer's name and date. Everyone who can see the board can read them.");
   if (job.missed) notes.push(trello ? `${plural(job.missed, "older comment")} will stay in Trello, as its file only has a board's latest 1,000 changes.` : `${plural(job.missed, "comment")} couldn't be read, so ${job.missed === 1 ? "it" : "they"} will stay in Jira.`);
-  const apart = found.filter(t => t.apart).length;
+  const topKeys = new Set(found.filter(t => t.epic).map(t => t.key)), own = topKeys.size, subs = found.filter(t => t.under && !topKeys.has(t.under)).length;
+  if (subs) notes.unshift("Sub-tasks go on the board as cards of their own, in the column for their status. Each card says which ticket it's a sub-task of.");
+  if (own) notes.unshift("Epics go on the board's Epics tab, not in its columns.");
+  const apart = found.filter(t => t.apart).length, alone = found.filter(t => t.alone).length;
+  if (alone) notes.unshift(`${plural(alone, "sub-task")} will be ${alone === 1 ? "an ordinary ticket" : "ordinary tickets"}, because this file doesn't say which ticket ${alone === 1 ? "it's" : "they're"} part of. To keep them linked, choose "Export CSV - all fields" in Jira and use that file instead.`);
   if (apart) notes.push(`${plural(apart, "ticket")} ${apart === 1 ? "is" : "are"} part of something that isn't in this file, or is above an epic. ${apart === 1 ? "Its description says" : "Their descriptions say"} what.`);
   if (skipped) notes.push(`${plural(skipped, trello ? "card" : "row")} without a title will be left out.`);
   if (badDates) notes.push(`${plural(badDates, "due date")} couldn't be read, so ${badDates === 1 ? "that ticket" : "those tickets"} won't have one.`);
@@ -2613,17 +2817,18 @@ function openEditor(t, into, due, { under = "", epic = false } = {}) {
   $("status").replaceChildren(...(making ? EPIC_PLACES : places()).map(p => new Option(p.name, p.id)));
   $("status").value = at;
   $("title").readOnly = !canWrite(); $("desc").contentEditable = canWrite(); $("desc").setAttribute("aria-readonly", !canWrite()); $("dbar").hidden = !canWrite();
-  ["status", "assignee", "priority", "due", "tepic", "tcolour"].forEach(id => { $(id).disabled = !canWrite(); });
+  ["status", "assignee", "priority", "due", "starts", "tepic", "tcolour"].forEach(id => { $(id).disabled = !canWrite(); });
   $("priority").value = t ? priOf(t) : "Medium";
   listAssignees(t);
-  $("due").value = (t ? t.due_date : due) || "";
+  $("due").value = (t ? t.due_date : due) || ""; $("starts").value = t && t.start_date || "";
   $("tcolour").value = t && COLOURS.includes(t.colour) ? t.colour : EPIC_COLOURS[tickets.filter(x => x.epic).length % COLOURS.length]; $("tcolour-row").hidden = !making;
   showAbove(t, under);
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); stopFixing(); $("cform").classList.remove("used"); say($("cmsg"), "");
   $("history").hidden = !t; $("history").open = false; $("hlist").replaceChildren(); say($("hmsg"), "");
-  if (t) loadComments();
+  reacting = null; if (t) loadComments();
+  $("follow").hidden = true; if (t) loadFollow();
   $("checklist").hidden = !t || !t.steps; showAddStep(false);
   steps = []; stepOpen = null; paintSteps(); $("stext").value = ""; say($("smsg"), "");
   if (t) loadSteps();
@@ -2654,7 +2859,7 @@ function paintTicket() {
 $("new").onclick = () => openEditor(null, "", "", { epic: grouped });
 // What's in the form, to tell whether anything has been changed.
 let opened = "";
-const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels(), $("tepic").value, $("tcolour").value]);
+const formNow = () => JSON.stringify([$("title").value, $("desc").value, $("status").value, $("priority").value, $("assignee").value, $("due").value, pickedLabels(), $("tepic").value, $("tcolour").value, $("starts").value]);   // part-off counts along these
 const unsaved = () => $("dlg").open && (formNow() !== opened || commentWaiting() || !!typed("stext") || !!stepWords() || !!typed("ptext"));
 function leaveTicket() {
   if (saving) return;                  // it closes by itself once it's saved
@@ -2740,6 +2945,7 @@ let saving = false;
 async function saveTicket(title, archive) {
   const id = editing, boardId = board.id;
   if (typed("desc").length > 4000) return "The description is too long. It can be up to 4,000 characters, and formatting uses a few.";
+  if ($("starts").value && $("due").value && $("starts").value > $("due").value) return "The start date is after the due date. Change one of them.";
   // A comment that was typed but not added yet is saved too.
   if (id && commentWaiting() && !await addComment()) return "The ticket wasn't saved, because your comment couldn't be.";
   // So is a checklist step.
@@ -2747,7 +2953,7 @@ async function saveTicket(title, archive) {
   // And a sub-task.
   if (id && typed("ptext") && !await addPart()) return making ? "The epic wasn't saved, because the new ticket couldn't be added." : "The ticket wasn't saved, because its new sub-task couldn't be added.";
   const at = placeAt($("status").value);
-  const data = { title, description: $("desc").value.trim(), ...goingTo(at), priority: $("priority").value, due_date: $("due").value || null, label_ids: pickedLabels(),
+  const data = { title, description: $("desc").value.trim(), ...goingTo(at), priority: $("priority").value, start_date: $("starts").value || null, due_date: $("due").value || null, label_ids: pickedLabels(),
     ...(making ? { colour: $("tcolour").value } : { parent_id: $("tepic").value || null }) };
   const who = $("assignee").value, given = who && who !== KEEP && who !== session.user.id;
   if (who !== KEEP) Object.assign(data, who ? { assignee_id: who } : { assignee_id: null, assignee: "" });
@@ -2787,7 +2993,7 @@ async function saveTicket(title, archive) {
   else if (finished) sendSoon();
   else if (changed.assignee_id) tellSlack();
   if (!here()) return "";
-  Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status });
+  Object.assign(tickets.find(x => x.id === id) || t, changed, { status: at.status }, "column_id" in changed && justMoved());
   countKin();
   if (finished && stillOpen(t)) note(key(t) + " is finished" + stillOpen(t));
   if (changed.archived) {
@@ -2798,13 +3004,80 @@ async function saveTicket(title, archive) {
   return "";
 }
 
+// --------------------------------------------------------------- following
+// Being emailed about a ticket that isn't yours. Whoever it's for and whoever made it hear
+// about it anyway, and nobody else can see a private board, so they aren't asked.
+let following = false;
+const canFollow = t => !!t && members.length > 1 && !!board && !board.private && t.assignee_id !== session.user.id && t.created_by !== session.user.id;
+async function loadFollow() {
+  const id = editing, t = tickets.find(x => x.id === id);
+  if (!canFollow(t)) { $("follow").hidden = true; return; }
+  const { data, error } = await sb.from("ticket_followers").select("ticket_id").eq("ticket_id", id).eq("user_id", session.user.id);
+  if (!onTicket(id)) return;
+  if (error) return offline(error);
+  following = data.length > 0; paintFollow();
+}
+function paintFollow() {
+  $("follow").hidden = false; $("follow").textContent = following ? "Following" : "Follow"; $("follow").setAttribute("aria-pressed", following);
+  $("follow").title = following ? "Stop emails about this ticket" : "Get an email when someone comments on this or finishes it";
+}
+$("follow").onclick = async () => {
+  const id = editing, want = !following, t = tickets.find(x => x.id === id), rows = sb.from("ticket_followers");
+  $("follow").disabled = true;
+  const { error } = want ? await rows.insert({ ticket_id: id }) : await rows.delete().eq("ticket_id", id).eq("user_id", session.user.id);
+  $("follow").disabled = false;
+  if (error && error.code !== "23505") return note(whyNot(error), { bad: true });   // that one means they already do
+  if (onTicket(id)) { following = want; paintFollow(); $("follow").focus(); }
+  const off = (myself() || {}).email_me === false;
+  note(!want ? `You've stopped following ${key(t)}` : off ? `You're following ${key(t)}, but emails about tickets are turned off in your profile.` : `You'll get an email when someone comments on ${key(t)} or finishes it`);
+};
+
+// --------------------------------------------------------------- reactions
+// The emojis are checked by the database too (comment_reactions): change both together.
+const REACTIONS = [["👍", "Thumbs up"], ["❤️", "Heart"], ["🎉", "Party"], ["😂", "Laughing"], ["👀", "Looking"], ["✅", "Tick"]];
+let reacting = null;                   // the comment whose choices are showing
+function reactionsOn(c) {
+  const box = el("div", "reacts"), all = c.comment_reactions || [], open = reacting === c.id;
+  REACTIONS.forEach(([emoji, word]) => {
+    const who = all.filter(r => r.emoji === emoji).map(r => r.user_id), on = who.includes(session.user.id);
+    if (!who.length && !open) return;
+    const names = who.map(id => (members.find(m => m.user_id === id) || { name: "Someone" }).name).join(", "), b = el("button", "react"), face = el("span", null, emoji);
+    b.type = "button"; b.dataset.emoji = emoji; b.setAttribute("aria-pressed", on); b.disabled = !canWrite(); b.title = names ? `${word}: ${names}` : word;
+    face.setAttribute("aria-hidden", "true"); b.append(face); if (who.length) { const n = el("span", null, String(who.length)); n.setAttribute("aria-hidden", "true"); b.append(n); }
+    b.append(el("span", "sr", b.title)); b.onclick = () => react(c, emoji, !on); box.append(b);
+  });
+  if (canWrite()) {
+    const more = el("button", "react choose", open ? "Close" : "React"); more.type = "button"; more.setAttribute("aria-expanded", open); more.append(el("span", "sr", open ? " reactions" : " to this comment"));
+    more.onclick = () => {
+      const other = !open && document.querySelector("#clist .choose[aria-expanded=true]"); if (other) other.click();
+      reacting = open ? null : c.id;
+      const now = reactionsOn(c); box.replaceWith(now); now.querySelector(open ? ".choose" : ".react").focus();
+    };
+    box.append(more);
+  }
+  return box;
+}
+async function react(c, emoji, on) {
+  const id = editing, rows = sb.from("comment_reactions");
+  reacting = null;
+  const { error } = on ? await rows.insert({ comment_id: c.id, emoji }) : await rows.delete().eq("comment_id", c.id).eq("user_id", session.user.id).eq("emoji", emoji);
+  if (!onTicket(id)) return;
+  const bad = error && error.code !== "23505";   // that one means it's there already
+  say($("cmsg"), bad ? "Your reaction wasn't saved. " + (offline(error) ? "Check your connection and try again." : "Please try again.") : "", true);
+  $("clist").dataset.shown = "";                 // so it's drawn again even if nothing changed
+  await loadComments();
+  const li = $("clist").querySelector(`li[data-id="${c.id}"]`), to = li && (li.querySelector(`[data-emoji="${emoji}"]`) || li.querySelector(".choose"));
+  if (to) to.focus();
+}
+
 // ----------------------------------------------------------------- comments
 async function loadComments() {
   const id = editing;
-  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions,edited_at,source")
+  const { data, error } = await allRows(() => sb.from("ticket_comments").select("id,author_id,author_name,body,created_at,mentions,edited_at,source,comment_reactions(user_id,emoji,created_at)")
     .eq("ticket_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }));
   if (editing !== id || !$("dlg").open) return;
   if (error) { offline(error); return say($("cmsg"), "The comments couldn't be loaded.", true); }
+  data.forEach(c => (c.comment_reactions ||= []).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.user_id.localeCompare(b.user_id)));
   const shown = JSON.stringify(data);
   if ($("clist").dataset.shown === id + shown && $("clist").children.length === data.length) return;
   $("clist").dataset.shown = id + shown;
@@ -2813,7 +3086,7 @@ async function loadComments() {
     const li = el("li"), said = el("div", "said"), top = el("div"); li.dataset.id = c.id;
     top.append(el("strong", "by", name), " ", el("span", "hint", ago(c.created_at) + (c.edited_at ? ", edited" : "") + (c.source ? ", from " + c.source : "")));
     if (fixing && fixing.id === c.id) li.className = "fixing";
-    said.append(top, ...formatted(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))));
+    said.append(top, ...formatted(c.body, members.filter(m => (c.mentions || []).includes(m.user_id))), reactionsOn(c));
     li.append(avatar(p || { name, colour: "grey" }), said);
     if (c.author_id === session.user.id && canWrite()) {
       const b = el("button", "", "Edit"); b.type = "button"; b.append(el("span", "sr", " your comment"));
@@ -2875,13 +3148,14 @@ async function addComment() {
 $("cform").onsubmit = e => { e.preventDefault(); addComment(); };
 
 // --------------------------------------------------------------- history
-// Who moved the ticket, gave it to someone or changed its due date. Fetched when opened.
+// Who moved the ticket, gave it to someone or changed its dates. Fetched when opened.
 const longDay = d => fmtDate(d + "T12:00");
 function whatHappened(h) {
   if (h.kind === "moved" && making) return h.became === "Finished" ? "finished it" : "opened it again";
   if (h.kind === "moved") return `moved it from ${shownName(h.was)} to ${shownName(h.became)}`;
   if (h.kind === "assigned") return !h.became ? `took ${h.was || "someone"} off it` : h.became === h.actor_name ? "took it" : `gave it to ${h.became}`;
-  return !h.became ? `removed the due date, ${longDay(h.was)}` : h.was ? `changed the due date from ${longDay(h.was)} to ${longDay(h.became)}` : `set the due date to ${longDay(h.became)}`;
+  const date = h.kind === "start" ? "start date" : "due date";
+  return !h.became ? `removed the ${date}, ${longDay(h.was)}` : h.was ? `changed the ${date} from ${longDay(h.was)} to ${longDay(h.became)}` : `set the ${date} to ${longDay(h.became)}`;
 }
 async function loadHistory() {
   const id = editing, t = tickets.find(x => x.id === id);
@@ -3415,7 +3689,8 @@ function partsClip(t) {
 }
 function partLine(t) {
   if (!isSub(t)) return null;
-  const up = byId.get(t.parent_id), line = el("p", "partof", "Part of " + key(up)); line.title = up.title;
+  const up = byId.get(t.parent_id), line = el("p", "partof"); line.title = `Sub-task of ${key(up)} ${up.title}`;
+  line.append(el("b", null, "Sub-task"), ` of ${key(up)} ${up.title}`);
   return line;
 }
 // A ticket's epic and labels. The epic has a picture where a label has a dot.
@@ -3447,7 +3722,7 @@ function epicBox(t, shown, writable, filtered) {
   const list = inTurn(match.length ? match : kids(t)), open = epicOpen.has(t.id);
   const facts = el("div", "efacts"), line = el("span", "hint", (statusOf(t) === "done" ? "Finished, " : "") + (p.n ? `${p.done} of ${partWord(t, p.n)} done` : statusOf(t) === "done" ? "no tickets" : "No tickets yet"));
   facts.append(line);
-  if (dueText(t)) facts.append(dueLine(t));
+  if (datesText(t)) facts.append(dueLine(t));
   if (nameOf(t)) { const who = el("span", "person"); if (person) who.append(avatar(person)); who.append(el("span", null, nameOf(t))); facts.append(who); }
   const bar = el("div", "bar"), fill = el("span"); fill.style.width = (p.n ? p.done / p.n * 100 : 0) + "%"; bar.append(fill);   // the words above say the same
   const foot = el("div", "row"), more = el("button"), add = el("button", "icon", "Add a ticket");
@@ -3510,7 +3785,7 @@ function paintParts() {
   const p = partsOf(t), word = t.epic ? "ticket" : "sub-task";
   $("parts-title").textContent = t.epic ? "Tickets" : "Sub-tasks"; $("popen").textContent = `Add a ${word}`;
   $("pcount").textContent = p.n ? `${p.done} of ${p.n} done` : "";
-  $("ptext").placeholder = `A new ${word}, or one like TKT-012`; $("ptext-name").textContent = `Add a ${word}: its title, or the number of a ticket that's already here`;
+  $("ptext").placeholder = `A new ${word}, or one like ${key({ num: 12, board_id: t.board_id })}`; $("ptext-name").textContent = `Add a ${word}: its title, or the number of a ticket that's already here`;
   $("plist").replaceChildren(...inTurn(kids(t)).map(x => partRow(x, () => goTicket(x))), ...tuckedRow(t));
 }
 // The tickets that could go under this one: any an epic doesn't have yet, or for a ticket,
@@ -3526,7 +3801,7 @@ function addPart() {
   const text = $("ptext").value.replace(/\s+/g, " ").trim(), up = byId.get(editing), boardId = board && board.id;
   if (partAdding) return partAdding;
   if (!text || !up) return Promise.resolve(false);
-  const num = /^tkt-?\s?0*(\d+)\b/i.exec(text), was = num && tickets.find(t => t.num === Number(num[1]));
+  const code = codeOf(boardId), num = new RegExp(`^(?:tkt-?\\s?|${code}-)0*(\\d+)\\b|^${code}\\s?0*(\\d+)$`, "i").exec(text), was = num && tickets.find(t => t.num === Number(num[1] || num[2]));
   if (num && !(was && canAdd(up, was))) {
     say($("partmsg"), !was ? `${num[0].toUpperCase()} isn't on this board, or it's archived.` : was.parent_id === up.id ? `${key(was)} is already here.` : was.id === up.id ? "A ticket can't be part of itself."
       : was.epic ? `${key(was)} is an epic, so it can't be part of anything.` : isSub(was) ? `${key(was)} is already a sub-task of ${key(byId.get(was.parent_id))}.` : `${key(was)} has sub-tasks of its own, so it can't be one.`, true);
@@ -3592,17 +3867,62 @@ const store = () => sb.storage.from("attachments");
 const pathOf = f => f.team_id + "/" + f.id;
 const onTicket = id => $("dlg").open && editing === id;
 
+// Covers: a small copy of one of the ticket's pictures, along the top of its card. The ticket
+// only says which file (`cover`). The copies come after the board has been drawn, and are kept
+// by file, as a file never changes.
+const covers = new Map(), coversAsked = new Set();
+function coverOf(t) {
+  const box = el("div", "cover"); box.dataset.cover = t.cover;
+  if (covers.has(t.cover)) fillCover(box);
+  return box;
+}
+function fillCover(box) { const img = el("img"); img.alt = ""; img.draggable = false; img.src = covers.get(box.dataset.cover); box.replaceChildren(img); }
+async function loadCovers() {
+  const need = partNow() ? [] : [...new Set(tickets.map(t => t.cover).filter(id => id && !covers.has(id) && !coversAsked.has(id)))];
+  need.forEach(id => coversAsked.add(id));
+  for (let i = 0; i < need.length; i += 50) {
+    const some = need.slice(i, i + 50), { data, error } = await sb.from("ticket_covers").select("attachment_id,picture").in("attachment_id", some);
+    some.forEach(id => coversAsked.delete(id));
+    if (error) { offline(error); continue; }   // the card is fine without it, and the next redraw asks again
+    data.forEach(c => covers.set(c.attachment_id, c.picture));
+    document.querySelectorAll("#board .cover:empty").forEach(box => { if (covers.has(box.dataset.cover)) fillCover(box); });
+  }
+}
+async function changeCover(f, on, button) {
+  const id = editing, problem = err => { if (onTicket(id)) say($("fmsg"), err && err.code === "P0001" ? err.message : `The cover wasn't changed. ${offline(err) ? "Check your connection and try again." : "Please try again."}`, true); };
+  button.disabled = true; say($("fmsg"), on ? "Making the cover…" : "");
+  let picture = null, err = null;
+  try {
+    if (on) {
+      const got = await store().download(pathOf(f)); if (got.error) throw got.error;
+      picture = await shrink(got.data, 480, 30000, 240).catch(() => shrink(got.data, 320, 30000, 160));
+    }
+    const { error } = await sb.rpc(...(on ? ["set_cover", { attachment: f.id, new_picture: picture }] : ["clear_cover", { ticket: id }]));
+    err = error;
+  } catch (e) { err = e; }
+  button.disabled = false;
+  if (err) return problem(err);
+  const t = tickets.find(x => x.id === id);
+  if (picture) covers.set(f.id, picture);
+  if (t) { t.cover = on ? f.id : null; if (board) render(); }
+  if (!onTicket(id)) return;
+  say($("fmsg"), on ? `${f.name} is now along the top of this ticket's card.` : "");
+  await loadFiles();
+  const back = $("flist").querySelector(`[data-cover-of="${f.id}"]`); if (back) back.focus();
+}
+
 async function loadFiles() {
   const id = editing;
   const { data, error } = await sb.from("ticket_attachments").select("id,team_id,uploaded_by,uploader_name,name,size,created_at,preview")
     .eq("ticket_id", id).eq("ready", true).order("created_at", { ascending: true });
   if (!onTicket(id)) return;
   if (error) { offline(error); return say($("fmsg"), "The attachments couldn't be loaded.", true); }
-  const shown = id + JSON.stringify(data);
+  const shown = id + coverNow() + JSON.stringify(data);
   if ($("flist").dataset.shown === shown) return;
   $("flist").dataset.shown = shown;
   $("flist").replaceChildren(...data.map(fileRow));
 }
+const coverNow = () => (tickets.find(t => t.id === editing) || {}).cover || "";
 function fileRow(f) {
   const li = el("li"), about = el("div", "said"), box = el("span", "thumb", (extOf(f.name) || "file").slice(0, 4));
   box.setAttribute("aria-hidden", "true");
@@ -3611,6 +3931,10 @@ function fileRow(f) {
   const get = el("button", null, "Download"), acts = el("div", "acts"); get.type = "button"; get.append(el("span", "sr", " " + f.name));
   get.onclick = () => download(f, get);
   acts.append(get); li.append(box, about, acts);
+  if (PICTURES[extOf(f.name)] && canWrite()) {
+    const on = coverNow() === f.id, b = el("button", null, on ? "Remove cover" : "Make cover"); b.type = "button"; b.dataset.coverOf = f.id;
+    b.append(el("span", "sr", (on ? ", " : " from ") + f.name)); b.onclick = () => changeCover(f, !on, b); acts.append(b);
+  }
   if (f.uploaded_by === session.user.id || access.is_owner) {
     const b = el("button", "danger", "Delete"); b.type = "button"; b.append(el("span", "sr", " " + f.name));
     twoStep(b, "Confirm delete", async () => {
@@ -3785,7 +4109,7 @@ async function refresh() {
     if (!found) { carryNote = "That board has been deleted."; location.hash = "#/"; return; }
     board = found; tickets = news.list; seenAt = news.seen; loaded = true; columns = news.columns; columnOrder = news.order; setLabels(news.labels); countTucked();
     if (before !== JSON.stringify([boards, tickets, labels, columns, columnOrder])) { paintBoardName(); render(); }
-  } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => x.name)])) renderMine(mine); }
+  } else if (onMine) { if (mine && mineShown !== JSON.stringify([mine, boards.map(x => [x.name, x.code])])) renderMine(mine); }
   else if (onFind) await find(true);
   else renderHome();
 }
@@ -3988,6 +4312,30 @@ $("colform").onsubmit = async e => {
 };
 $("colclose").onclick = () => $("cdlg").close();
 
+// ------------------------------------------------------- keyboard shortcuts
+// One key each, so they only work when nobody is typing and no window or menu is open. People
+// who use their voice or a switch can turn them off, on each device.
+const keysOn = () => { try { return recall(localStorage, "shortcuts") !== "off"; } catch (_) { return true; } };
+function openKeys() { $("keys-on").checked = keysOn(); $("kdlg").showModal(); }
+function paintKeys() { $("new").title = keysOn() ? "Shortcut: N" : ""; $("search").title = keysOn() ? "Shortcut: /" : ""; }
+$("keys-open").onclick = openKeys;
+$("kclose").onclick = () => $("kdlg").close();
+$("keys-on").onchange = () => { try { keep(localStorage, "shortcuts", $("keys-on").checked ? "" : "off"); } catch (_) {} paintKeys(); };
+paintKeys();
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !session || $("app").hidden || !keysOn()) return;
+  const on = document.activeElement;
+  if (on && (on.isContentEditable || on.matches("textarea,select,input:not([type=checkbox],[type=radio])"))) return;
+  if (document.querySelector("dialog[open],.menu:popover-open")) return;
+  const onBoard = !!board && !$("board-view").hidden, tab = onBoard && ["on-board", "in-backlog", "in-calendar", "in-epics"][Number(e.key) - 1];
+  if (e.key === "?") openKeys();
+  else if (e.key === "/") { const box = $(onBoard ? "search" : "find-words"); if (!onBoard && $("find").hidden) location.hash = "#/search"; else { box.focus(); box.select(); } }
+  else if (e.key.toLowerCase() === "n" && onBoard && loaded && !$("new").disabled) $("new").click();
+  else if (tab) location.hash = $(tab).getAttribute("href");
+  else return;
+  e.preventDefault();
+});
+
 // ------------------------------------------------------------------ account
 async function every(table, order) {
   const { data, error } = await allRows(() => sb.from(table).select("*").order(order, { ascending: true }).order("id", { ascending: true }));
@@ -3995,20 +4343,27 @@ async function every(table, order) {
   return data;
 }
 
+async function everyReaction() {
+  const { data, error } = await allRows(() => sb.from("comment_reactions").select("comment_id,user_id,emoji").order("comment_id", { ascending: true }).order("user_id", { ascending: true }).order("emoji", { ascending: true }));
+  if (error) throw error;
+  return data;
+}
+
 $("export").onclick = async () => {
-  let b, t, c, f, l, s, o;
-  try { [b, t, c, f, l, s, o] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at"), every("board_columns", "created_at")]); }
+  let b, t, c, f, l, s, o, r;
+  try { [b, t, c, f, l, s, o, r] = await Promise.all([every("boards", "created_at"), every("tickets", "num"), every("ticket_comments", "created_at"), every("ticket_attachments", "created_at"), every("labels", "created_at"), every("ticket_steps", "created_at"), every("board_columns", "created_at"), everyReaction()]); }
   catch (error) { return note(offline(error) ? "Your tickets couldn't be downloaded. Check your connection and try again." : "Your tickets couldn't be downloaded" + OUR_SIDE, { bad: true }); }
   const out = { exported_at: new Date().toISOString(), boards: b.map(x => ({
-    name: x.name, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
+    name: x.name, code: x.code, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
-      number: key(k), ...(k.epic && { epic: true }), part_of: k.parent_id && t.some(m => m.id === k.parent_id) ? key(t.find(m => m.id === k.parent_id)) : null, title: k.title, description: k.description, status: k.status, column: k.epic ? null : (o.find(m => m.id === k.column_id) || BACKLOG).name,
+      number: key(k, x.code), ...(k.epic && { epic: true }), part_of: k.parent_id && t.some(m => m.id === k.parent_id) ? key(t.find(m => m.id === k.parent_id), x.code) : null, title: k.title, description: k.description, status: k.status, column: k.epic ? null : (o.find(m => m.id === k.column_id) || BACKLOG).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
-      priority: k.priority, assignee: nameOf(k), due_date: k.due_date, archived: k.archived, created_at: k.created_at,
+      priority: k.priority, assignee: nameOf(k), start_date: k.start_date, due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),
-      comments: c.filter(m => m.ticket_id === k.id).map(m => ({ by: (members.find(p => p.user_id === m.author_id) || { name: m.author_name }).name, body: m.body, created_at: m.created_at })),
-      attachments: f.filter(m => m.ticket_id === k.id && m.ready).map(m => ({ name: m.name, size: m.size, by: addedBy(m), created_at: m.created_at })) })) })) };
+      comments: c.filter(m => m.ticket_id === k.id).map(m => ({ by: (members.find(p => p.user_id === m.author_id) || { name: m.author_name }).name, body: m.body, created_at: m.created_at,
+        reactions: r.filter(x => x.comment_id === m.id).map(x => ({ by: (members.find(p => p.user_id === x.user_id) || { name: "" }).name, emoji: x.emoji })) })),
+      attachments: f.filter(m => m.ticket_id === k.id && m.ready).map(m => ({ name: m.name, size: m.size, by: addedBy(m), created_at: m.created_at, ...(m.id === k.cover && { cover: true }) })) })) })) };
   saveFile(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), "kanbarn-export.json");
 };
 

@@ -12,7 +12,7 @@ CSP = re.sub(r'[a-z0-9]+\.supabase\.co', 'abc.supabase.co', [l.split(':', 1)[1].
 FAKE = open(os.path.join(HERE, 'fake-supabase.js')).read()
 CFG = 'window.APP_CONFIG={SUPABASE_URL:"https://abc.supabase.co",SUPABASE_ANON_KEY:"k"};'
 B = '00000000-0000-4000-8000-0000000000aa'
-# Two epics, Launch (TKT-001) and Refit. Launch has three tickets, one with two sub-tasks.
+# Two epics, Launch (TKT-1) and Refit. Launch has three tickets, one with two sub-tasks.
 SEED = '''__fake.n=100;__fake.users["a@x.com"]="password123";__fake.addTeam("Acme","a@x.com","Ann");__fake.addMember("b@x.com","Bob");
 {const at="2027-01-20T09:00:00Z",b="%s";
 __fake.boards=[{id:b,name:"Shop",colour:"green",created_by:"u:a@x.com",ticket_counter:20,created_at:at,updated_at:at}];
@@ -49,7 +49,7 @@ with sync_playwright() as p:
         except Exception: return False
     row = lambda pg, n: pg.evaluate('__fake.tickets.find(t=>t.num==%d)' % n)
     named = lambda pg, title: pg.evaluate('t=>__fake.tickets.find(x=>x.title===t)', title)
-    card = lambda pg, title: pg.locator('.card', has_text=title)
+    card = lambda pg, title: pg.locator('.card', has=pg.locator('.title', has_text=title))
     epic = lambda pg, title: pg.locator('.epic', has_text=title)
     def opened(pg, title): pg.locator('#board .title', has_text=title).first.click(); pg.wait_for_selector('#dlg[open]')
     def shut(pg): pg.click('#tclose'); pg.wait_for_selector('#dlg', state='hidden')
@@ -60,12 +60,12 @@ with sync_playwright() as p:
     check('board: epics are not cards, and are not counted', not any('Launch' in t or 'Refit' in t or 'Old epic' in t for t in titles) and len(titles) == 6 and pg.inner_text('#on-count') == '6')
     check('board: a card names its epic, beside its labels', card(pg, 'Order the till').locator('.in-epic').inner_text().replace('\n', '') == 'Epic:Launch the shop' and card(pg, 'Order the till').locator('.label').count() == 2 and card(pg, 'Loose job').locator('.in-epic').count() == 0)
     check('board: and how many of its sub-tasks are done', card(pg, 'Order the till').locator('.parts').get_attribute('title') == '1 of 2 sub-tasks done')
-    check('board: a sub-task says what it is part of, and has the same epic', card(pg, 'Test the till').locator('.partof').inner_text() == 'Part of TKT-003' and card(pg, 'Test the till').locator('.in-epic').count() == 1)
+    check('board: a sub-task says what it is part of, and has the same epic', card(pg, 'Test the till').locator('.partof').inner_text() == 'Sub-task of TKT-3 Order the till' and card(pg, 'Order the till').locator('.partof').count() == 0 and card(pg, 'Test the till').locator('.in-epic').count() == 1)
     pg.screenshot(path='shot-epics-board.png')
     pg.select_option('#efilter', label='Launch the shop'); check('filter: an epic shows its tickets and their sub-tasks', sorted(pg.locator('#board .title').all_inner_texts()) == ['Choose a till', 'Order the till', 'Paint signs', 'Ring the printer', 'Test the till'])
     pg.select_option('#efilter', label='No epic'); check('filter: or those without one', pg.locator('#board .title').all_inner_texts() == ['Loose job']); pg.select_option('#efilter', '')
     card(pg, 'Order the till').locator('[data-act=next]').click(); card(pg, 'Order the till').hover(); card(pg, 'Order the till').locator('[data-act=next]').click()
-    check('finishing one with work left says so', until(pg, 'document.querySelector("#notice").textContent.includes("TKT-003 moved to Done, but 1 sub-task is still open")'))
+    check('finishing one with work left says so', until(pg, 'document.querySelector("#notice").textContent.includes("TKT-3 moved to Done, but 1 sub-task is still open")'))
     until(pg, '__fake.tickets.find(t=>t.num===3).status==="done"')
     pg.click('#done-dots'); pg.click('#archive-all'); check('archive all: leaves finished epics out of the count', pg.inner_text('#archive-all') == 'Confirm: archive 3 tickets'); pg.click('#archive-all')
     check('archive all: and where they are', until(pg, '__fake.tickets.filter(t=>t.archived).length===3') and not row(pg, 10)['archived'])
@@ -88,13 +88,13 @@ with sync_playwright() as p:
     check('new: and is counted', n['parent_id'] == named(pg, 'Autumn sale')['id'] and n['status'] == 'todo' and until(pg, '[...document.querySelectorAll(".epic")].some(e=>/Autumn[^]*0 of 1 ticket done/.test(e.textContent))'))
 
     # An epic's window
-    opened(pg, 'Launch the shop'); check('epic: its window lists its tickets', pg.inner_text('#dhead') == 'Epic TKT-001' and pg.inner_text('#parts-title') == 'Tickets' and pg.inner_text('#pcount') == '1 of 3 done' and pg.locator('#plist li').count() == 3); pg.screenshot(path='shot-epics-epic.png')
+    opened(pg, 'Launch the shop'); check('epic: its window lists its tickets', pg.inner_text('#dhead') == 'Epic TKT-1' and pg.inner_text('#parts-title') == 'Tickets' and pg.inner_text('#pcount') == '1 of 3 done' and pg.locator('#plist li').count() == 3); pg.screenshot(path='shot-epics-epic.png')
     pg.click('#popen'); pg.fill('#ptext', 'tkt-8'); pg.keyboard.press('Enter'); check('epic: a ticket that is here already can be put in it', until(pg, 'document.querySelector("#pcount").textContent==="1 of 4 done"') and row(pg, 8)['parent_id'] == 't1')
-    for words, why in [('TKT-008 Loose job', 'already here'), ('TKT-002', 'is an epic'), ('TKT-006', 'already a sub-task of TKT-003'), ('TKT-099', "isn't on this board"), ('TKT-001', 'part of itself')]:
+    for words, why in [('TKT-8 Loose job', 'already here'), ('TKT-2', 'is an epic'), ('TKT-6', 'already a sub-task of TKT-3'), ('TKT-99', "isn't on this board"), ('TKT-1', 'part of itself')]:
         pg.fill('#ptext', words); pg.click('#padd'); check('epic: %s is refused, and why' % words, why in pg.inner_text('#partmsg') and pg.input_value('#ptext') == words)
-    pg.fill('#ptext', ''); pg.locator('#plist .title', has_text='Order the till').click(); check('epic: a ticket in the list opens', pg.inner_text('#dhead') == 'TKT-003' and pg.locator('#tepic option:checked').inner_text() == 'Launch the shop')
+    pg.fill('#ptext', ''); pg.locator('#plist .title', has_text='Order the till').click(); check('epic: a ticket in the list opens', pg.inner_text('#dhead') == 'TKT-3' and pg.locator('#tepic option:checked').inner_text() == 'Launch the shop')
     shut(pg); opened(pg, 'Launch the shop'); pg.select_option('#status', label='Finished'); pg.click('#save'); pg.wait_for_selector('#dlg', state='hidden')
-    check('epic: finishing it with work left says so', row(pg, 1)['status'] == 'done' and 'TKT-001 is finished, but 3 tickets are still open' in pg.inner_text('#notice')); opened(pg, 'Launch the shop')
+    check('epic: finishing it with work left says so', row(pg, 1)['status'] == 'done' and 'TKT-1 is finished, but 3 tickets are still open' in pg.inner_text('#notice')); opened(pg, 'Launch the shop')
     pg.click('#history summary'); check('epic: its history says so', until(pg, 'document.querySelector("#hlist").textContent.includes("finished it")'))
     menu(pg, '#del'); check('epic: deleting it says what is kept', pg.inner_text('#del') == 'Confirm: delete epic and keep its 4 tickets'); pg.click('#del'); pg.wait_for_selector('#dlg', state='hidden')
     check('epic: and its tickets are kept', until(pg, '!__fake.tickets.some(t=>t.num===1)') and row(pg, 3)['parent_id'] is None and row(pg, 7)['parent_id'] == 't3')
@@ -105,9 +105,9 @@ with sync_playwright() as p:
     check('sub-tasks: several can be typed in a row', until(pg, 'document.querySelector("#pcount").textContent==="0 of 2 done"') and named(pg, 'Ask Sue')['parent_id'] == 't8' and named(pg, 'Ask Bob')['status'] == 'todo')
     pg.keyboard.type('Not added'); pg.click('#tclose'); check('sub-tasks: closing with one half typed asks first', pg.is_visible('#sure')); pg.click('#sure-stay'); menu_ok = pg.input_value('#ptext') == 'Not added'
     pg.fill('#title', 'Loose job 2'); pg.click('#save'); pg.wait_for_selector('#dlg', state='hidden'); check('sub-tasks: saving the ticket adds it', menu_ok and named(pg, 'Not added')['parent_id'] == 't8' and card(pg, 'Loose job 2').locator('.parts').get_attribute('title') == '0 of 3 sub-tasks done')
-    opened(pg, 'Ask Bob'); check('sub-task: says what it is part of, and has no epic of its own to pick', pg.inner_text('#tpart') == 'TKT-008 Loose job 2' and not pg.is_visible('#tepic-row')); pg.screenshot(path='shot-epics-sub.png')
+    opened(pg, 'Ask Bob'); check('sub-task: says what it is part of, and has no epic of its own to pick', pg.inner_text('#tpart') == 'TKT-8 Loose job 2' and not pg.is_visible('#tepic-row')); pg.screenshot(path='shot-epics-sub.png')
     pg.click('#ticket-dots'); check('sub-task: can not have its own', not pg.is_visible('#part-add') and pg.is_visible('#part-off')); pg.keyboard.press('Escape')
-    pg.fill('#title', 'Ask Bob today'); pg.click('#tpart'); check('sub-task: changes are not lost by opening another', pg.inner_text('#dhead') != 'TKT-008' and 'Save or cancel' in pg.inner_text('#tmsg'))
+    pg.fill('#title', 'Ask Bob today'); pg.click('#tpart'); check('sub-task: changes are not lost by opening another', pg.inner_text('#dhead') != 'TKT-8' and 'Save or cancel' in pg.inner_text('#tmsg'))
     menu(pg, '#part-off'); check('sub-task: can become an ordinary ticket, keeping what was typed', until(pg, 'document.querySelector("#tpart-row").hidden') and pg.is_visible('#tepic-row') and pg.input_value('#title') == 'Ask Bob today' and named(pg, 'Ask Bob')['parent_id'] is None)
     pg.select_option('#tepic', label='Launch the shop'); pg.click('#save'); pg.wait_for_selector('#dlg', state='hidden'); check('ticket: can be put in an epic', named(pg, 'Ask Bob today')['parent_id'] == 't1' and card(pg, 'Ask Bob today').locator('.in-epic').count() == 1)
     opened(pg, 'Test the till'); menu(pg, '#part-off'); check('sub-task: taken out, it stays in the same epic', until(pg, 'document.querySelector("#tpart-row").hidden') and pg.locator('#tepic option:checked').inner_text() == 'Launch the shop' and row(pg, 7)['parent_id'] == 't1' and not pg.is_visible('#save')); shut(pg)
@@ -117,9 +117,25 @@ with sync_playwright() as p:
     check('live: a team-mate adding one shows up', until(pg, '[...document.querySelectorAll(".card")].some(c=>/From Bob/.test(c.textContent)&&/Refit/.test(c.textContent))'))
     pg.evaluate('__fake.tickets=__fake.tickets.filter(t=>t.num!==2);__fake.tickets.find(t=>t.num===50).parent_id=null;__fake.ping()'); check('live: and so does deleting an epic', until(pg, '![...document.querySelectorAll("#efilter option")].some(o=>/Refit/.test(o.text))'))
 
+    # Hiding sub-tasks
+    subs = "document.querySelector('#subs-box').innerText.trim()"
+    pg = start(); seen = lambda: sorted(pg.locator('#board .title').all_inner_texts())
+    check('hide: sub-tasks are shown at first', not pg.is_checked('#subs') and 'Test the till' in seen() and pg.evaluate(subs) == 'Hide sub-tasks')
+    card(pg, 'Test the till').locator('[data-act=pick]').check(force=True); card(pg, 'Loose job').locator('[data-act=pick]').check(force=True); pg.focus('#subs'); pg.keyboard.press('Space')
+    check('hide: takes them off the board and out of its count, and says how many', seen() == ['Loose job', 'Order the till', 'Paint signs', 'Ring the printer'] and pg.inner_text('#on-count') == '4' and pg.evaluate(subs) == 'Hide sub-tasks (2)' and pg.evaluate('document.activeElement.id') == 'subs')
+    check('hide: their ticket still shows how far they have got', card(pg, 'Order the till').locator('.parts').count() == 1)
+    check('hide: a ticked one that is hidden is not moved', pg.inner_text('#pick-count') == '1 ticket selected'); pg.select_option('#pick-to', label='Review'); pg.click('#pick-go')
+    check('hide: only the one showing moves', until(pg, '__fake.tickets.find(t=>t.num===8).status==="review"') and row(pg, 7)['status'] == 'todo'); pg.click('#pick-clear') if pg.is_visible('#pick-clear') else None
+    pg.fill('#search', 'test the'); check('hide: a search says when it only found hidden ones', pg.locator('.card').count() == 0 and pg.evaluate(subs) == 'Hide sub-tasks (1)'); pg.fill('#search', '')
+    pg.click('#in-calendar'); pg.wait_for_selector('.cal'); check('hide: is not on the calendar', not pg.is_visible('#subs-box')); pg.click('#in-epics'); pg.wait_for_selector('.epic'); check('hide: or the Epics tab', not pg.is_visible('#subs-box'))
+    pg.evaluate('location.reload()'); pg.wait_for_timeout(600); check('hide: it is remembered', pg.evaluate('localStorage.getItem("hide-subs")') == 'yes')
+    pg = start(more='localStorage.setItem("hide-subs","yes");'); check('hide: when the page opens again too', pg.is_checked('#subs') and pg.locator('.card').count() == 4); pg.screenshot(path='shot-epics-hide.png')
+    pg.evaluate('__fake.tickets.find(t=>t.num===3).archived=true;__fake.ping()'); check('hide: one whose ticket is archived is shown, so it is not lost', until(pg, '/Test the till/.test(document.querySelector("#board").textContent)'))
+    pg = start(more='__fake.tickets=__fake.tickets.filter(t=>t.parent_id!=="t3");'); check('hide: is not offered on a board with no sub-tasks', not pg.is_visible('#subs-box'))
+
     # Everywhere else
     pg.click('#in-calendar'); check('calendar: an epic without a date is not counted as a ticket', until(pg, '/open tickets with no due date/.test(document.querySelector("#cal-note").textContent)') and int(re.search(r'(\d+) open tickets with no due', pg.inner_text('#cal-note')).group(1)) == pg.evaluate('__fake.tickets.filter(t=>!t.epic&&!t.due_date&&!t.archived&&t.status!=="done").length'))
-    pg = start('/1'.replace('/1', '/epics')); pg.evaluate('location.hash="#/b/%s/1"' % B); pg.wait_for_selector('#dlg[open]'); check('address: an epic opens on its tab', pg.inner_text('#dhead') == 'Epic TKT-001'); shut(pg); check('address: and that is where it is left', pg.url.endswith('/epics'))
+    pg = start('/1'.replace('/1', '/epics')); pg.evaluate('location.hash="#/b/%s/1"' % B); pg.wait_for_selector('#dlg[open]'); check('address: an epic opens on its tab', pg.inner_text('#dhead') == 'Epic TKT-1'); shut(pg); check('address: and that is where it is left', pg.url.endswith('/epics'))
     pg.click('#find-link'); pg.fill('#find-words', 'launch'); check('search: an epic says it is one', until(pg, '/Epic/.test(document.querySelector("#find-list").textContent)'))
     pg = start(None, '__fake.tickets=__fake.tickets.filter(t=>!t.epic);__fake.tickets.forEach(t=>{if(t.parent_id!=="t3")t.parent_id=null});'); pg.evaluate('location.hash="#/b/%s/epics"' % B); check('tab: explains itself when there are none', until(pg, '/No epics yet/.test(document.querySelector("#board").textContent)') and not pg.is_visible('#efilter'))
     pg = start('/epics', '__fake.billing=true;__fake.boards[0].created_by="x";__fake.team.owner="u:b@x.com";'); check('read only: nothing can be added', pg.is_disabled('#new') and pg.locator('.epic [data-act=add]:enabled').count() == 0); opened(pg, 'Launch'); check('read only: or changed', not pg.is_visible('#popen') and pg.is_disabled('#tcolour'))
@@ -132,7 +148,7 @@ with sync_playwright() as p:
     def go(pg): pg.click('#jgo'); pg.wait_for_selector('#jdlg', state='hidden'); pg.wait_for_selector('#board .title')
     up = lambda pg, title: pg.evaluate('t=>{const x=__fake.tickets.find(x=>x.title===t),u=x&&__fake.tickets.find(y=>y.id===x.parent_id);return u?u.title:null}', title)
     pg = start(None); jira(pg, HEAD, ROWS); notes = pg.inner_text('#jnotes')
-    check('jira: says what was found, and what will not be linked', pg.inner_text('#jfound') == 'Found 8 tickets in Website, including 2 epics and 2 sub-tasks.' and '1 ticket is part of something' in notes)
+    check('jira: says what was found, and what will not be linked', pg.inner_text('#jfound') == 'Found 8 tickets in Website, including 2 epics and 2 sub-tasks.' and '1 ticket is part of something' in notes and 'cards of their own' in notes and 'Epics tab' in notes)
     check("jira: an epic's status is not offered as a column", sorted(pg.locator('#jstatus select').evaluate_all('l=>l.map(s=>s.dataset.value)')) == ['Done', 'To Do']); pg.screenshot(path='shot-epics-jira.png'); go(pg)
     check('jira: epics, tickets and sub-tasks are linked', named(pg, 'Ship it')['epic'] and named(pg, 'Ship it')['status'] == 'todo' and up(pg, 'Build page') == 'Ship it' and up(pg, 'Write words') == up(pg, 'Draw logo') == 'Build page' and up(pg, 'On its own') is None)
     check('jira: a finished epic is finished', named(pg, 'Past epic')['status'] == 'done' and named(pg, 'Past epic')['epic'] and up(pg, 'Was done') == 'Past epic')
@@ -147,6 +163,9 @@ with sync_playwright() as p:
     # Only the epic's key, in the older column, and the parent's ID with no key
     pg = start(None); jira(pg, ['Summary', 'Issue key', 'Issue id', 'Issue Type', 'Status', 'Parent id', 'Custom field (Epic Link)'], [['Big', 'OLD-1', '1', 'Epic', 'To Do', '', ''], ['Mid', 'OLD-2', '2', 'Story', 'To Do', '', 'OLD-1'], ['Small', 'OLD-3', '3', 'Sub-task', 'To Do', '2', '']]); go(pg)
     check('jira: older exports are linked too', up(pg, 'Mid') == 'Big' and up(pg, 'Small') == 'Mid')
+    # Jira's "my defaults" export has the type but nothing about parents
+    pg = start(None); jira(pg, ['Work type', 'Issue key', 'Issue id', 'Summary', 'Status'], [['Task', 'D-1', '1', 'Main', 'To Do'], ['Subtask', 'D-2', '2', 'Bit', 'To Do'], ['Sub-task', 'D-3', '3', 'Bob', 'To Do']])
+    check('jira: says so when the file leaves out what sub-tasks belong to', any(x.startswith("2 sub-tasks will be ordinary tickets, because this file doesn't say") for x in pg.locator('#jnotes li').all_inner_texts()) and 'all fields' in pg.inner_text('#jnotes'))
     # A level above epics, and an epic with another name
     pg = start(None); jira(pg, HEAD, [['Goal', 'T-1', '1', 'Initiative', 'To Do', '', 'T', '', '', ''], ['Ep', 'T-2', '2', 'Epic', 'To Do', '', 'T', '1', 'T-1', 'Goal'], ['Feat', 'T-3', '3', 'Feature', 'To Do', '', 'T', '', '', ''], ['St', 'T-4', '4', 'Story', 'To Do', '', 'T', '3', 'T-3', 'Feat'], ['Su', 'T-5', '5', 'Subtask', 'To Do', '', 'T', '4', 'T-4', 'St'], ['Loop', 'T-6', '6', 'Task', 'To Do', '', 'T', '6', 'T-6', 'Loop']]); go(pg)
     check('jira: a level above epics stays as words', up(pg, 'Ep') is None and named(pg, 'Ep')['description'].startswith('Part of: Goal') and not named(pg, 'Goal')['epic'])

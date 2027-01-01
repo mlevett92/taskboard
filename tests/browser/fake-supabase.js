@@ -10,7 +10,7 @@
   // More teams: tests put { id, team, members, boards... } in __fake.more. Only one is in
   // place at a time, as chosen by the page. Opening another reloads the page, so with
   // __fake.persist everything is carried over.
-  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "history", "labels", "columns", "expected", "slack"];
+  const PER_TEAM = ["team", "members", "invites", "sub", "boards", "tickets", "bin", "files", "comments", "steps", "history", "labels", "columns", "expected", "slack", "reactions", "follows", "covers", "filters"];
   S.id = "team"; S.more = []; S.none = false; S.slack = null;
   const store = t => { S.more.push(Object.fromEntries([["id", S.id], ...PER_TEAM.map(k => [k, S[k]])])); S.id = t.id; PER_TEAM.forEach(k => { S[k] = t[k] ?? (k === "sub" || k === "slack" ? null : []); }); };
   const everyTeam = () => [S, ...S.more], mineOf = t => (t.members || []).some(m => m.user_id === me());
@@ -57,7 +57,7 @@
   const no = message => ({ data: null, error: err(message, "P0001") }), ok = data => ({ data, error: null });
   // Live updates: every change tells the open page, as Supabase would. Tests that
   // change data directly call __fake.ping().
-  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.steps = []; S.history = []; S.labels = []; S.columns = []; S.expected = []; S.channels = []; S.peopleAt = 0; S.sent = [];
+  S.asked = {}; S.bin = []; S.invited = []; S.files = []; S.stored = {}; S.comments = []; S.steps = []; S.history = []; S.labels = []; S.columns = []; S.expected = []; S.reactions = []; S.follows = []; S.covers = []; S.filters = []; S.channels = []; S.peopleAt = 0; S.sent = [];
   // The database stamps every change. Tests change rows directly, so work out which
   // ones changed since last time and stamp those.
   let last = null, people = "";
@@ -68,8 +68,23 @@
   const USUAL = [["To do", "todo", "orange"], ["In progress", "doing", "blue"], ["Review", "review", "teal"], ["Done", "done", "purple"]], wasIn = new WeakMap();
   const inOrder = b => { const at = c => (i => i < 0 ? 99 : i)(b.column_order.indexOf(c.id)); return S.columns.filter(c => c.board_id === b.id).sort((x, y) => at(x) - at(y)); };
   const bestFor = (b, status) => { const all = inOrder(b); return all.find(c => c.status === status) || all.find(c => (c.status === "done") === (status === "done")); };
+  // Boards made here get a code from their name, as in the database. Ones a test puts straight in are TKT unless it says.
+  function codeFrom(name) {
+    const words = (name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").match(/[A-Za-z0-9]+/g) || []).map(w => w.toUpperCase());
+    const firsts = words.map(w => w[0]).join("").replace(/^[0-9]+/, "").slice(0, 4);
+    return firsts.length > 1 ? firsts : (words.find(w => /^[A-Z]/.test(w)) || "TKT").slice(0, 3);
+  }
+  function freeCode(code, taken) {
+    const [, stem, end] = /^(.*?)(\d*)$/.exec(code);
+    let n = Number(end || 1), next = code;
+    if (n > 900) n = 1;
+    while (taken.includes(next)) next = stem.slice(0, 6 - String(++n).length) + n;
+    return next;
+  }
+  const codeFor = (wanted, b) => { const all = [...S.boards, ...S.bin].filter(x => x.id !== b.id).map(x => x.code); return freeCode((wanted || "").trim().toUpperCase() || codeFrom(b.name), all); };
   S.fill = () => {
     S.boards.forEach(b => {
+      b.code ||= "TKT";
       if (b.filled !== b.id) { b.filled = b.id; b.column_order = []; USUAL.forEach(([name, status, colour], i) => S.columns.push({ id: "00000000-0000-400" + (i + 1) + "-7000-" + b.id.replace(/-/g, "").slice(-12).padStart(12, "0"), board_id: b.id, team_id: "team", name, status, colour, created_at: b.created_at })); }
       S.columns.filter(c => c.board_id === b.id && !b.column_order.includes(c.id)).sort((x, y) => USUAL.some(u => u[0] === y.name) - USUAL.some(u => u[0] === x.name)).forEach(c => {
         c.colour ||= USUAL.find(u => u[1] === c.status)[2];
@@ -98,6 +113,7 @@
   };
   S.stamp = () => {
     S.fill();
+    S.covers = S.covers.filter(c => S.files.some(f => f.id === c.attachment_id)); S.tickets.forEach(t => { const c = S.covers.find(x => x.ticket_id === t.id); t.cover = c ? c.attachment_id : null; t.start_date ??= null; });
     S.tickets.forEach(t => { t.epic = !!t.epic; t.parent_id ??= null; const mine = S.tickets.filter(x => x.parent_id === t.id); t.parts = mine.length; t.parts_done = mine.filter(x => x.status === "done").length; });
     S.tickets.forEach(t => { const mine = S.steps.filter(s => s.ticket_id === t.id); t.steps = mine.length; t.steps_done = mine.filter(s => s.done).length; });
     const next = new Map(S.tickets.map(t => [t.id, shape(t)]));
@@ -114,12 +130,14 @@
     search_tickets: a => {
       S.calls.push(["search", a.words]); if (S.noSearch) return { data: null, error: err("no", "X") };
       const asked = a.words.slice(0, 100).toLowerCase().replace(/\btkt[\s-]*(?=\d)/g, "tkt-").split(/\s+/).filter(Boolean).map(w => [w, +(w.match(/^(?:tkt-|#)?0*(\d{1,9})$/) || [])[1]]);
+      // Or with its board's code: BP-14, BP14 or BP 14
+      const coded = (t, [w], i) => { const c = (S.boards.find(b => b.id === t.board_id).code || "").toLowerCase(); return w.startsWith(c) && (w.slice(c.length).replace(/^[-0]+/, "") === String(t.num) || (w === c && (asked[i + 1] || [])[1] === t.num)); };
       S.fill();
       const hit = !asked.length || !inTeam() ? [] : S.tickets.filter(t => seenId(t.board_id)).filter(t => {
         const said = [t.title, t.description, (S.members.find(m => m.user_id === t.assignee_id) || { name: t.assignee }).name, ...S.labels.filter(l => (t.label_ids || []).includes(l.id)).map(l => l.name)].join("\n").toLowerCase();
-        return asked.every(([w, n]) => n === t.num || said.includes(w));
+        return asked.every((a, i) => a[1] === t.num || coded(t, a, i) || said.includes(a[0]));
       });
-      const rank = t => [asked.some(x => x[1] === t.num), asked.every(x => t.title.toLowerCase().includes(x[0])), t.status !== "done", !t.archived].map(x => x ? 0 : 1).join("");
+      const rank = t => [asked.some((x, i) => x[1] === t.num || coded(t, x, i)), asked.every(x => t.title.toLowerCase().includes(x[0])), t.status !== "done", !t.archived].map(x => x ? 0 : 1).join("");
       return ok(hit.sort((x, y) => rank(x).localeCompare(rank(y)) || String(y.updated_at).localeCompare(String(x.updated_at)) || x.id.localeCompare(y.id)).slice(0, 100)
         .map(t => ({ id: t.id, board_id: t.board_id, num: t.num, title: t.title, status: t.status, column_name: (S.columns.find(c => c.id === t.column_id) || {}).name || null, priority: t.priority, due_date: t.due_date || null, archived: !!t.archived, total: hit.length, epic: !!t.epic })));
     },
@@ -188,6 +206,13 @@
       fresh.forEach(i => S.comments.push({ id: "c" + (++S.n), ticket_id: i.ticket, author_id: null, author_name: i.by || "Someone in " + a.come_from, body: i.body, created_at: i.at, mentions: [], source: a.come_from, source_id: i.id }));
       return ok(fresh.length);
     },
+    set_cover: a => {
+      S.calls.push(["set_cover", a.attachment, a.new_picture.length]); const f = S.files.find(x => x.id === a.attachment && x.ready), t = f && S.tickets.find(x => x.id === f.ticket_id);
+      if (!t || !canEdit(t.board_id)) return no("That picture has been deleted, or you can't change this ticket.");
+      if (!/^data:image\/jpeg;base64,/.test(a.new_picture) || a.new_picture.length > 30000) return { data: null, error: err("violates check constraint", "23514") };
+      S.covers = [...S.covers.filter(c => c.ticket_id !== t.id), { ticket_id: t.id, attachment_id: f.id, picture: a.new_picture }]; S.stamp(); return ok(null);
+    },
+    clear_cover: a => { S.covers = S.covers.filter(c => c.ticket_id !== a.ticket); S.stamp(); return ok(null); },
     duplicate_ticket: a => {
       const t = S.tickets.find(x => x.id === a.ticket); if (!t) return no("That ticket has been deleted.");
       if (!canEdit(t.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
@@ -235,6 +260,19 @@
       // Tests set __fake.fail = { code, message, op? } to make requests fail (all, or one kind).
       if (S.fail && (!S.fail.op || S.fail.op === op)) return { data: null, error: err(S.fail.message, S.fail.code) };
       if (op === "update") S.calls.push(["update", table, payload]);
+      // What only its owner can change: reactions, follows and saved filters. Covers are only read.
+      const OWN = { comment_reactions: "reactions", ticket_followers: "follows", saved_filters: "filters", ticket_covers: "covers" }[table];
+      if (OWN) {
+        const hit = S[OWN].filter(r => tests.every(f => f(r)) && (OWN === "follows" || OWN === "filters" ? r.user_id === me() : true));
+        if (op === "select") { S.sent.push([table, hit.length]); return { data: hit.slice(...(cut || [])).map(r => ({ ...r })), error: null }; }
+        if (op === "delete") { S[OWN] = S[OWN].filter(r => !(hit.includes(r) && r.user_id === me())); if (OWN === "reactions") S.ping(); return { data: null, error: null }; }
+        const row = { id: "o" + (++S.n), user_id: me(), created_at: now(), ...payload };
+        if (OWN === "filters") {
+          if (S.filters.some(f => f.user_id === me() && f.name.toLowerCase() === row.name.toLowerCase())) return no("You already have a filter with that name.");
+          row.board_id = (S.labels.find(l => l.id === row.label_id) || S.tickets.find(t => t.id === row.epic_id) || {}).board_id || null;
+        } else if (S[OWN].some(r => r.user_id === me() && r.comment_id === row.comment_id && r.ticket_id === row.ticket_id && r.emoji === row.emoji)) return { data: null, error: err("duplicate key", "23505") };
+        S[OWN].push(row); if (OWN === "reactions") S.ping(); return { data: { ...row }, error: null };
+      }
       if (op === "insert" && table === "boards" && !canAdd()) return { data: null, error: err("Board limit reached", "P0001") };
       if (op === "insert" && table === "tickets" && !canEdit(payload.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
       if (table === "labels") {
@@ -267,7 +305,7 @@
       if (op === "select" && table === "boards") tests.push(seen);
       if (op === "select" && table === "tickets") tests.push(r => seenId(r.board_id));
       if (table === "tickets" && payload && payload.assignee_id) { const t = op === "insert" ? payload : S.tickets.find(x => x.id === filt[1]), b = t && S.boards.find(x => x.id === t.board_id); if (b && b.private_to && b.private_to !== payload.assignee_id) return no("Nobody else can see this board, so its tickets can only be given to you."); }
-      if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(table === "boards" && { column_order: r.column_order || [], board_columns: S.columns.filter(c => c.board_id === r.id).map(c => ({ ...c })) }), ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
+      if (op === "select") { const data = rows().filter(r => tests.every(f => f(r))).slice(...(cut || [])).slice(0, 1000).map(r => ({ ...r, ...(table === "boards" && { column_order: r.column_order || [], board_columns: S.columns.filter(c => c.board_id === r.id).map(c => ({ ...c })) }), ...(table === "ticket_comments" && { comment_reactions: S.reactions.filter(x => x.comment_id === r.id).map(({ user_id, emoji, created_at }) => ({ user_id, emoji, created_at })) }), ...(counts && { ticket_attachments: [{ count: S.files.filter(f => f.ticket_id === r.id && f.ready).length }] }) })); S.sent.push([table, data.length, JSON.stringify(data).length]); return { data, error: null }; }
       if (table === "ticket_steps" && op === "insert" && S.steps.filter(s => s.ticket_id === payload.ticket_id).length >= 50) return no("A checklist can have up to 50 steps.");
       S.ping();
       if (op === "insert") {
@@ -278,11 +316,11 @@
         } else if (table === "labels") row = { id: "l" + (++S.n), team_id: "team", colour: "grey", created_at: now(), ...payload };
         else if (table === "ticket_steps") row = { id: "s" + (++S.n), team_id: "team", done: false, created_at: now(), ...payload };
         else if (table === "ticket_comments") row = { id: "c" + (++S.n), author_id: me(), author_name: S.members.find(m => m.user_id === me()).name, created_at: now(), mentions: [], ...payload };
-        else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), private_to: payload.private_to || null, ticket_counter: 0, created_at: now(), updated_at: now() };
+        else         if (table === "boards") row = { id: "00000000-0000-4000-8000-" + String(++S.n).padStart(12, "0"), name: payload.name, colour: payload.colour || "grey", created_by: me(), private_to: payload.private_to || null, ticket_counter: 0, created_at: now(), updated_at: now() }, row.code = codeFor(payload.code, row);
         else if (table === "tickets") {
           const b = S.boards.find(b => b.id === payload.board_id);
           if (!b) return { data: null, error: err("Board not found") };
-          row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, due_date: null, epic: false, colour: "purple", parent_id: null, parts: 0, parts_done: 0, created_at: now(), updated_at: now(), ...payload };
+          row = { id: "t" + (++S.n), num: ++b.ticket_counter, description: "", assignee: "", assignee_id: null, start_date: null, due_date: null, moved_at: now(), epic: false, colour: "purple", parent_id: null, parts: 0, parts_done: 0, created_at: now(), updated_at: now(), ...payload };
           nameIt(row); tidy(row); settle(row);
         }
         rows().push(row); if (table === "boards") S.fill(); return { data: { ...row }, error: null };
@@ -293,11 +331,12 @@
         if (table === "ticket_comments") { const mine = hit.filter(r => r.author_id === me()); mine.forEach(r => { if (payload.body !== r.body) r.edited_at = now(); Object.assign(r, payload); }); return { data: mine.map(r => ({ id: r.id })), error: null }; }
         // As tickets_history does, closely enough to show
         const placed = t => t.epic ? (t.status === "done" ? "Finished" : "Open") : t.column_id ? (S.columns.find(c => c.id === t.column_id) || { name: "a deleted column" }).name : "Backlog";
-        if (table === "tickets") hit.forEach(r => { const was = [placed(r), r.assignee_id, r.assignee, r.due_date || ""]; setTimeout(() => { const add = (kind, was, became) => S.history.push({ id: "h" + (S.history.length + 1), ticket_id: r.id, actor_id: me(), actor_name: S.members.find(m => m.user_id === me())?.name || "", kind, was, became, created_at: now() });
-          if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); }, 0); });
-        const when = now();
-        hit.forEach(r => { Object.assign(r, payload, table === "labels" ? {} : { updated_at: when }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; if (table === "tickets" && last) last.set(r.id, shape(r)); });
-        return { data: hit.slice(0, 1000).map(r => ({ id: r.id, updated_at: r.updated_at })), count: hit.length, error: null };
+        if (table === "tickets") hit.forEach(r => { const was = [placed(r), r.assignee_id, r.assignee, r.due_date || "", r.start_date || ""]; setTimeout(() => { const add = (kind, was, became) => S.history.push({ id: "h" + (S.history.length + 1), ticket_id: r.id, actor_id: me(), actor_name: S.members.find(m => m.user_id === me())?.name || "", kind, was, became, created_at: now() });
+          if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); if ((r.start_date || "") !== was[4]) add("start", was[4], r.start_date || ""); }, 0); });
+        if (table === "tickets" && hit.some(r => { const t = { ...r, ...payload }; return t.start_date && t.due_date && t.start_date > t.due_date; })) return no("A ticket can't start after it's due.");
+        const when = now(); if (table === "boards" && payload.code) payload = { ...payload, code: codeFor(payload.code, { ...hit[0], ...payload }) };
+        hit.forEach(r => { const was = r.column_id; if (table === "tickets") setTimeout(() => { if (r.column_id !== was) r.moved_at = when; }); Object.assign(r, payload, table === "labels" ? {} : { updated_at: when }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; if (table === "tickets" && last) last.set(r.id, shape(r)); });
+        return { data: hit.slice(0, 1000).map(r => ({ id: r.id, updated_at: r.updated_at, ...(table === "boards" && { code: r.code }) })), count: hit.length, error: null };
       }
       if (op === "delete") {
         const [gone] = rows().splice(i, 1);
@@ -313,7 +352,7 @@
     return S.boards.filter(seen).map(b => {
       const all = S.tickets.filter(t => t.board_id === b.id && !t.archived), ts = all.filter(t => !t.epic), c = s => ts.filter(t => t.status === s).length;
       const last = [b.updated_at, ...all.map(t => t.updated_at)].sort().pop();
-      return { id: b.id, name: b.name, created_at: b.created_at, last_activity: last, total: ts.length, epics: all.length - ts.length,
+      return { id: b.id, name: b.name, code: b.code, created_at: b.created_at, last_activity: last, total: ts.length, epics: all.length - ts.length,
         backlog: c("backlog"), todo: c("todo"), doing: c("doing"), review: c("review"), done: c("done"), can_edit: canEdit(b.id), can_delete: owner() || !!b.private_to || b.created_by === me(), private: !!b.private_to, colour: b.colour, archived: S.tickets.filter(t => t.board_id === b.id && t.archived).length,
         columns: inOrder(b).map(c => ({ name: c.name, colour: c.colour, tickets: ts.filter(t => t.column_id === c.id).length })).filter(c => c.tickets) };
     }).sort((a, b) => b.last_activity.localeCompare(a.last_activity));

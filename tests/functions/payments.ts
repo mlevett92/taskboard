@@ -328,7 +328,7 @@ await test("emails: what people typed can't add links or change the look", async
   db.notifications = ["assigned", "comment", "owner", "mention"].map((kind) => ({ id: kind, team_id: "T", kind, actor_name: nasty, body: kind === "comment" || kind === "mention" ? `${nasty}\nline two` : "", sent_at: null, team_members: { name: "Bo", email: "bo@x.com" },
     teams: { name: nasty }, tickets: kind === "owner" ? null : { num: 7, title: nasty, board_id: "B", boards: { name: nasty } } }));
   const r = await call("notify"), links = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]);
-  return r.sent === 4 && / mentioned you on TKT-007/.test(emails[3].subject) && emails[3].html.includes("mentioned you in a comment") && emails[3].text.includes("mentioned you in a comment") && emails.every((e) => !/bad\.test"/.test(e.html) && !e.html.includes("<a href=\"https://bad") && links(e.html).length === 2 && links(e.html).every((l) => l.startsWith("https://site.test/#/")) && e.html.includes("&lt;a href=&quot;https://bad.test&quot;&gt;"))
+  return r.sent === 4 && / mentioned you on TKT-7/.test(emails[3].subject) && emails[3].html.includes("mentioned you in a comment") && emails[3].text.includes("mentioned you in a comment") && emails.every((e) => !/bad\.test"/.test(e.html) && !e.html.includes("<a href=\"https://bad") && links(e.html).length === 2 && links(e.html).every((l) => l.startsWith("https://site.test/#/")) && e.html.includes("&lt;a href=&quot;https://bad.test&quot;&gt;"))
     && links(emails[0].html)[0] === "https://site.test/#/b/B/7" && emails[1].html.includes("<br>line two") && emails.every((e) => e.text.includes("https://site.test/#/"));
 });
 if (!Deno.args[0]) {

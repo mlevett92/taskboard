@@ -130,3 +130,6 @@ export async function closeCheckouts(customer: string, keepNewest = false): Prom
   }
   return keep?.id;
 }
+
+// A ticket's number with its board's code in front, such as BP-12. The same as key() in app.js.
+export const ticketKey = (code: string | undefined, num: number) => `${code || "TKT"}-${num}`;

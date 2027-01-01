@@ -5,12 +5,12 @@
 // emailed, once a day at most and only in the morning.
 import { esc, layout, para, ticketBox } from "../_shared/email.ts";
 import { canEmail, type Message, sendAll } from "../_shared/resend.ts";
-import { admin, json, siteUrl } from "../_shared/shared.ts";
+import { admin, json, siteUrl, ticketKey } from "../_shared/shared.ts";
 
-type Item = { late: boolean; num: number; title: string; board_id: string; board: string };
+type Item = { late: boolean; num: number; title: string; board_id: string; board: string; code?: string };
 type Reminder = { id: string; email: string; name: string; total: number; items: Item[] };
 
-const label = (t: Item) => `TKT-${String(t.num).padStart(3, "0")} ${t.title}`;
+const label = (t: Item) => `${ticketKey(t.code, t.num)} ${t.title}`;
 const link = (t: Item) => `${siteUrl}/#/b/${t.board_id}/${t.num}`;
 const profile = `${siteUrl}/#/account/profile`;
 

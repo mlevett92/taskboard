@@ -875,7 +875,7 @@ insert into tickets(board_id,team_id,num,title) select current_setting('q.b')::u
 insert into ticket_comments(ticket_id,team_id,body) select current_setting('q.k')::uuid,current_setting('q.t')::uuid,'fill' from generate_series(1,9999-(select count(*) from ticket_comments where team_id=current_setting('q.t')::uuid)) i;
 insert into ticket_steps(ticket_id,team_id,body) select gen_random_uuid(),current_setting('q.t')::uuid,'fill' from generate_series(1,19999-(select count(*) from ticket_steps where team_id=current_setting('q.t')::uuid)) i;
 insert into ticket_attachments(ticket_id,team_id,name,size,ready) select gen_random_uuid(),current_setting('q.t')::uuid,'fill',1,true from generate_series(1,1999-(select count(*) from ticket_attachments where team_id=current_setting('q.t')::uuid)) i;
-insert into boards(team_id,name,deleted_at) select current_setting('q.t')::uuid,'fill',now() from generate_series(1,99-(select count(*) from boards where team_id=current_setting('q.t')::uuid)) i;
+insert into boards(team_id,name,code,deleted_at) select current_setting('q.t')::uuid,'fill','F'||i,now() from generate_series(1,99-(select count(*) from boards where team_id=current_setting('q.t')::uuid)) i;
 set session_replication_role = origin; set role authenticated; select pg_temp.as_who(1,'east') \g /dev/null
 select pg_temp.t('limits: comments', pg_temp.full_at('comments',10000,$q$insert into ticket_comments(ticket_id,body) values (current_setting('q.k')::uuid,'n')$q$));
 select pg_temp.t('limits: checklist steps', pg_temp.full_at('checklist steps',20000,$q$insert into ticket_steps(ticket_id,body) values (current_setting('q.k')::uuid,'n')$q$));

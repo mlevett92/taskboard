@@ -52,7 +52,7 @@ with sync_playwright() as p:
     check("nothing about someone else's private board", 'room' not in pg.inner_text('body') and 'Plans' not in pg.inner_text('body'))
     check('the words stay out of the address', 'paint' not in pg.url)
     pg.screenshot(path='shot-search.png')
-    ask(pg, 'TKT-001', '2 tickets'); check('a number finds it on each board', sorted(titles(pg)) == ['New page', 'Paint hall'])
+    ask(pg, 'TKT-1', '2 tickets'); check('a number finds it on each board', sorted(titles(pg)) == ['New page', 'Paint hall'])
     ask(pg, 'tkt 2', '1 ticket found'); check('a number can be written loosely', titles(pg) == ['Order signs'])
     ask(pg, 'zebra', 'No tickets match'); check('says when there are none', 'zebra' in says(pg) and not titles(pg))
     ask(pg, '<b>x</b>', '<b>x</b>'); check('what was typed is only ever words', pg.locator('#find-summary b').count() == 0)

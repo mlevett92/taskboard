@@ -99,6 +99,7 @@ create table public.boards (
   name           text not null check (char_length(name) between 1 and 80),
   colour         text not null default 'grey'
                  check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
+  code           text not null check (code ~ '^[A-Z][A-Z0-9]{0,5}$'),  -- goes before its ticket numbers, as in BP-12: see boards_before_write
   ticket_counter int  not null default 0,        -- last ticket number handed out on this board
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
@@ -108,6 +109,7 @@ create table public.boards (
   constraint boards_private_to_fkey foreign key (team_id, private_to) references public.team_members (team_id, user_id)
 );
 create index boards_team_idx on public.boards (team_id, created_at);
+create unique index boards_code_idx on public.boards (team_id, code);
 alter table public.boards enable row level security;
 
 create table public.tickets (
@@ -124,6 +126,7 @@ create table public.tickets (
               check (priority in ('Urgent', 'High', 'Medium', 'Low')),
   assignee_id uuid,  -- someone in this team. members_before_delete clears it when they leave.
   assignee    text not null default '' check (char_length(assignee) <= 60),  -- their name, kept if they leave
+  start_date  date,  -- when work on it is planned to begin, never after due_date
   due_date    date,
   archived    boolean not null default false,  -- off the board, only for finished tickets
   label_ids   uuid[] not null default '{}',     -- this board's labels, kept tidy by tickets_before_write
@@ -135,6 +138,8 @@ create table public.tickets (
               check (colour in ('green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'grey')),
   parts       int not null default 0,           -- how many tickets or sub-tasks belong to it, and
   parts_done  int not null default 0,           -- how many are finished: see tickets_count_parts
+  cover       uuid,                             -- the file its cover is a copy of: see ticket_covers
+  moved_at    timestamptz not null default now(),  -- when it last changed column. Cards that stay put fade
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   unique (board_id, num),
@@ -249,7 +254,7 @@ create index tickets_column_idx on public.tickets (column_id);
 alter table public.boards add column column_order text[] not null default '{}'
   check (cardinality(column_order) <= 20 and char_length(array_to_string(column_order, ',')) <= 800);
 
--- What has happened to a ticket: moved, given to someone, or its due date changed. Written
+-- What has happened to a ticket: moved, given to someone, or its dates changed. Written
 -- only by tickets_history(). The words are kept as they were, so renaming or deleting a
 -- column later doesn't change them. The oldest go first: 50 a ticket and 20,000 a team.
 create table public.ticket_history (
@@ -258,7 +263,7 @@ create table public.ticket_history (
   team_id    uuid not null references public.teams on delete cascade,
   actor_id   uuid references auth.users on delete set null,
   actor_name text not null default '',
-  kind       text not null check (kind in ('moved', 'assigned', 'due')),
+  kind       text not null check (kind in ('moved', 'assigned', 'due', 'start')),
   was        text not null default '',   -- a column, a person or a date, or empty for none
   became     text not null default '',
   created_at timestamptz not null default clock_timestamp()
@@ -266,6 +271,67 @@ create table public.ticket_history (
 create index ticket_history_ticket_idx on public.ticket_history (ticket_id, created_at);
 create index ticket_history_team_idx on public.ticket_history (team_id, created_at);
 alter table public.ticket_history enable row level security;
+
+-- What people think of a comment, each person once for each emoji. The emojis are also in
+-- REACTIONS in public/app.js: change both together.
+create table public.comment_reactions (
+  comment_id uuid not null references public.ticket_comments on delete cascade,
+  team_id    uuid not null references public.teams on delete cascade,  -- copied from the comment
+  user_id    uuid not null default auth.uid(),
+  emoji      text not null check (emoji in ('👍', '❤️', '🎉', '😂', '👀', '✅')),
+  created_at timestamptz not null default now(),
+  primary key (comment_id, user_id, emoji),
+  constraint comment_reactions_user_id_fkey foreign key (team_id, user_id) references public.team_members (team_id, user_id) on delete cascade
+);
+create index comment_reactions_person_idx on public.comment_reactions (team_id, user_id);
+alter table public.comment_reactions enable row level security;
+
+-- People who asked to hear about a ticket that isn't theirs. Each person sees only their own.
+create table public.ticket_followers (
+  ticket_id  uuid not null references public.tickets on delete cascade,
+  team_id    uuid not null references public.teams on delete cascade,  -- copied from the ticket
+  user_id    uuid not null default auth.uid(),
+  created_at timestamptz not null default now(),
+  primary key (ticket_id, user_id),
+  constraint ticket_followers_user_id_fkey foreign key (team_id, user_id) references public.team_members (team_id, user_id) on delete cascade
+);
+create index ticket_followers_person_idx on public.ticket_followers (team_id, user_id);
+alter table public.ticket_followers enable row level security;
+
+-- The picture along the top of a card: a small copy of one of the ticket's files, made by the
+-- website. It's here and not in tickets so that loading a board doesn't load them all again.
+-- Changed only by set_cover() and clear_cover(), and gone once the file is deleted.
+create table public.ticket_covers (
+  ticket_id     uuid primary key references public.tickets on delete cascade,
+  attachment_id uuid not null unique references public.ticket_attachments on delete cascade,
+  team_id       uuid not null references public.teams on delete cascade,
+  picture       text not null check (char_length(picture) <= 30000 and picture ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$')
+);
+create index ticket_covers_team_idx on public.ticket_covers (team_id);
+alter table public.ticket_covers enable row level security;
+
+-- Filters each person has saved for themselves, up to 20 in a team. One that uses a label or
+-- an epic only makes sense on its board, so it goes with them. The rest work on every board.
+create table public.saved_filters (
+  id         uuid primary key default gen_random_uuid(),
+  team_id    uuid not null references public.teams on delete cascade,
+  user_id    uuid not null default auth.uid(),
+  name       text not null check (char_length(name) between 1 and 40),
+  words      text not null default '' check (char_length(words) <= 100),
+  priority   text not null default '' check (priority in ('', 'Urgent', 'High', 'Medium', 'Low')),
+  person     text not null default '' check (char_length(person) <= 80),   -- as in the person filter: an ID, 'none' or 'left:' and a name
+  label_id   uuid references public.labels on delete cascade,
+  epic_id    uuid references public.tickets on delete cascade,
+  no_epic    boolean not null default false,
+  board_id   uuid references public.boards on delete cascade,   -- set by filters_before_insert, or null for every board
+  created_at timestamptz not null default now(),
+  constraint saved_filters_user_id_fkey foreign key (team_id, user_id) references public.team_members (team_id, user_id) on delete cascade
+);
+create unique index saved_filters_name_idx on public.saved_filters (team_id, user_id, lower(name));
+create index saved_filters_label_idx on public.saved_filters (label_id) where label_id is not null;
+create index saved_filters_epic_idx on public.saved_filters (epic_id) where epic_id is not null;
+create index saved_filters_board_idx on public.saved_filters (board_id) where board_id is not null;
+alter table public.saved_filters enable row level security;
 
 -- People named on tickets imported from Trello or Jira who aren't in the team yet, for the owner to
 -- invite. email is filled in when they're invited, so accept_invite() knows who has joined.
@@ -287,7 +353,7 @@ create table public.notifications (
   team_id    uuid not null references public.teams on delete cascade,
   user_id    uuid not null,  -- who to email
   ticket_id  uuid references public.tickets on delete cascade,
-  kind       text not null check (kind in ('assigned', 'comment', 'mention', 'owner', 'finished', 'joined')),
+  kind       text not null check (kind in ('assigned', 'comment', 'mention', 'owner', 'finished', 'joined', 'followed')),
   actor_name text not null,
   body       text not null default '',
   created_at timestamptz not null default now(),
@@ -575,6 +641,38 @@ create policy "delete team steps" on public.ticket_steps
   for delete to authenticated
   using (public.can_edit_board((select t.board_id from public.tickets t where t.id = ticket_id)));
 
+-- Reactions follow their comment, and covers their ticket: looking for it hides them while the
+-- board is in the bin or private. People can only add and take away their own reactions.
+create policy "read team reactions" on public.comment_reactions
+  for select to authenticated
+  using (team_id = (select public.my_team()) and exists (select 1 from public.ticket_comments c where c.id = comment_id));
+create policy "add own reactions" on public.comment_reactions
+  for insert to authenticated
+  with check (user_id = (select auth.uid())
+    and public.can_edit_board((select t.board_id from public.ticket_comments c join public.tickets t on t.id = c.ticket_id where c.id = comment_id)));
+create policy "delete own reactions" on public.comment_reactions
+  for delete to authenticated using (team_id = (select public.my_team()) and user_id = (select auth.uid()));
+create policy "read team covers" on public.ticket_covers
+  for select to authenticated
+  using (team_id = (select public.my_team()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+
+-- What someone follows, and the filters they've saved, are only theirs to see. Following needs
+-- no more than being able to open the ticket.
+create policy "read own follows" on public.ticket_followers
+  for select to authenticated
+  using (team_id = (select public.my_team()) and user_id = (select auth.uid()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+create policy "follow tickets" on public.ticket_followers
+  for insert to authenticated
+  with check (user_id = (select auth.uid()) and exists (select 1 from public.tickets t where t.id = ticket_id));
+create policy "stop following" on public.ticket_followers
+  for delete to authenticated using (team_id = (select public.my_team()) and user_id = (select auth.uid()));
+create policy "read own filters" on public.saved_filters
+  for select to authenticated using (team_id = (select public.my_team()) and user_id = (select auth.uid()));
+create policy "save own filters" on public.saved_filters
+  for insert to authenticated with check (team_id = (select public.my_team()) and user_id = (select auth.uid()));
+create policy "delete own filters" on public.saved_filters
+  for delete to authenticated using (team_id = (select public.my_team()) and user_id = (select auth.uid()));
+
 -- Labels follow their board: hidden while it's in the bin, changed by anyone who can edit it.
 create policy "read team labels" on public.labels
   for select to authenticated
@@ -672,6 +770,33 @@ begin
   end if;
 end $$;
 
+-- The code a board gets from its name: the first letters of up to four words (Board Portal is
+-- BP), or the start of a single word (Marketing is MAR). codeFrom() in public/app.js shows
+-- people the same one as they type: change both together.
+create function public.code_from(name text) returns text
+language sql immutable set search_path = public as $$
+  with words as (
+    select upper(m[1]) as word, n
+      from regexp_matches(regexp_replace(normalize($1, NFKD), '[\u0300-\u036f''’]', '', 'g'), '[A-Za-z0-9]+', 'g') with ordinality x (m, n)
+  ), firsts as (select left(regexp_replace(string_agg(left(word, 1), '' order by n), '^[0-9]+', ''), 4) as code from words)
+  select case when length(code) > 1 then code
+              else coalesce((select left(word, 3) from words where word ~ '^[A-Z]' order by n limit 1), 'TKT') end
+    from firsts;
+$$;
+-- The code itself if no other board in the team has it, or the next one: BP, BP2, BP3. It
+-- counts the bin and other people's private boards, so the website must never say which board
+-- had it. freeCode() in public/app.js does the same with the boards this person can see.
+create function public.free_code(team uuid, wanted text, this_board uuid) returns text
+language plpgsql stable security definer set search_path = public as $$
+declare stem text := regexp_replace(wanted, '[0-9]+$', ''); n int := coalesce(substring(wanted from '[0-9]+$')::int, 1); try text := wanted;
+begin
+  if n > 900 then n := 1; end if;
+  while exists (select 1 from boards b where b.team_id = team and b.code = try and b.id <> this_board) loop
+    n := n + 1;
+    try := left(stem, 6 - length(n::text)) || n;
+  end loop;
+  return try;
+end $$;
 create function public.boards_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -682,13 +807,21 @@ begin
     if not can_add_board() then raise exception 'Board limit reached'; end if;
     perform keep_room((select count(*) from boards where team_id = new.team_id), 100, 'boards, counting the bin');
   end if;
+  -- Its code comes from its name unless someone chooses one. Renaming it changes nothing, so
+  -- codes in old emails still match.
+  if tg_op = 'INSERT' or new.code is distinct from old.code then
+    new.code := coalesce(nullif(upper(trim(new.code)), ''), code_from(new.name));
+    if new.code !~ '^[A-Z][A-Z0-9]{0,5}$' then raise exception 'A ticket code is up to 6 letters and numbers, starting with a letter.'; end if;
+    perform 1 from teams where id = new.team_id for update;  -- one at a time, so no two boards get the same
+    new.code := free_code(new.team_id, new.code, new.id);
+  end if;
   new.updated_at := now();
   return new;
 end $$;
 create trigger boards_before_write before insert or update on public.boards
   for each row execute function public.boards_before_write();
 
--- Ticket numbers (TKT-001, TKT-002...) are handed out by the database, one
+-- Ticket numbers (the 12 in BP-12) are handed out by the database, one
 -- counter per board, so two people can never create the same number. A ticket
 -- can only be added to a board that belongs to the team of the person adding it.
 create function public.tickets_before_write() returns trigger
@@ -747,6 +880,10 @@ begin
     new.column_id := column_for(new.board_id, new.status);
     new.status := coalesce((select status from board_columns where id = new.column_id), new.status);
   end if;
+  if new.start_date > new.due_date and (tg_op = 'INSERT' or (new.start_date, new.due_date) is distinct from (old.start_date, old.due_date)) then
+    raise exception 'A ticket can''t start after it''s due.';
+  end if;
+  if tg_op = 'UPDATE' and new.column_id is distinct from old.column_id then new.moved_at := now(); end if;
   -- Only finished tickets stay archived, so reopening one brings it back.
   new.archived := new.archived and new.status = 'done';
   new.updated_at := now();
@@ -852,6 +989,99 @@ end $$;
 create trigger steps_after_write after insert or update or delete on public.ticket_steps
   for each row execute function public.steps_after_write();
 
+-- Reactions, follows and saved filters take their team, and whose they are, from the database.
+create function public.reactions_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select team_id into new.team_id from ticket_comments where id = new.comment_id and team_id = my_team();
+  if not found then raise exception 'Comment not found'; end if;
+  perform 1 from teams where id = new.team_id for no key update;  -- one at a time, so the limit holds
+  perform keep_room((select count(*) from comment_reactions where team_id = new.team_id), 20000, 'reactions');
+  new.user_id := auth.uid(); new.created_at := now();
+  return new;
+end $$;
+create trigger reactions_before_insert before insert on public.comment_reactions
+  for each row execute function public.reactions_before_insert();
+create function public.followers_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select team_id into new.team_id from tickets where id = new.ticket_id and team_id = my_team();
+  if not found then raise exception 'Ticket not found'; end if;
+  perform 1 from teams where id = new.team_id for no key update;
+  perform keep_room((select count(*) from ticket_followers where team_id = new.team_id), 20000, 'followed tickets');
+  new.user_id := auth.uid(); new.created_at := now();
+  return new;
+end $$;
+create trigger followers_before_insert before insert on public.ticket_followers
+  for each row execute function public.followers_before_insert();
+-- A filter with a label or an epic belongs to their board, which has to be one the person can see.
+create function public.filters_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare places uuid[];
+begin
+  new.team_id := my_team(); new.user_id := auth.uid(); new.created_at := now(); new.board_id := null;
+  new.name := trim(regexp_replace(new.name, '\s+', ' ', 'g')); new.words := trim(new.words);
+  if new.team_id is null then raise exception 'Join or create a team first.'; end if;
+  if new.label_id is not null or new.epic_id is not null then
+    places := array(select board_id from labels where id = new.label_id union select board_id from tickets where id = new.epic_id and epic);
+    if cardinality(places) <> 1 or not exists (select 1 from boards where id = places[1] and team_id = new.team_id and id <> all (hidden_boards()))
+       or (new.label_id is not null and not exists (select 1 from labels where id = new.label_id))
+       or (new.epic_id is not null and not exists (select 1 from tickets where id = new.epic_id and epic)) then
+      raise exception 'That label or epic has been deleted.';
+    end if;
+    new.board_id := places[1];
+  end if;
+  if new.words = '' and new.priority = '' and new.person = '' and new.label_id is null and new.epic_id is null and not new.no_epic then
+    raise exception 'Choose a filter to save first.';
+  end if;
+  perform 1 from teams where id = new.team_id for no key update;
+  if (select count(*) from saved_filters where team_id = new.team_id and user_id = new.user_id) >= 20 then
+    raise exception 'You can save up to 20 filters. Delete one first.';
+  end if;
+  if exists (select 1 from saved_filters where team_id = new.team_id and user_id = new.user_id and lower(name) = lower(new.name)) then
+    raise exception 'You already have a filter with that name.';
+  end if;
+  return new;
+end $$;
+create trigger filters_before_insert before insert on public.saved_filters
+  for each row execute function public.filters_before_insert();
+
+-- Puts a small copy of one of a ticket's pictures along the top of its card, in place of any
+-- there already, and takes it off again.
+create function public.set_cover(attachment uuid, new_picture text) returns void
+language plpgsql security definer set search_path = public as $$
+declare f ticket_attachments;
+begin
+  select a.* into f from ticket_attachments a join tickets t on t.id = a.ticket_id
+   where a.id = attachment and a.ready and a.team_id = my_team() and can_edit_board(t.board_id);
+  if not found then raise exception 'That picture has been deleted, or you can''t change this ticket.'; end if;
+  perform 1 from teams where id = f.team_id for no key update;
+  if not exists (select 1 from ticket_covers where ticket_id = f.ticket_id) then
+    perform keep_room((select count(*) from ticket_covers where team_id = f.team_id), 200, 'cover pictures');
+  end if;
+  insert into ticket_covers (ticket_id, attachment_id, team_id, picture) values (f.ticket_id, f.id, f.team_id, new_picture)
+    on conflict (ticket_id) do update set attachment_id = excluded.attachment_id, picture = excluded.picture;
+end $$;
+create function public.clear_cover(ticket uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from tickets t where t.id = ticket and t.team_id = my_team() and can_edit_board(t.board_id)) then
+    raise exception 'That ticket has been deleted, or you can''t change it.';
+  end if;
+  delete from ticket_covers where ticket_id = ticket;
+end $$;
+-- Keeps tickets.cover right, which also marks the ticket as changed for open boards. Deleting
+-- the file deletes its cover, and that comes here too.
+create function public.covers_after_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'DELETE' then update tickets set cover = null where id = old.ticket_id and cover = old.attachment_id;
+  else update tickets set cover = new.attachment_id where id = new.ticket_id; end if;
+  return null;
+end $$;
+create trigger covers_after_write after insert or update or delete on public.ticket_covers
+  for each row execute function public.covers_after_write();
+
 -- Counts an email towards the limits, and forgets those too old to matter.
 create function public.log_email(team uuid, addr text, what text, about uuid) returns void
 language plpgsql security definer set search_path = public as $$
@@ -914,7 +1144,8 @@ create trigger tickets_email after insert or update of assignee_id on public.tic
   for each row execute function public.tickets_email();
 -- Whoever made a ticket is told when someone else finishes it. It runs once for each change, so
 -- finishing 50 together is one email about the first, with how many others in its body. Ticking
--- Finished on a whole column doesn't move its tickets, so that emails nobody.
+-- Finished on a whole column doesn't move its tickets, so that emails nobody. Anyone who
+-- follows one they didn't make is told in the same way.
 create function public.tickets_finished_email() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare g record;
@@ -927,6 +1158,14 @@ begin
        and not exists (select 1 from email_log l where l.kind = 'finished' and l.ticket_id = n.id and l.created_at > now() - interval '10 minutes')
      group by n.team_id, n.board_id, n.created_by
   loop perform queue_email(array[g.created_by], g.first, 'finished', case when g.others > 0 then g.others::text else '' end); end loop;
+  for g in select f.user_id, (array_agg(n.id order by n.num))[1] as first, count(*) - 1 as others
+      from now_rows n join was_rows w on w.id = n.id join ticket_followers f on f.ticket_id = n.id
+      join team_members m on m.team_id = f.team_id and m.user_id = f.user_id
+     where n.status = 'done' and w.status <> 'done' and (n.column_id is distinct from w.column_id or n.epic)
+       and f.user_id is distinct from n.created_by and f.user_id is distinct from auth.uid()
+       and not exists (select 1 from email_log l where l.kind = 'followed' and l.ticket_id = n.id and l.email = m.email and l.created_at > now() - interval '10 minutes')
+     group by n.team_id, n.board_id, f.user_id
+  loop perform queue_email(array[g.user_id], g.first, 'followed', case when g.others > 0 then g.others::text else '' end); end loop;
   return null;
 end $$;
 create trigger tickets_finished_email after update on public.tickets
@@ -1018,7 +1257,8 @@ begin
   return added;
 end $$;
 -- Anyone mentioned is told so. Otherwise a comment goes to whoever the ticket is for,
--- whoever made it, and everyone who has already commented on it. Nobody gets both.
+-- whoever made it, everyone who follows it and everyone who has already commented on it.
+-- Nobody gets both.
 create function public.comments_email() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -1026,7 +1266,8 @@ begin
   perform queue_email(new.mentions, new.ticket_id, 'mention', new.body);
   perform queue_email(array(
     select p from unnest((select array[t.assignee_id, t.created_by] from tickets t where t.id = new.ticket_id)
-      || array(select c.author_id from ticket_comments c where c.ticket_id = new.ticket_id)) p
+      || array(select c.author_id from ticket_comments c where c.ticket_id = new.ticket_id)
+      || array(select f.user_id from ticket_followers f where f.ticket_id = new.ticket_id)) p
      where p <> all (new.mentions)), new.ticket_id, 'comment', new.body);
   return null;
 end $$;
@@ -1135,7 +1376,9 @@ begin
         union all select 2, 'assigned', w.assignee, n.assignee
           where n.assignee_id is distinct from w.assignee_id and not (n.assignee_id is null and n.assignee <> '')
         union all select 3, 'due', coalesce(w.due_date::text, ''), coalesce(n.due_date::text, '')
-          where n.due_date is distinct from w.due_date) x
+          where n.due_date is distinct from w.due_date
+        union all select 4, 'start', coalesce(w.start_date::text, ''), coalesce(n.start_date::text, '')
+          where n.start_date is distinct from w.start_date) x
      where x.was <> x.became or x.kind = 'assigned'
      order by n.num, x.at;
   if not found then return null; end if;
@@ -1151,7 +1394,7 @@ create trigger tickets_history after update on public.tickets
   referencing old table as was_rows new table as now_rows for each statement execute function public.tickets_history();
 
 -- Copies a ticket: its title, description, priority, labels and checklist, with nothing
--- ticked. It stays part of the same epic or ticket. Who it's for, its due date, files,
+-- ticked. It stays part of the same epic or ticket. Who it's for, its dates, cover, files,
 -- comments and sub-tasks aren't copied. It runs as the
 -- person using it, so the usual rules decide whether they can.
 create function public.duplicate_ticket(ticket uuid) returns uuid
@@ -1187,7 +1430,7 @@ begin
                s.emails_a_day - (select count(*) from email_log l where l.created_at > at - interval '24 hours')) into room from app_settings s;
   for p in
     with due as (
-      select m.user_id, m.email, m.name, m.joined_at, t.team_id, t.due_date, t.num, t.title, t.board_id, b.name as board,
+      select m.user_id, m.email, m.name, m.joined_at, t.team_id, t.due_date, t.num, t.title, t.board_id, b.name as board, b.code,
              row_number() over (partition by m.user_id order by t.due_date, b.name, t.num) as place
         from tickets t join boards b on b.id = t.board_id join teams g on g.id = t.team_id
         join team_members m on m.team_id = t.team_id and m.user_id = t.assignee_id
@@ -1196,7 +1439,7 @@ begin
          and g.suspended_at is null and m.email_me and not exists (select 1 from banned_people x where x.user_id = m.user_id))
     select d.user_id, (array_agg(d.email order by d.joined_at))[1] as email, (array_agg(d.name order by d.joined_at))[1] as name,
            (array_agg(d.team_id order by d.joined_at))[1] as team_id, count(*)::int as total,
-           jsonb_agg(jsonb_build_object('late', d.due_date < today, 'num', d.num, 'title', d.title, 'board_id', d.board_id, 'board', d.board) order by d.place)
+           jsonb_agg(jsonb_build_object('late', d.due_date < today, 'num', d.num, 'title', d.title, 'board_id', d.board_id, 'board', d.board, 'code', d.code) order by d.place)
              filter (where d.place <= 20) as items
       from due d
      where not exists (select 1 from email_log l where l.sender = d.user_id and l.kind = 'due' and (l.created_at at time zone 'Europe/London')::date = today)
@@ -1513,6 +1756,10 @@ create trigger mark_changed after insert or update or delete on public.ticket_st
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.ticket_attachments
   for each row execute function public.mark_changed();
+create trigger mark_changed after insert or update or delete on public.comment_reactions
+  for each row execute function public.mark_changed();
+-- Covers don't need one, as they change their ticket. Follows and saved filters are left out on
+-- purpose: nobody else sees them, so there's nothing for the team's pages to fetch.
 create trigger mark_changed after insert or update or delete on public.labels
   for each row execute function public.mark_changed();
 create trigger mark_changed after insert or update or delete on public.board_columns
@@ -1824,7 +2071,7 @@ language sql security definer set search_path = public as $$
        and t.id = s.team_id and t.suspended_at is null
     returning s.*, c.url as to_url)
   select d.team_id, d.to_url, jsonb_agg(jsonb_build_object('id', d.id, 'kind', d.kind, 'actor', d.actor_name, 'whom', d.whom,
-      'tickets', (select coalesce(jsonb_agg(jsonb_build_object('id', k.id, 'num', k.num, 'title', k.title, 'board_id', b.id, 'board', b.name) order by k.num), '[]')
+      'tickets', (select coalesce(jsonb_agg(jsonb_build_object('id', k.id, 'num', k.num, 'title', k.title, 'board_id', b.id, 'board', b.name, 'code', b.code) order by k.num), '[]')
                   from tickets k join boards b on b.id = k.board_id
                   where k.id = any (d.tickets) and b.deleted_at is null and b.private_to is null and (d.kind <> 'done' or k.status = 'done'))) order by d.created_at, d.id)
     from due d group by d.team_id, d.to_url;
@@ -1891,7 +2138,7 @@ $$;
 create function public.my_boards() returns table (
   id uuid, name text, created_at timestamptz, last_activity timestamptz,
   total int, backlog int, todo int, doing int, review int, done int,
-  can_edit boolean, can_delete boolean, colour text, archived int, columns jsonb, private boolean, epics int
+  can_edit boolean, can_delete boolean, colour text, archived int, columns jsonb, private boolean, epics int, code text
 )
 language sql stable security invoker set search_path = public as $$
   with filled as (select t.column_id, count(*) as n from tickets t where t.column_id is not null and not t.archived group by 1)
@@ -1912,7 +2159,8 @@ language sql stable security invoker set search_path = public as $$
                                     order by coalesce(array_position(b.column_order, c.id::text), 99), c.created_at, c.id), '[]')
             from board_columns c join filled f on f.column_id = c.id where c.board_id = b.id),
          b.private_to is not null,   -- to the person asking: nobody else gets the row
-         (count(*) filter (where t.epic and not t.archived))::int
+         (count(*) filter (where t.epic and not t.archived))::int,
+         b.code
   from boards b
   left join tickets t on t.board_id = b.id
   group by b.id
@@ -1922,27 +2170,31 @@ $$;
 -- Finds tickets on every board the person can open, for the search page. It runs as them, so
 -- row level security leaves out boards in the bin and other people's private ones. A ticket
 -- needs every word somewhere in its title, description, person or labels, or a word that's
--- its number (14, 014, #14, TKT-014 or TKT 14). Gives the best 100, and how many there are.
+-- its number (14, #14, or with its board's code: BP-14, BP14 or BP 14). TKT-014 finds that number
+-- on any board, as every ticket was written like that before boards had codes. Gives the best
+-- 100, and how many there are.
 create function public.search_tickets(words text) returns table (
   id uuid, board_id uuid, num int, title text, status text, column_name text,
   priority text, due_date date, archived boolean, total int, epic boolean
 )
 language sql stable security invoker set search_path = public as $$
   with asked as materialized (
-    select w, (regexp_match(w, '^(?:tkt-|#)?0*([0-9]{1,9})$'))[1]::int as n
-      from regexp_split_to_table(regexp_replace(lower(left(words, 100)), '\mtkt[\s-]*(?=[0-9])', 'tkt-', 'g'), '\s+') w
-     where w <> ''
+    select w, n, lead(n) over (order by place) as next_n from (
+    select w, place, (regexp_match(w, '^(?:tkt-|#)?0*([0-9]{1,9})$'))[1]::int as n
+      from regexp_split_to_table(regexp_replace(lower(left(words, 100)), '\mtkt[\s-]*(?=[0-9])', 'tkt-', 'g'), '\s+') with ordinality x (w, place)
+     where w <> '') y
   ), found as (
-    select t.*, exists (select 1 from asked a where a.n = t.num) as by_number,
+    select t.*, exists (select 1 from asked a where a.n = t.num or (starts_with(a.w, x.code) and ltrim(substr(a.w, length(x.code) + 1), '-0') = t.num::text)) as by_number,
            not exists (select 1 from asked a where strpos(lower(t.title), a.w) = 0) as by_title
-      from tickets t
+      from tickets t join boards b on b.id = t.board_id
       left join team_members m on m.team_id = t.team_id and m.user_id = t.assignee_id
       cross join lateral (
-        select lower(concat_ws(E'\n', t.title, t.description, coalesce(m.name, t.assignee),
+        select lower(b.code) as code, lower(concat_ws(E'\n', t.title, t.description, coalesce(m.name, t.assignee),
           (select string_agg(l.name, E'\n') from labels l where l.id = any (t.label_ids)))) as said
       ) x
      where exists (select 1 from asked)
-       and not exists (select 1 from asked a where a.n is distinct from t.num and strpos(x.said, a.w) = 0)
+       and not exists (select 1 from asked a where a.n is distinct from t.num and strpos(x.said, a.w) = 0
+         and not (starts_with(a.w, x.code) and (ltrim(substr(a.w, length(x.code) + 1), '-0') = t.num::text or (a.w = x.code and a.next_n is not distinct from t.num))))
   )
   select f.id, f.board_id, f.num, f.title, f.status, c.name, f.priority, f.due_date, f.archived, (count(*) over ())::int, f.epic
     from found f left join board_columns c on c.id = f.column_id
@@ -1980,6 +2232,14 @@ create trigger a_stop_if_suspended before insert or update or delete on public.t
 create trigger a_stop_if_suspended before insert or update or delete on public.ticket_steps
   for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.ticket_attachments
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.comment_reactions
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.ticket_followers
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.ticket_covers
+  for each row execute function public.stop_if_suspended();
+create trigger a_stop_if_suspended before insert or update or delete on public.saved_filters
   for each row execute function public.stop_if_suspended();
 create trigger a_stop_if_suspended before insert or update or delete on public.labels
   for each row execute function public.stop_if_suspended();
@@ -2323,16 +2583,17 @@ end $$;
 -- timestamps are always set by the database.
 revoke all on public.app_settings, public.plans, public.teams, public.team_members, public.team_invites,
   public.subscriptions, public.boards, public.tickets, public.ticket_comments, public.ticket_steps, public.ticket_attachments, public.private_files, public.ticket_history, public.labels, public.board_columns, public.expected_people, public.notifications, public.email_log,
+  public.comment_reactions, public.ticket_followers, public.ticket_covers, public.saved_filters,
   public.slack_connections, public.slack_codes, public.slack_messages,
   public.site_admins, public.banned_people, public.admin_log, public.error_reports, public.error_people, public.contact_messages from anon, authenticated;
 grant select (id, seats, boards, price_pence, storage_mb) on public.plans to authenticated;
 grant select on public.teams, public.team_members, public.team_invites, public.subscriptions to authenticated;
 grant select on public.boards to authenticated;
 grant select, delete on public.tickets to authenticated;
-grant insert (name, colour, private_to) on public.boards to authenticated;
-grant update (name, colour, column_order) on public.boards to authenticated;
-grant insert (board_id, title, description, status, priority, assignee, assignee_id, due_date, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
-grant update (title, description, status, priority, assignee, assignee_id, due_date, archived, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
+grant insert (name, colour, code, private_to) on public.boards to authenticated;
+grant update (name, colour, code, column_order) on public.boards to authenticated;
+grant insert (board_id, title, description, status, priority, assignee, assignee_id, start_date, due_date, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
+grant update (title, description, status, priority, assignee, assignee_id, start_date, due_date, archived, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;
 grant insert (ticket_id, body, mentions) on public.ticket_comments to authenticated;
 grant update (body, mentions) on public.ticket_comments to authenticated;
@@ -2342,6 +2603,11 @@ grant insert (ticket_id, body) on public.ticket_steps to authenticated;
 grant update (body, done) on public.ticket_steps to authenticated;
 grant select, delete on public.ticket_attachments to authenticated;
 grant insert (ticket_id, name, size, preview) on public.ticket_attachments to authenticated;
+grant select, delete on public.comment_reactions, public.ticket_followers, public.saved_filters to authenticated;
+grant insert (comment_id, emoji) on public.comment_reactions to authenticated;
+grant insert (ticket_id) on public.ticket_followers to authenticated;
+grant insert (name, words, priority, person, label_id, epic_id, no_epic) on public.saved_filters to authenticated;
+grant select on public.ticket_covers to authenticated;
 grant select, delete on public.labels to authenticated;
 grant insert (board_id, name, colour) on public.labels to authenticated;
 grant update (name, colour) on public.labels to authenticated;
@@ -2361,6 +2627,7 @@ grant execute on function public.my_team(), public.my_teams(), public.is_stray(t
   public.accept_invite(uuid, text), public.remove_member(uuid), public.leave_team(),
   public.save_profile(text, text, text, boolean), public.make_owner(uuid),
   public.my_storage(), public.finish_attachment(uuid), public.stray_files(), public.can_store_file(text) to authenticated;
+grant execute on function public.set_cover(uuid, text), public.clear_cover(uuid) to authenticated;
 grant execute on function public.search_tickets(text) to authenticated;
 grant execute on function public.import_tickets(uuid, jsonb), public.link_tickets(uuid, jsonb), public.import_comments(uuid, text, jsonb), public.duplicate_ticket(uuid) to authenticated;
 grant execute on function public.expect_people(text[]), public.expect_at(uuid, text), public.forget_person(uuid) to authenticated;

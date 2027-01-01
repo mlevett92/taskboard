@@ -16,7 +16,8 @@ def until(pg,js):
         try:
             if pg.evaluate(js): return
         except Exception as e:
-            if 'context was destroyed' not in str(e): raise   # the page is starting again
+            # The page is starting again, or has started but isn't all there yet
+            if 'context was destroyed' not in str(e) and 'properties of null' not in str(e): raise
         pg.wait_for_timeout(25)
     raise AssertionError('timed out waiting for '+js)
 def leave(pg):
@@ -49,7 +50,7 @@ with sync_playwright() as p:
         pg.click('#new'); pg.fill('#title',title); pg.select_option('#priority',pri); pg.select_option('#status',label={'todo':'To do','doing':'In progress','review':'Review','done':'Done'}[status]); pg.select_option('#assignee',who); pg.click('#save'); pg.wait_for_timeout(120)
     create('Wireframes','High','doing','Ann'); create('Pick colours','Low','todo'); create('Ship it','Urgent','done'); create('Write copy','Medium','todo')
     check('four tickets on board', pg.locator('.card').count()==4)
-    check('numbers start at TKT-001', 'TKT-001' in pg.locator('.col.col-doing').text_content())
+    check('numbers start at 1, after the initials of the board', 'WR-1' in pg.locator('.col.col-doing').text_content())
     pg.locator('[aria-label="Move to Review"]').first.click(); pg.wait_for_timeout(100)
     check('arrow move works', pg.locator('.col-review .card').count()==1)
     pg.fill('#search','colours'); check('search works', pg.locator('.card').count()==1); pg.fill('#search','')
@@ -57,7 +58,7 @@ with sync_playwright() as p:
     top=pg.locator('.col-todo .card').first
     check('urgent and high sort above low', 'Write copy' in top.inner_text())
     top.locator('.title').click()
-    check('clicking a ticket opens it with its details', pg.is_visible('#dlg') and pg.input_value('#title')=='Write copy' and pg.evaluate('document.querySelector("#status").selectedOptions[0].text')=='To do' and pg.inner_text('#dhead')=='TKT-004')
+    check('clicking a ticket opens it with its details', pg.is_visible('#dlg') and pg.input_value('#title')=='Write copy' and pg.evaluate('document.querySelector("#status").selectedOptions[0].text')=='To do' and pg.inner_text('#dhead')=='WR-4')
     check('opening a ticket does not start editing the title', pg.evaluate('document.activeElement.id')=='dhead')
     pg.select_option('#priority','Urgent')
     pg.fill('#title','Changed'); leave(pg); check('cancel keeps the ticket as it was', not pg.is_visible('#dlg') and 'Write copy' in top.inner_text() and 'Medium' in top.inner_text())
@@ -76,8 +77,7 @@ with sync_playwright() as p:
     check('home leaves out in progress when there is none', 'in progress' not in pg.inner_text('.bcard'))
     check('progress bar shows how much is done', pg.locator('.bcard .bar').get_attribute('aria-label')=='25% done' and pg.evaluate('(b=>b.firstChild.offsetWidth/b.offsetWidth)(document.querySelector(".bcard .bar"))*100|0') in (24,25))
     pg.click('#new-board'); pg.fill('#bname','Home'); pg.click('#bsave'); pg.wait_for_selector('#board-view:not([hidden])'); pg.wait_for_timeout(150)
-    check('second board starts at TKT-001', True)
-    create('Paint fence','Medium','todo'); check('numbering is per board', 'TKT-001' in pg.text_content('.col.col-todo'))
+    create('Paint fence','Medium','todo'); check('numbering is per board', 'HOM-1' in pg.text_content('.col.col-todo'))
     # browser back
     pg.go_back(); pg.wait_for_timeout(300); check('back button returns to home', pg.is_visible('#home') and pg.locator('.bcard').count()==2)
     check('most recent board first', 'Home' in pg.locator('.bcard').first.inner_text())
@@ -335,7 +335,7 @@ with sync_playwright() as p:
     pg.locator('#alist li',has_text='Finished d1').get_by_role('button').click(); msg('#amsg','is back in Done'); pg.click('#aclose'); until(pg,'document.querySelectorAll(".col-done .card").length==1'); check('a ticket can be put back', pg.locator('.col-done .card',has_text='Finished d1').count()==1); pg.click('#done-dots'); check('the menu counts what is archived', pg.inner_text('#see-archived')==f'View archived ({n-1})'); pg.keyboard.press('Escape')
     pg.locator('.col-done .card',has_text='Finished d1').locator('.title').click(); pg.fill('#title','Finished and renamed'); pg.click('#ticket-dots'); check('a done ticket can be archived from its menu', not pg.is_disabled('#archive-one') and not pg.is_visible('#archive-why'))
     pg.keyboard.press('Escape'); check('Escape closes the menu but not the ticket', pg.is_visible('#dlg') and not pg.is_visible('#ticket-menu') and pg.input_value('#title')=='Finished and renamed')
-    pg.click('#ticket-dots'); pg.click('#archive-one'); msg('#notice','TKT-095 archived'); until(pg,'(t=>t.archived&&t.title=="Finished and renamed")(__fake.tickets.find(t=>t.id=="d1"))'); check('archiving one keeps what was typed and closes it', not pg.is_visible('#dlg') and pg.locator('.col-done .card').count()==0)
+    pg.click('#ticket-dots'); pg.click('#archive-one'); msg('#notice','SHA-95 archived'); until(pg,'(t=>t.archived&&t.title=="Finished and renamed")(__fake.tickets.find(t=>t.id=="d1"))'); check('archiving one keeps what was typed and closes it', not pg.is_visible('#dlg') and pg.locator('.col-done .card').count()==0)
     n+=1; link=pg.url.split('#')[0]+'#/b/'+pg.evaluate('__fake.tickets.find(t=>t.id=="d2").board_id')+'/96'; pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard'); pg.evaluate('u=>{location.href=u}',link); pg.wait_for_selector('#adlg[open]'); msg('#amsg','has been archived'); check('a link to an archived ticket explains where it is', pg.locator('#alist li').count()==n-1 and not pg.is_visible('#dlg')); pg.click('#aclose')
     pg.evaluate('__fake.tickets=__fake.tickets.filter(t=>!/^d[12]$/.test(t.id)); __fake.tickets.forEach(t=>{t.archived=false}); __fake.ping()')
     tab('profile'); pg.wait_for_selector('#account-look .avatar'); pg.click('#profile'); check('emails are on to start with', pg.is_checked('#pemail')); pg.fill('#pname',' '); pg.click('#psave'); check('a name is needed', 'Enter your name' in pg.inner_text('#pmsg')); pg.fill('#pname','Robert'); pg.uncheck('#pemail'); pg.click('#psave'); msg('#account-name','Robert'); check('name changed and emails off', pg.evaluate('JSON.stringify([__fake.members[1].name,__fake.members[1].email_me])')=='["Robert",false]')
@@ -413,9 +413,9 @@ with sync_playwright() as p:
     check('empty board invites first ticket', 'Open it to add your first ticket' in pg.locator('.bcard',has_text='Reading list').inner_text())
     check('relative time shown', 'Updated 2 days ago' in pg.locator('.bcard').first.inner_text())
     check('home lists what is in progress', pg.locator('.bcard').first.locator('.doing-on').inner_text().startswith('1 in progress'))
-    pg.locator('.bcard').first.locator('.doing-on').click(); pg.wait_for_selector('#ndlg[open]'); check('in progress button lists the tickets', pg.locator('#ndlg th').all_inner_texts()[:5]==['Ticket','Title','Assignee','Priority','Due date'] and pg.locator('#nlist a').count()==1 and 'TKT-003' in pg.inner_text('#nlist') and 'Ticket 3' in pg.inner_text('#nlist') and pg.is_visible('#home'))
+    pg.locator('.bcard').first.locator('.doing-on').click(); pg.wait_for_selector('#ndlg[open]'); check('in progress button lists the tickets', pg.locator('#ndlg th').all_inner_texts()[:5]==['Ticket','Title','Assignee','Priority','Due date'] and pg.locator('#nlist a').count()==1 and 'TKT-3' in pg.inner_text('#nlist') and 'Ticket 3' in pg.inner_text('#nlist') and pg.is_visible('#home'))
     pg.click('#nclose'); check('list closes', not pg.is_visible('#ndlg') and pg.is_visible('#home'))
-    pg.locator('.bcard').first.locator('.doing-on').click(); pg.click('#nlist a'); pg.wait_for_selector('#dlg[open]'); check('link opens that ticket on its board', pg.inner_text('#dhead')=='TKT-003' and pg.input_value('#title')=='Ticket 3' and pg.is_visible('#board-view') and not pg.is_visible('#ndlg'))
+    pg.locator('.bcard').first.locator('.doing-on').click(); pg.click('#nlist a'); pg.wait_for_selector('#dlg[open]'); check('link opens that ticket on its board', pg.inner_text('#dhead')=='TKT-3' and pg.input_value('#title')=='Ticket 3' and pg.is_visible('#board-view') and not pg.is_visible('#ndlg'))
     leave(pg); pg.evaluate('document.dispatchEvent(new Event("visibilitychange"))'); pg.wait_for_timeout(250); check('closed ticket stays closed', not pg.is_visible('#dlg'))
     pg.evaluate('location.hash+="/999"'); until(pg,'document.querySelector("#notice").textContent.includes("ticket doesn\'t exist")'); check('link to a deleted ticket explains itself', not pg.is_visible('#dlg') and pg.is_visible('#board-view'))
     pg.click(':is(#boards-link,.back):visible'); pg.wait_for_selector('.bcard')
@@ -612,7 +612,7 @@ with sync_playwright() as p:
     # several at once, on the board
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1500,'height':800},reduced_motion='reduce')
     many='__fake.columns.push({id:"c1",board_id:B,name:"Testing",status:"review",created_at:"2026-01-01T00:00:00Z"});__fake.tickets.push(...["todo","todo","doing","done","backlog"].map((s,i)=>({...__fake.tickets[0],id:"t"+(i+3),num:i+3,title:"Job "+(i+3),status:s})));__fake.boards[0].ticket_counter=7;'
-    pg=setup(ctx,seed+many); enter_board(); card=lambda n: pg.locator('#board .card',has_text=f'TKT-00{n}'); pick=lambda n: card(n).locator('[type=checkbox]')
+    pg=setup(ctx,seed+many); enter_board(); card=lambda n: pg.locator('#board .card',has_text=f'TKT-{n}'); pick=lambda n: card(n).locator('[type=checkbox]')
     at=lambda *ns: [pg.evaluate('id=>{const t=__fake.tickets.find(t=>t.id==id);return t.column_id&&t.column_id[0]=="c"?t.column_id:t.status}',f't{n}') for n in ns]
     check('board several: no bar until something is ticked', pg.locator('#board .card [type=checkbox]').count()==6 and not pg.is_visible('#picked'))
     box=card(3).locator('.tick').bounding_box(); pg.mouse.click(box['x']+3,box['y']+box['height']/2); pick(5).check(); check('board several: ticking shows the bar, without opening the ticket', pick(3).is_checked() and pg.inner_text('#pick-count')=='2 tickets selected' and pg.locator('.card.on').count()==2 and not pg.is_visible('#dlg') and pg.is_disabled('#pick-go'))

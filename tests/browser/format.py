@@ -44,7 +44,7 @@ with sync_playwright() as p:
         return pg
     def ticket(pg, n):
         pg.evaluate('document.querySelector("#dlg").close()'); pg.evaluate('location.hash="#/b/%s"' % B); pg.wait_for_selector('.card')
-        pg.locator('.card', has_text='TKT-00%d' % n).locator('.title').click(); pg.wait_for_selector('#comments:not([hidden])')
+        pg.locator('.card', has_text='TKT-%d' % n).locator('.title').click(); pg.wait_for_selector('#comments:not([hidden])')
     pg = start(viewport={'width': 1280, 'height': 900})
     press = lambda bar, kind: pg.click('#%s [data-mark=%s]' % (bar, kind))
     keys = lambda *ks: [pg.keyboard.press(k) for k in ks]

@@ -279,6 +279,9 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 @media (prefers-color-scheme:dark){#search,#find-words{background-image:url("search-dark.svg")}}
 .tools select{border-color:var(--line);font-weight:500}
 @media (hover:hover){.tools select:hover{background-color:var(--lane)}}
+.subs{display:flex;align-items:center;gap:8px;min-height:38px;padding:0 2px;font-size:15px;font-weight:500;color:var(--fg);cursor:pointer;white-space:nowrap}
+.subs[hidden]{display:none}
+.subs input{flex:none;width:18px;height:18px;min-height:0;margin:0;accent-color:var(--primary)}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(224px,1fr);gap:16px;overflow-x:auto;position:relative;padding:0 var(--gutter) 20px}
 .col{background:var(--lane);border:2px solid transparent;border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:10px;min-height:min(600px,64vh);min-width:0;container-type:inline-size}
 .col.over{border-color:var(--primary)}
@@ -314,7 +317,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
 /* Priority gets louder as it matters more: one to three bars, then a solid tag. */
-#pfilter,#lfilter,#efilter{max-width:180px}
+#pfilter,#lfilter,#efilter,#saved{max-width:180px}
 .labels{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0}
 .label,.tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere}
 /* A label is a pale version of its colour, with darker words */
@@ -349,6 +352,14 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .facts .due{display:flex;align-items:center;gap:8px;font-size:14px}
 .facts .due::before{content:"";flex:none;width:18px;height:18px;background:currentColor;mask:url("calendar.svg") center/contain no-repeat;-webkit-mask:url("calendar.svg") center/contain no-repeat}
 .facts .clip{margin:0 0 0 auto}
+/* A picture along the top of a card */
+.cover{margin:-12px -14px 4px;aspect-ratio:2/1;overflow:hidden;border-radius:11px 11px 0 0;background:var(--lane)}
+.cover img{display:block;width:100%;height:100%;object-fit:cover}
+/* A card that's been in the same column for two weeks fades into it, until it's pointed at */
+.still:not(.on,:hover,:focus-within){background:color-mix(in srgb,var(--card) 45%,var(--lane));border-color:var(--line);box-shadow:none}
+.still:not(.on,:hover,:focus-within) .title{color:var(--muted)}
+.still:not(.on,:hover,:focus-within) :is(.cover,.avatar){opacity:.6}
+.unmoved{margin:0;font-size:13px;color:var(--muted)}
 .foot{position:relative;display:flex;align-items:center;min-height:46px;margin:6px -14px 0;padding:0 14px;border-top:1px solid var(--line)}
 /* The arrows wait until the card is pointed at, over anything at the end of its row */
 .moves{display:flex;flex:none;background:var(--card);border-radius:8px}
@@ -378,6 +389,14 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .groupby .steps{display:flex}
 .groupby .steps label{flex:0 0 auto;padding:0 12px}
 
+.mine .also{margin:28px 0 12px;font-size:18px}
+/* Keyboard shortcuts */
+.keys{display:grid;gap:10px;margin:0}
+.keys div{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px;align-items:baseline}
+.keys dd{margin:0}
+kbd{display:inline-block;min-width:26px;padding:2px 7px;border:1px solid var(--field);border-bottom-width:2px;border-radius:6px;font:inherit;font-size:13px;text-align:center}
+@media (hover:none) and (pointer:coarse){#keys-setting{display:none}}
+
 /* Search */
 #find .page-head{max-width:1080px}
 .find-form{display:grid;gap:10px;max-width:1080px;padding:0 var(--gutter) 16px}
@@ -395,6 +414,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 #others-private{margin:0;padding:0 var(--gutter) 24px;overflow-wrap:anywhere}
 #bwho .steps label,#jfrom .steps label{flex:1 1 auto;min-width:0;padding:7px 12px;text-align:center;overflow-wrap:anywhere}
 #bwho .hint,#bshare-row .hint{margin:6px 0 0}
+#bcode{max-width:10em}#bcode-hint{margin:-10px 0 0}
 /* A padlock before the words */
 .lock::before{content:"";flex:none;display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("lock.svg") center/contain no-repeat;-webkit-mask:url("lock.svg") center/contain no-repeat}
 #board-private{flex:none;font-size:14px;color:var(--muted);white-space:nowrap}
@@ -624,6 +644,18 @@ dialog .alist{list-style:none;padding:0;gap:0;border:1px solid var(--line);borde
 .dcard .in{display:block;font-size:12px;font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal td .late{display:block}
 .dcard .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* A ticket that's started but isn't due yet: one bar over all its days that week */
+.cal .spans{grid-template-columns:minmax(0,1fr);gap:2px;margin-bottom:4px}
+.spans li{height:20px;min-width:0}
+.dspan{position:relative;z-index:1;border-radius:6px;background:color-mix(in srgb,var(--dot) 26%,var(--card));overflow:hidden}
+.dspan.before{border-top-left-radius:0;border-bottom-left-radius:0}
+.dspan.after{border-top-right-radius:0;border-bottom-right-radius:0}
+.dspan a{display:block;padding:0 8px;font-size:12px;font-weight:500;line-height:20px;color:var(--fg);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dspan a:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;border-radius:6px}
+@media (hover:hover){.dspan a:hover{text-decoration:underline}}
+.cal .dspan.finished{background:var(--lane);box-shadow:inset 0 0 0 1px var(--line)}
+.dspan.finished a{color:var(--muted);font-weight:400}
+.moving .dspan{pointer-events:none}
 /* Finished: quieter, but still easy to read */
 .finished{background:var(--lane)}
 .finished .title{color:var(--muted);font-weight:400}
@@ -663,6 +695,8 @@ dialog p{margin:0}
 .thead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:4px;padding:16px 16px 12px 24px;background:var(--card);border-bottom:1px solid var(--line)}
 .thead strong{flex:1;font-size:15px;color:var(--muted)}
 .thead .dots{margin:-4px 0}
+#follow{min-height:32px;margin:-4px 4px -4px 0;padding:2px 12px;font-size:14px}
+#follow[aria-pressed=true]{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,var(--card))}
 .fresh .thead strong{font-size:18px;color:var(--fg)}
 .tgrid{display:grid;grid-template-columns:minmax(0,1fr) 256px}
 .tmain{display:grid;gap:28px;align-content:start;padding:20px 24px 24px}
@@ -786,7 +820,7 @@ dialog p{margin:0}
   #dlg:not(.fresh) #tlabels summary{grid-template-columns:92px minmax(0,1fr);gap:0;align-items:center;min-height:44px}
   #dlg:not(.fresh) #tlabels[open]{padding-bottom:10px}
 }
-#dhead:focus{outline:0}
+#dhead:focus,#ktitle:focus{outline:0}
 fieldset{border:0;margin:0;padding:0;min-width:0}
 legend{padding:0;margin-bottom:5px}
 .steps{display:flex;flex-wrap:wrap;gap:6px}
@@ -804,6 +838,12 @@ legend{padding:0;margin-bottom:5px}
 .said .by{font-size:inherit}
 .said p{white-space:pre-wrap;overflow-wrap:anywhere}
 .clist button{flex:none;align-self:start;background:none;border-color:transparent;padding-inline:8px;font-size:14px}
+.reacts{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.clist .react{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 9px;border:1px solid var(--line);border-radius:14px;font-size:13px;line-height:1}
+.clist .react[aria-pressed=true]{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,var(--card));font-weight:600}
+.clist .choose{border-color:transparent;color:var(--muted)}
+.react:disabled{opacity:1}
+@media (pointer:coarse){.clist .react{min-height:40px;padding:0 13px;border-radius:20px;font-size:15px}}
 .clist li.fixing{background:var(--lane);border-radius:6px;outline:6px solid var(--lane)}
 #history summary{cursor:pointer;font-size:15px;font-weight:600;width:fit-content}
 #hlist{list-style:none;margin:10px 0 0;padding:0;gap:8px;font-size:14px}
@@ -828,7 +868,7 @@ legend{padding:0;margin-bottom:5px}
 .flist li{align-items:center;flex-wrap:wrap}
 .flist .said{flex-basis:calc(100% - 60px)}
 .flist .hint{font-size:13px}
-.flist .acts{margin:-8px 0 0 46px}
+.flist .acts{flex:0 1 calc(100% - 46px);flex-wrap:wrap;margin:-8px 0 0 46px}
 .flist .by{overflow-wrap:anywhere}
 .flist button{align-self:center}
 .acts{display:flex;flex:none}
@@ -843,6 +883,9 @@ legend{padding:0;margin-bottom:5px}
 .clip.parts{--icon:url("parts.svg")}
 /* Epics and sub-tasks. An epic's name on a card is like a label, with a picture for the dot */
 .partof{margin:0;font-size:13px;line-height:20px;color:var(--muted);overflow-wrap:anywhere}
+.partof b{font-weight:600;color:var(--fg)}
+.partof::before{content:"";display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;background:currentColor;mask:url("parts.svg") center/contain no-repeat;-webkit-mask:url("parts.svg") center/contain no-repeat}
+.card .partof{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tpart{text-align:left;min-height:0;font-size:inherit}
 .label.in-epic i{width:13px!important;height:13px!important;border-radius:0;mask:url("epic.svg") center/contain no-repeat;-webkit-mask:url("epic.svg") center/contain no-repeat}
 .ename{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
@@ -874,7 +917,7 @@ legend{padding:0;margin-bottom:5px}
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
 @media (pointer:coarse),(max-width:600px){
   input,select,textarea,button,.steps label,#team-menu a{min-height:44px}
-  label>input,label>select,label>textarea,#search,#find-words,#filter,#pfilter,#lfilter,#efilter{font-size:16px}
+  label>input,label>select,label>textarea,#search,#find-words,#filter,#pfilter,#lfilter,#efilter,#saved{font-size:16px}
   .move{width:40px}
   .dots{width:44px;height:44px;margin:-10px -6px -10px 0}
 }
@@ -919,8 +962,10 @@ legend{padding:0;margin-bottom:5px}
   .tools{gap:8px}
   #search{flex:1 1 100%;margin:0}
   .tools select{flex:1 1 calc(50% - 4px);min-width:0}
+  .subs{flex:1 1 100%;min-height:44px}
   .col>.ctop .add{display:none}
-  :is(#pfilter,#lfilter,#efilter){max-width:none}
+  :is(#pfilter,#lfilter,#efilter,#saved){max-width:none}
+  .tools button{flex:1 1 calc(50% - 4px)}
   /* New ticket stays in thumb reach */
   #new{position:fixed;z-index:4;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom,0px));max-width:none;min-height:48px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
   /* The bar for ticked tickets takes the place of New ticket */

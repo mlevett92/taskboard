@@ -1324,7 +1324,7 @@ const matching = () => {
   const q = $("search").value.trim().toLowerCase(), f = $("filter").value, lf = $("lfilter").value, pf = $("pfilter").value, ef = $("efilter").value;
   const inEpic = t => ef === "none" ? !t.epic && !epicOf(t) : t.id === ef || (epicOf(t) || {}).id === ef;
   return tickets.filter(t => (!ef || inEpic(t)) && (!f || t.priority === f) && (!pf || whoFor(t) === pf) && (!lf || labelsOf(t).some(l => l.id === lf)) &&
-    (!q || `${key(t)} ${q.startsWith("tkt") ? "TKT-" + String(t.num).padStart(3, "0") : ""} ${t.title} ${plain(t.description)} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
+    (!q || `${key(t)} ${q.startsWith("tkt") ? "TKT-" + String(t.num).padStart(3, "0") : ""} ${t.title} ${plain(t.description)} ${t.emailed_by || ""} ${nameOf(t)} ${labelsOf(t).map(l => l.name).join(" ")}`.toLowerCase().includes(q)));
 };
 // Filters people have saved, only for themselves. One that uses a label or an epic is only
 // for that board, which the database works out, and the rest are on every board.
@@ -1526,6 +1526,7 @@ function render() {
       meta.append(flag(t));
       if (t.cover) card.append(coverOf(t));
       card.append(meta, ...[partLine(t)].filter(Boolean), title);
+      if (t.emailed_by) { const from = el("p", "mailed", `Emailed by ${mailedBy(t)}`); from.title = `Emailed by ${t.emailed_by}`; card.append(from); }
       // The links back to Trello or Jira's files are only worth showing inside the ticket.
       const about = plain(t.description).replace(FROM.Trello, "").replace(ATTACHED, "").trim();
       if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
@@ -1545,6 +1546,8 @@ function render() {
   spot();
   loadCovers();
 }
+// The name of whoever emailed a ticket, without the address after it.
+const mailedBy = t => (t.emailed_by || "").replace(/ \([^()]*\)$/, "");
 // How far a ticket's checklist has got, such as 3/5.
 function ticksOf(t) {
   const n = el("span", "clip ticks"), words = `${t.steps_done} of ${plural(t.steps, "step")} done`, short = el("span", null, `${t.steps_done}/${t.steps}`);
@@ -2824,6 +2827,7 @@ function openEditor(t, into, due, { under = "", epic = false } = {}) {
   $("due").value = (t ? t.due_date : due) || ""; $("starts").value = t && t.start_date || "";
   $("tcolour").value = t && COLOURS.includes(t.colour) ? t.colour : EPIC_COLOURS[tickets.filter(x => x.epic).length % COLOURS.length]; $("tcolour-row").hidden = !making;
   showAbove(t, under);
+  $("tmailed").hidden = !t || !t.emailed_by; $("tmailed").textContent = t && t.emailed_by ? `Emailed by ${t.emailed_by}` : "";
   $("tlabels").open = false; showTicketLabels(t ? t.label_ids || [] : []);
   $("comments").hidden = !t; $("cform").hidden = !canWrite();
   $("clist").replaceChildren(); stopFixing(); $("cform").classList.remove("used"); say($("cmsg"), "");
@@ -3168,7 +3172,7 @@ async function loadHistory() {
   say($("hmsg"), "");
   const nameFor = (who, kept) => (members.find(m => m.user_id === who) || { name: kept || "Someone" }).name;
   const line = (who, did, at) => { const li = el("li"), when = el("span", "hint", ago(at)); when.title = new Date(at).toLocaleString("en-GB"); li.append(el("b", "", who), ` ${did} `, when); return li; };
-  $("hlist").replaceChildren(...data.reverse().map(h => line(nameFor(h.actor_id, h.actor_name), whatHappened(h), h.created_at)), line(nameFor(t.created_by, !t.created_by && (/^Emailed by (.+) \(.*\)$/m.exec(t.description) || [])[1]), "added it", t.created_at));
+  $("hlist").replaceChildren(...data.reverse().map(h => line(nameFor(h.actor_id, h.actor_name), whatHappened(h), h.created_at)), line(nameFor(t.created_by, mailedBy(t)), t.emailed_by ? "emailed it" : "added it", t.created_at));
 }
 $("history").addEventListener("toggle", loadHistory);
 
@@ -4405,7 +4409,7 @@ $("export").onclick = async () => {
     name: x.name, code: x.code, created_at: x.created_at, labels: l.filter(m => m.board_id === x.id).map(m => ({ name: m.name, colour: m.colour })),
     columns: placesWith(o.filter(m => m.board_id === x.id), x.column_order || []).map(p => p.name),
     tickets: t.filter(k => k.board_id === x.id).map(k => ({
-      number: key(k, x.code), ...(k.epic && { epic: true }), part_of: k.parent_id && t.some(m => m.id === k.parent_id) ? key(t.find(m => m.id === k.parent_id), x.code) : null, title: k.title, description: k.description, status: k.status, column: k.epic ? null : (o.find(m => m.id === k.column_id) || BACKLOG).name,
+      number: key(k, x.code), ...(k.epic && { epic: true }), part_of: k.parent_id && t.some(m => m.id === k.parent_id) ? key(t.find(m => m.id === k.parent_id), x.code) : null, title: k.title, description: k.description, ...(k.emailed_by && { emailed_by: k.emailed_by }), status: k.status, column: k.epic ? null : (o.find(m => m.id === k.column_id) || BACKLOG).name,
       labels: (k.label_ids || []).map(id => (l.find(m => m.id === id) || {}).name).filter(Boolean),
       priority: k.priority, assignee: nameOf(k), start_date: k.start_date, due_date: k.due_date, archived: k.archived, created_at: k.created_at,
       checklist: s.filter(m => m.ticket_id === k.id).map(m => ({ step: m.body, done: m.done })),

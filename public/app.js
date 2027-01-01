@@ -1103,18 +1103,21 @@ const dropTicket = (id, place) => ticked.has(id) ? moveTicked(place) : move(id, 
 
 // ------------------------------------------------------------------ homepage
 const doingOn = id => (doing || []).filter(t => t.board_id === id).sort(byPriority);
-function nowOn(b) {
-  const box = el("div", "now"), n = doing ? doingOn(b.id).length : b.doing;
-  if (!b.total) box.append(el("p", null, b.archived ? "No open tickets" : "Open it to add your first ticket"));
-  else if (!n) box.append(el("p", null, "Nothing in progress." + (b.todo ? ` ${plural(b.todo, "ticket")} ready to start.` : "")));
-  else if (!doing) box.append(el("p", null, `${n} in progress`));   // the list couldn't be loaded
+// What's on a board, in one line. The number in progress opens a list of them.
+function countsOn(b) {
+  if (!b.total) return el("p", null, b.archived ? "All tickets archived" : "Open it to add your first ticket");
+  const line = el("p", null, plural(b.total, "ticket")), n = doing ? doingOn(b.id).length : b.doing;
+  if (b.done) line.append(` · ${b.done} done`);
+  if (!n) return line;
+  line.append(" · ");
+  if (!doing) line.append(`${n} in progress`);   // the list couldn't be loaded
   else {
-    const open = el("button", null, `${n} in progress`); open.type = "button";
+    const open = el("button", "doing-on", `${n} in progress`); open.type = "button";
     open.append(el("span", "sr", " on " + b.name));
     open.onclick = () => showDoing(b);
-    box.append(open);
+    line.append(open);
   }
-  return box;
+  return line;
 }
 function showDoing(b) {
   $("ntitle").textContent = "In progress on " + b.name;
@@ -1149,19 +1152,16 @@ function renderHome() {
     // button, which sits on top.
     const a = el("article", "bcard"), name = el("h3"), link = el("a", null, b.name);
     link.href = "#/b/" + b.id; name.append(el("i", tint(b)), link);
-    const filled = [...(b.backlog ? [{ ...BACKLOG, tickets: b.backlog }] : []), ...(b.columns || [])], parts = filled.map(c => `${c.tickets} ${shownName(c.name)}`);
-    const bar = el("div", "bar");
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", parts.length ? parts.join(", ") : "No tickets");
-    filled.forEach(c => { const s = el("span", "seg " + flagTint(c)); s.style.flexGrow = c.tickets; bar.append(s); });
-    const info = el("div", "binfo");
-    info.append(
-      name,
-      el("p", "hint", b.total ? `${plural(b.total, "ticket")}, ${b.done} done` : b.archived ? "All tickets archived" : "No tickets yet"),
-      bar,
-    );
-    const foot = nowOn(b); foot.append(el("p", "ago", "Updated " + ago(b.last_activity)));
-    a.append(info, foot);
+    a.append(name);
+    const filled = [...(b.backlog ? [{ ...BACKLOG, tickets: b.backlog }] : []), ...(b.columns || [])];
+    if (filled.length) {
+      const bar = el("div", "bar");
+      bar.setAttribute("role", "img");
+      bar.setAttribute("aria-label", filled.map(c => `${c.tickets} ${shownName(c.name)}`).join(", "));
+      filled.forEach(c => { const s = el("span", "seg " + flagTint(c)); s.style.flexGrow = c.tickets; bar.append(s); });
+      a.append(bar);
+    }
+    a.append(countsOn(b), el("p", "ago", "Updated " + ago(b.last_activity)));
     return a;
   });
   $("boards").replaceChildren(...cards(shared())); $("own-boards").replaceChildren(...cards(own()));
@@ -1383,8 +1383,8 @@ function render() {
       }
       meta.append(flag(t));
       card.append(meta, title);
-      // The link back to Trello is only worth showing inside the ticket.
-      const about = plain(t.description).replace(FROM.Trello, "").trim();
+      // The links back to Trello or Jira's files are only worth showing inside the ticket.
+      const about = plain(t.description).replace(FROM.Trello, "").replace(ATTACHED, "").trim();
       if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
       if (labelsOf(t).length) card.append(labelTags(labelsOf(t)));
       if (dueText(t) || t.steps) {
@@ -2251,7 +2251,7 @@ function showImport() {
   const people = tally("person");
   $("jpeople-row").hidden = !people.length; listImported();
   $("jsprint").checked = $("jended").checked = $("jsaid").checked = true;
-  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Attached files stay in Trello. Each ticket ends with a link to its card." : "Attached files and sprints stay in Jira. Sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
+  const notes = ["A new board only gets the columns its tickets use. You can rename, colour and move them afterwards.", trello ? "Attached files stay in Trello. Each ticket ends with links to its files and its card." : "Attached files stay in Jira, and each ticket ends with links to its own. Sprints stay there too, and sub-tasks become ordinary tickets.", "Nobody is emailed about imported tickets."];
   if (job.archived) notes.push(`${plural(job.archived, "archived card")} will be left out.`);
   if (job.templates) notes.push(`${plural(job.templates, "template card")} will be left out.`);
   if (job.shared) notes.push(`${plural(job.shared, "card")} ${job.shared === 1 ? "has" : "have"} more than one person. The first gets the ticket, and its description names the others.`);
@@ -2340,14 +2340,31 @@ $("jboard").onchange = async () => {
 // The Jira key, or the address of the Trello card, goes at the end of the description, which
 // is how a second import knows what's already here.
 const FROM = { Trello: /^From Trello: (\S+)$/m, Jira: /^From Jira: (\S+)$/m };
+// Files aren't copied. They're listed by name above that, each a link to where it is.
+const ATTACHED = /^Attached in (?:Trello|Jira):\n(?:- .*(?:\n|$))+/m;
+function fileLine({ name, url }) {
+  const address = webAddress(url), words = (name.length > 100 ? name.slice(0, 99) + "…" : name).replace(/\[/g, "(").replace(/\]/g, ")");
+  // A name that's an address could say one place and go to another, so the real one is shown.
+  return "- " + (!address ? words || "A file" : !words || /https?:\/\/|www\./i.test(words) ? address : `[${words}](${address})`);
+}
+// As many as fit, then how many more there are.
+function fileList(files, room) {
+  const head = `Attached in ${job.from}:`, lines = files.map(fileLine), all = [head, ...lines].join("\n");
+  if (all.length <= room) return all;
+  const fit = []; let used = head.length + 20;
+  lines.forEach(l => { if (used + l.length + 1 <= room) { fit.push(l); used += l.length + 1; } });
+  const over = lines.length - fit.length;
+  return [head, ...fit, fit.length ? `- and ${over} more` : `- ${plural(over, "file")}`].join("\n");
+}
 function importRow(t, who, tags) {
   const end = t.key ? `From ${job.from}: ${t.key}` : "", others = t.others || [];
   const top = [t.title.length > 140 && t.title, t.parent && "Part of: " + t.parent, others.length && "Also for: " + others.join(", ")].filter(Boolean).join("\n\n").slice(0, 1000);
-  const body = [top, t.description].filter(Boolean).join("\n\n"), room = 4000 - (end ? end.length + 2 : 0);
-  const pick = who[t.person] || "";
+  const body = [top, t.description].filter(Boolean).join("\n\n"), files = t.files || [];
+  const most = 4000 - (end ? end.length + 2 : 0), room = most - (files.length ? 50 : 0);   // the words come first, with space to say there are files
+  const pick = who[t.person] || "", said = body.length > room ? body.slice(0, room - 1) + "…" : body;
   return {
     title: t.title.length > 140 ? t.title.slice(0, 139) + "…" : t.title,
-    description: [body.length > room ? body.slice(0, room - 1) + "…" : body, end].filter(Boolean).join("\n\n"),
+    description: [said, files.length && fileList(files, most - (said ? said.length + 2 : 0)), end].filter(Boolean).join("\n\n"),
     ...t.place, priority: t.priority, due_date: t.due,
     assignee: pick === KEEP || pick === EXPECT ? t.person : "", assignee_id: pick && pick !== KEEP && pick !== EXPECT ? pick : null,
     label_ids: t.labels.map(l => tags.get(l.toLowerCase())).filter(Boolean).slice(0, 5),

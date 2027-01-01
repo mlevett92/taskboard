@@ -37,6 +37,12 @@ def say(n, on, words, who='m2', card='c3', **k): return {'id': 'act%d' % n, 'typ
 SAID = [say(3, '2026-03-03T09:00:00.000Z', 'Third, *really* @pri @nobody'), say(2, '2026-03-02T09:00:00.000Z', '<b>Second</b>', 'left'), say(1, '2026-03-01T09:00:00.000Z', 'First ' + 'word ' * 500), say(9, '2026-03-01T09:00:00.000Z', 'On an archived card', card='c7'),
     {**say(8, '2026-03-01T09:00:00.000Z', 'x'), 'type': 'updateCard'}, {'type': 'commentCard'}, None]
 CARDS[2]['badges'] = {'comments': 5}
+at = lambda name, url, pos=1, **k: {'name': name, 'url': url, 'pos': pos, **k}
+FILE = 'https://trello.com/1/cards/c/attachments/%s/download/%s'
+CARDS[1]['attachments'] = [at('Notes_v2_final [old].pdf', FILE % ('a2', 'Notes (1).pdf'), 2, isUpload=True), at('plan.png', FILE % ('a1', 'plan.png'), 1, isUpload=True), at('https://example.com/page', 'https://example.com/page', 3),
+    at('www.bank.com', 'https://evil.example/x', 4), at('bad.html', 'javascript:alert(1)', 5), None, at('', None)]
+CARDS[4]['desc'] = 'word ' * 900; CARDS[4]['attachments'] = [at('a%d.pdf' % i, FILE % (i, 'a.pdf'), i) for i in range(3)]
+CARDS[5]['attachments'] = [at('File %d.pdf' % i, FILE % (i, 'File%d.pdf' % i), i) for i in range(60)]
 BOARD = {'id': 'b', 'name': 'Village hall', 'lists': LISTS, 'cards': CARDS, 'checklists': CHECKS, 'members': M, 'labels': [], 'actions': SAID}
 
 results, errors = [], []
@@ -93,13 +99,18 @@ with sync_playwright() as p:
     w = ticket(pg, 'Whole card')
     check('import: a card comes across whole', w['col'] == 'Doing now' and w['status'] == 'doing' and w['assignee_id'] == 'u:p@x.com' and w['due_date'] == '2027-05-14' and w['priority'] == 'Medium')
     check('import: the description keeps its formatting', w['description'] == 'Also for: Tom Reed\n\n**Plan**\nSome _slanted_, **strong** and **bold** words, 2 * 3 * 4, code and gone.\n\n- one\n- two\n1. first\nsaid\nhttps://example.com/a_b and [the page](https://example.com/x_(y)) [shot](https://trello.com/s.png)\nEscaped *star* and 1. https://kanbarn.com\n\nFrom Trello: https://trello.com/c/Abcd0003')
+    f = ticket(pg, 'First idea')['description']
+    check('files: listed in order as links, and only to web addresses', f == 'Attached in Trello:\n- [plan.png](%s)\n- [Notes_v2_final (old).pdf](%s)\n- https://example.com/page\n- https://evil.example/x\n- bad.html\n\nFrom Trello: https://trello.com/c/Abcd0002' % (FILE % ('a1', 'plan.png'), FILE % ('a2', 'Notes%20%281%29.pdf')))
+    f = ticket(pg, 'All done')['description']; check('files: the description comes before them when there is no room', len(f) <= 4000 and f.count('word') > 750 and f.endswith('…\n\nAttached in Trello:\n- 3 files\n\nFrom Trello: https://trello.com/c/Abcd0005'))
+    f = ticket(pg, '<img src=x onerror=alert(1)>')['description']; n = f.count('](https'); check('files: as many as fit, then how many more', 3700 < len(f) <= 4000 and 0 < n < 60 and '\n- and %d more\n\nFrom Trello' % (60 - n) in f)
+    check('files: cards on the board leave them out', 'Attached in' not in pg.inner_text('#board') and 'plan.png' not in pg.inner_text('#board'))
     check('import: checklists are joined, in order, with their ticks', w['list'] == [['Before: Measure', True], ['Before: Ring Sam', False], ['After: Tidy up', False]] and (w['steps'], w['steps_done']) == (3, 1))
     check('import: one checklist needs no name, and stops at 50', [s[0] for s in ticket(pg, '<img src=x onerror=alert(1)>')['list']] == ['Step %d' % i for i in range(1, 51)])
     check('import: labels keep their colours, and those without a name get one', sorted(ticket(pg, 'First idea')['tags']) == ['Dark green:green', 'Shop:teal'] and w['tags'] == ['Shop:teal'] and pg.evaluate('__fake.labels.length') == 2)
     check('import: a card marked complete goes to the finished list', ticket(pg, 'Ticked already')['col'] == 'Finished' and ticket(pg, 'Ticked already')['status'] == 'done')
     check('import: someone new keeps their name', ticket(pg, 'All done')['assignee'] == 'Tom Reed' and pg.evaluate('__fake.expected.map(p=>p.name)') == ['Tom Reed'])
     check('import: titles are shown as text', pg.locator('.card img').count() == 0 and pg.locator('.card .title', has_text='<img').count() == 1); pg.screenshot(path='shot-trello-board.png')
-    check('import: cards on the board leave out the link back', 'From Trello' not in pg.inner_text('#board') and pg.locator('.card .about').count() == 1)
+    check('import: cards on the board leave out the link back', 'From Trello' not in pg.inner_text('#board') and pg.locator('.card .about').count() == 2)
     pg.locator('.card .title', has_text='Whole card').click(); pg.wait_for_selector('#dlg[open]'); pg.wait_for_timeout(200)
     check('import: the ticket links back to the card', pg.locator('#desc a[href="https://trello.com/c/Abcd0003"]').count() == 1); pg.screenshot(path='shot-trello-ticket.png')
     pg.wait_for_selector('#clist li'); told = pg.locator('#clist li'); tops = told.locator('.said > div').all_inner_texts()
@@ -108,6 +119,9 @@ with sync_playwright() as p:
     check('comments: nothing is lost where one is split', pg.evaluate('__fake.comments.slice(0,2).map(c=>c.body).join(" ")') == ('First ' + 'word ' * 500).strip() and pg.evaluate('__fake.comments.every(c=>c.body.length<=2000)'))
     check('comments: nobody can edit them, and the owner can delete them', told.get_by_role('button', name='Edit').count() == 0 and told.get_by_role('button', name='Delete').count() == 4)
     told.nth(0).scroll_into_view_if_needed(); told.nth(3).scroll_into_view_if_needed(); pg.screenshot(path='shot-trello-comments.png'); pg.keyboard.press('Escape')
+
+    pg.locator('.card .title', has_text='First idea').click(); pg.wait_for_selector('#dlg[open]'); pg.wait_for_timeout(200)
+    check('files: the ticket shows their names as links', pg.locator('#desc li a').all_inner_texts() == ['plan.png', 'Notes_v2_final (old).pdf', 'https://example.com/page', 'https://evil.example/x'] and pg.locator('#desc li').count() == 5); pg.screenshot(path='shot-trello-files.png'); pg.keyboard.press('Escape')
 
     # Again, onto the same board
     home(pg); check('again: starts afresh', pg.is_visible('#jpick') and pg.inner_text('#jtitle') == 'Import'); give(pg, {**BOARD, 'cards': CARDS + [card(11, 'New since', 'l5')]}); pg.wait_for_selector('#jgo')
@@ -147,6 +161,10 @@ with sync_playwright() as p:
     check('jira: comments fill in tickets already here', says(pg, '#notice', '4 comments imported from Jira. 2 tickets were already') and told() == [['One', 'Someone in Jira', '2025-12-30T00:10:00.000Z', 'Early @Ada Low @someone'], ['One', 'Ada Low', '2025-12-30T21:05:00.000Z', 'Later; *with* a semicolon\nand a line'], ['Two', 'sam.old', '2026-01-02T14:30:00.000Z', 'Same'], ['Two', 'sam.old', '2026-01-02T14:30:00.000Z', 'Same']])
     check('jira: codes in descriptions become names too', ticket(pg, 'One')['description'].startswith('Ask @Ada Low'))
     jira(JOBS[:3]); pg.select_option('#jboard', label='Site'); pg.wait_for_timeout(300); go(pg); check('jira: and not twice', says(pg, '#notice', 'Nothing new to import') and len(told()) == 4)
+    FILES = [['Summary', 'Issue key', 'Status', 'Project name', 'Attachment', 'Attachment', 'Attachment'], ['Filed', 'FIL-1', 'To Do', 'Files', '30/Dec/25 9:05 PM;%s;plan; final.pdf;https://x.atlassian.net/rest/api/3/attachment/content/10001' % ADA, 'https://x.atlassian.net/secure/attachment/2/b.png', 'odd one'], ['Bare', 'FIL-2', 'To Do', 'Files', '', '', '']]
+    jira(FILES); check('jira files: says they stay there', 'Attached files stay in Jira' in pg.inner_text('#jnotes')); go(pg)
+    check('jira files: listed as links, whatever the cell looks like', ticket(pg, 'Filed')['description'] == 'Attached in Jira:\n- [plan; final.pdf](https://x.atlassian.net/rest/api/3/attachment/content/10001)\n- https://x.atlassian.net/secure/attachment/2/b.png\n- odd one\n\nFrom Jira: FIL-1' and ticket(pg, 'Bare')['description'] == 'From Jira: FIL-2')
+    jira(FILES); pg.select_option('#jboard', label='Files'); pg.wait_for_timeout(300); go(pg); check('jira files: importing again still skips them', says(pg, '#notice', 'Nothing new to import'))
     jira([['Summary', 'Issue key', 'Comment'], ['x', 'A-1', '01/13/2026 1:00 PM;sam;Hi'], ['y', 'A-2', '01/02/2026 1:00 PM;sam;Hi']]); check('jira: the way round dates are is worked out from comments too', pg.evaluate('''t => Jira.read(t).tickets.map(t => t.comments[0].at)''', csv([['Summary', 'Issue key', 'Comment'], ['x', 'A-1', '01/13/2026 1:00 PM;sam;Hi'], ['y', 'A-2', '01/02/2026 1:00 PM;sam;Hi']]).decode()) == ['2026-01-13T13:00:00.000Z', '2026-01-02T13:00:00.000Z']); pg.click('#jcancel')
 
     # Part way through, then again. Long checklists go in smaller lots

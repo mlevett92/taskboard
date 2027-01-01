@@ -389,7 +389,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .lane{background:var(--lane);border-radius:14px;padding:10px;margin:0 var(--gutter) 16px;display:grid;gap:10px;min-width:0}
 .boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px}
 .boards:empty{display:none}
-.bcard{position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid transparent;box-shadow:var(--lift);border-radius:12px;padding:12px 14px 0;color:var(--fg);min-width:0}
+.bcard{position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid transparent;box-shadow:var(--lift);border-radius:12px;padding:14px;color:var(--fg);min-width:0}
 @media (prefers-color-scheme:dark){.bcard{border-color:var(--line)}}
 @media (min-width:601px){#home .page-head>.row{justify-content:flex-end}}
 #others-private{margin:0;padding:0 var(--gutter) 24px;overflow-wrap:anywhere}
@@ -408,14 +408,15 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .bcard h3{display:flex;gap:9px;margin:0;font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .bcard h3 i{flex:none;width:12px;height:12px;margin-top:5px;border-radius:4px}
 .bcard h3 a{min-width:0}
-.bcard p{margin:0}
-.binfo{display:grid;gap:4px;min-width:0;padding-bottom:12px}
-.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--lane);margin:4px 0}
+.bcard p{margin:0;font-size:13px;line-height:20px;color:var(--muted)}
+.bcard h3+p{margin-top:8px}   /* an empty board has no bar between them */
+.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--lane);margin:12px 0 10px}
 .seg{min-width:4px}
 .seg,#sdot,#collist i{background:var(--dot)}
-.now{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin-top:auto;padding:8px 0;min-height:49px;font-size:13px;color:var(--muted);min-width:0}
-.now button{position:relative;z-index:1;min-height:32px;padding:2px 10px;font-size:13px}
-@media (max-width:600px){.now button{min-height:44px}.lane .add{width:44px;height:44px;margin:-4px}}
+/* Looks like part of the line. ::after makes it easier to press without making the card taller */
+.doing-on{position:relative;z-index:1;min-height:0;padding:0;border:0;background:none;font:inherit;color:var(--fg);text-decoration:underline;text-underline-offset:2px}
+.doing-on::after{content:"";position:absolute;inset:-6px -8px}
+@media (max-width:600px){.doing-on::after{inset:-12px -8px}.lane .add{width:44px;height:44px;margin:-4px}}
 #ndlg{width:min(860px,calc(100% - 32px))}
 .tlist{width:100%;border-collapse:collapse;text-align:left}
 .tlist th{font-size:13px;font-weight:600;color:var(--muted);padding:0 12px 8px;white-space:nowrap}

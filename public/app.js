@@ -2247,6 +2247,7 @@ function showImport() {
   $("jfound").textContent = `Found ${plural(found.length, "ticket")}${projects.length ? " in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : "") : ""}.`;
   $("jboard").replaceChildren(...(canAddBoard() ? [new Option("A new board", "")] : []), ...importInto().map(b => new Option(b.private ? `${b.name} (private)` : b.name, b.id)));
   $("jname").value = (projects[0] || "From " + from).slice(0, 80);
+  $("jstatus").replaceChildren();                         // or choices from an earlier import would be kept
   job.columns = STARTERS; job.order = []; listStatuses();
   const people = tally("person");
   $("jpeople-row").hidden = !people.length; listImported();

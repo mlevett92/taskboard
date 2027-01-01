@@ -90,6 +90,8 @@ with sync_playwright() as p:
     notes = pg.inner_text('#jnotes'); check('check: says what is left out', all(w in notes for w in ['Attached files stay in Trello', 'Comments keep their writer', '2 older comments will stay in Trello', '2 archived cards', '1 template card ', '1 card has more than one person', "3 checklist steps won't fit", '1 card without a title']) and 'Jira' not in pg.inner_text('#jdlg'))
     check('check: asks about cards marked complete', '1 card marked complete' in pg.inner_text('#jended-row') and pg.inner_text('#jsaid-row').strip() == 'Bring 3 comments' and pg.is_checked('#jended') and not pg.is_visible('#jsprint-row')); pg.screenshot(path='shot-trello-check.png')
     pick(pg, 'Waiting').select_option('done'); check('check: and not if their list is going to a finished column', not pg.is_visible('#jended-row')); pick(pg, 'Waiting').select_option('new')
+    pick(pg, 'Waiting').select_option('doing'); give(pg, BOARD); pg.wait_for_timeout(400)
+    check('check: choices from an earlier import are forgotten', fields(pg, '#jstatus')['Waiting'] == 'New column')
 
     # What comes across
     n = boards(pg); go(pg)

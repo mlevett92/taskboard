@@ -213,6 +213,7 @@
       S.covers = [...S.covers.filter(c => c.ticket_id !== t.id), { ticket_id: t.id, attachment_id: f.id, picture: a.new_picture }]; S.stamp(); return ok(null);
     },
     clear_cover: a => { S.covers = S.covers.filter(c => c.ticket_id !== a.ticket); S.stamp(); return ok(null); },
+    arrange_tickets: a => { S.calls.push(["arrange", a.ids, a.ranks]); a.ids.forEach((id, i) => { const t = S.tickets.find(x => x.id === id && x.column_id === a.col); if (t) { t.rank = a.ranks[i]; t.updated_at = now(); } }); S.stamp(); return ok(null); },
     duplicate_ticket: a => {
       const t = S.tickets.find(x => x.id === a.ticket); if (!t) return no("That ticket has been deleted.");
       if (!canEdit(t.board_id)) return { data: null, error: err("new row violates row-level security policy", "42501") };
@@ -342,7 +343,7 @@
           if (placed(r) !== was[0]) add("moved", was[0], placed(r)); if (r.assignee_id !== was[1]) add("assigned", was[2] || "", r.assignee || ""); if ((r.due_date || "") !== was[3]) add("due", was[3], r.due_date || ""); if ((r.start_date || "") !== was[4]) add("start", was[4], r.start_date || ""); }, 0); });
         if (table === "tickets" && hit.some(r => { const t = { ...r, ...payload }; return t.start_date && t.due_date && t.start_date > t.due_date; })) return no("A ticket can't start after it's due.");
         const when = now(); if (table === "boards" && payload.code) payload = { ...payload, code: codeFor(payload.code, { ...hit[0], ...payload }) };
-        hit.forEach(r => { const was = r.column_id; if (table === "tickets") setTimeout(() => { if (r.column_id !== was) r.moved_at = when; }); Object.assign(r, payload, table === "labels" ? {} : { updated_at: when }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; if (table === "tickets" && last) last.set(r.id, shape(r)); });
+        hit.forEach(r => { const was = r.column_id; if (table === "tickets") setTimeout(() => { if (r.column_id !== was) r.moved_at = when; }); if (table === "tickets" && (("column_id" in payload && payload.column_id !== was) || (payload.status && payload.status !== r.status))) r.rank = null; Object.assign(r, payload, table === "labels" ? {} : { updated_at: when }); nameIt(r); if (table === "tickets") { tidy(r); settle(r); } if (r.status && r.status !== "done") r.archived = false; if (table === "tickets" && last) last.set(r.id, shape(r)); });
         return { data: hit.slice(0, 1000).map(r => ({ id: r.id, updated_at: r.updated_at, ...(table === "boards" && { code: r.code }) })), count: hit.length, error: null };
       }
       if (op === "delete") {
@@ -371,7 +372,7 @@
       async download(path) { return S.stored[path] ? ok(S.stored[path]) : { data: null, error: { message: "Object not found" } }; },
       async remove(paths) { paths.forEach(p => { delete S.stored[p]; }); S.calls.push(["removed", paths]); return ok(paths); },
     }) },
-    async rpc(name, args) { use(); S.stamp(); S.asked[name] = (S.asked[name] || 0) + 1; if (S.fail && !S.fail.op) return { data: null, error: err(S.fail.message, S.fail.code) }; if (!/^(my_|stray_|finish_|search_)/.test(name)) { S.peopleAt++; S.ping(); } return rpcs[name](args); },
+    async rpc(name, args) { use(); S.stamp(); S.asked[name] = (S.asked[name] || 0) + 1; if (S.fail && (!S.fail.op || (S.fail.op === "arrange" && name === "arrange_tickets"))) return { data: null, error: err(S.fail.message, S.fail.code) }; if (!/^(my_|stray_|finish_|search_)/.test(name)) { S.peopleAt++; S.ping(); } return rpcs[name](args); },
     realtime: { setAuth() {} }, removeChannel(c) { S.channels = S.channels.filter(x => x !== c.cb); },
     channel() { const c = { on(_, __, cb) { c.cb = cb; return c; }, subscribe() { S.channels.push(c.cb); return c; } }; return c; },
     functions: { async invoke(name, { body } = {}) { S.calls.push(["fn", name, body]);

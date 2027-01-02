@@ -1,4 +1,4 @@
--- Start dates, covers, reactions, following, saved filters and when a ticket last moved. Run it
+-- Start dates, the order of tickets, covers, reactions, following, saved filters and when a ticket last moved. Run it
 -- like security.sql, on a fresh database. Every line should say PASS.
 \set ON_ERROR_STOP off
 insert into auth.users (id,email,email_confirmed_at) select (repeat(n::text,8)||'-'||repeat(n::text,4)||'-'||repeat(n::text,4)||'-'||repeat(n::text,4)||'-'||repeat(n::text,12))::uuid, e, now() from (values (1,'a@x.com'),(2,'b@x.com'),(3,'c@x.com')) v(n,e);
@@ -46,6 +46,27 @@ update tickets set title='one!', priority='High' where title='one'; select pg_te
 update tickets set status='doing' where title='one'; select pg_temp.t('moved: another column sets it', (select moved_at>'2027-01-01' from tickets where title='one'));
 update board_columns set status='done' where name='Review' and board_id=(select board_id from tickets where title='two'); select pg_temp.t('moved: changing what its column means does not', (select moved_at='2027-01-01' from tickets where title='two'));
 select pg_temp.t('moved and cover: the website can''t set them', pg_temp.says('update tickets set moved_at=now()','permission denied') and pg_temp.says('update tickets set cover=null','permission denied'));
+
+-- the order within a column
+select set_config('x.col', (select column_id::text from tickets where title='two'), false) \g /dev/null
+update tickets set column_id=current_setting('x.col')::uuid where title in ('one','three');
+create function pg_temp.put(titles text[], ranks float8[]) returns void language sql as $$ select arrange_tickets(current_setting('x.col')::uuid, array(select id from unnest(titles) with ordinality x(t,n) join tickets on title=t order by n), ranks) $$;
+select pg_temp.t('order: nobody has put them anywhere yet', (select count(*)=0 from tickets where rank is not null));
+select count(*) as n from ticket_history \gset was_
+select pg_temp.put(array['three','one','two'], array[1,2,3.5]) \g /dev/null
+select pg_temp.t('order: a column can be put in order', (select string_agg(title, ',' order by rank)='three,one,two' from tickets where rank is not null));
+select pg_temp.t('order: it marks them as changed, for open boards', (select count(*)=3 from tickets where rank is not null and updated_at=(select max(updated_at) from tickets)));
+select pg_temp.t('order: it is not in the history', (select count(*)=:was_n from ticket_history));
+update tickets set title='one!', priority='Low' where title='one'; select pg_temp.t('order: other changes leave it', (select rank=2 from tickets where title='one!')); update tickets set title='one', priority='High' where title='one!';
+update tickets set status='backlog' where title='one'; select pg_temp.put(array['one'], array[9]) \g /dev/null
+select pg_temp.t('order: a ticket loses its place when it leaves, and one that has left is not put back', (select rank is null from tickets where title='one'));
+update tickets set status='doing' where title='one';
+select pg_temp.t('order: a place is an ordinary number', pg_temp.says($$update tickets set rank='NaN' where title='two'$$,'check constraint') and pg_temp.says($$update tickets set rank='Infinity' where title='two'$$,'check constraint'));
+select pg_temp.as_(3) \g /dev/null
+select arrange_tickets(current_setting('x.col')::uuid, array[pg_temp.tk('two'),pg_temp.tk('three')], array[1,2]) \g /dev/null
+select pg_temp.as_(1) \g /dev/null
+select pg_temp.t('order: another team can''t change it', (select string_agg(title, ',' order by rank)='three,two' from tickets where rank is not null));
+reset role; select pg_temp.t('order: nor can anyone logged out', not has_function_privilege('anon','arrange_tickets(uuid,uuid[],float8[])','execute')); set role authenticated;
 
 -- reactions
 insert into ticket_comments(ticket_id,body) select id,'hello' from tickets where title='one'; insert into ticket_comments(ticket_id,body) select id,'quiet' from tickets where title='hidden';

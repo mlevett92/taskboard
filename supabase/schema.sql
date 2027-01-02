@@ -140,6 +140,7 @@ create table public.tickets (
   parts_done  int not null default 0,           -- how many are finished: see tickets_count_parts
   cover       uuid,                             -- the file its cover is a copy of: see ticket_covers
   moved_at    timestamptz not null default now(),  -- when it last changed column. Cards that stay put fade
+  rank        double precision check (rank > '-Infinity' and rank < 'Infinity'),  -- where people have put it in its column, lowest first. Null goes by priority
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   emailed_by  text check (char_length(emailed_by) <= 400),  -- who sent it, if it came by email. Only email_ticket() sets it
@@ -922,7 +923,8 @@ begin
   if new.start_date > new.due_date and (tg_op = 'INSERT' or (new.start_date, new.due_date) is distinct from (old.start_date, old.due_date)) then
     raise exception 'A ticket can''t start after it''s due.';
   end if;
-  if tg_op = 'UPDATE' and new.column_id is distinct from old.column_id then new.moved_at := now(); end if;
+  -- Its place in the old column means nothing in the new one.
+  if tg_op = 'UPDATE' and new.column_id is distinct from old.column_id then new.moved_at := now(); new.rank := null; end if;
   -- Only finished tickets stay archived, so reopening one brings it back.
   new.archived := new.archived and new.status = 'done';
   new.updated_at := now();
@@ -1434,6 +1436,16 @@ begin
 end $$;
 create trigger tickets_history after update on public.tickets
   referencing old table as was_rows new table as now_rows for each statement execute function public.tickets_history();
+
+-- Puts tickets in order within a column. It runs as the person using it, so the usual rules
+-- apply, and leaves out any that a team-mate has just moved to another column.
+create function public.arrange_tickets(col uuid, ids uuid[], ranks double precision[]) returns void
+language plpgsql set search_path = public as $$
+begin
+  perform 1 from tickets where id = any (ids) order by id for no key update;   -- so two people arranging at once take turns
+  update tickets t set rank = x.r from unnest(ids, ranks) x(id, r)
+   where t.id = x.id and t.column_id = col and t.rank is distinct from x.r;
+end $$;
 
 -- Copies a ticket: its title, description, priority, labels and checklist, with nothing
 -- ticked. It stays part of the same epic or ticket. Who it's for, its dates, cover, files,
@@ -2763,7 +2775,7 @@ grant select, delete on public.tickets to authenticated;
 grant insert (name, colour, code, private_to) on public.boards to authenticated;
 grant update (name, colour, code, column_order) on public.boards to authenticated;
 grant insert (board_id, title, description, status, priority, assignee, assignee_id, start_date, due_date, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
-grant update (title, description, status, priority, assignee, assignee_id, start_date, due_date, archived, label_ids, column_id, epic, colour, parent_id) on public.tickets to authenticated;
+grant update (title, description, status, priority, assignee, assignee_id, start_date, due_date, archived, label_ids, column_id, epic, colour, parent_id, rank) on public.tickets to authenticated;
 grant select, delete on public.ticket_comments to authenticated;
 grant insert (ticket_id, body, mentions) on public.ticket_comments to authenticated;
 grant update (body, mentions) on public.ticket_comments to authenticated;
@@ -2799,7 +2811,7 @@ grant execute on function public.my_team(), public.my_teams(), public.is_stray(t
   public.my_storage(), public.finish_attachment(uuid), public.stray_files(), public.can_store_file(text) to authenticated;
 grant execute on function public.set_cover(uuid, text), public.clear_cover(uuid) to authenticated;
 grant execute on function public.search_tickets(text) to authenticated;
-grant execute on function public.import_tickets(uuid, jsonb), public.link_tickets(uuid, jsonb), public.import_comments(uuid, text, jsonb), public.duplicate_ticket(uuid) to authenticated;
+grant execute on function public.import_tickets(uuid, jsonb), public.link_tickets(uuid, jsonb), public.import_comments(uuid, text, jsonb), public.duplicate_ticket(uuid), public.arrange_tickets(uuid, uuid[], double precision[]) to authenticated;
 grant execute on function public.expect_people(text[]), public.expect_at(uuid, text), public.forget_person(uuid) to authenticated;
 grant execute on function public.hidden_boards(), public.delete_board(uuid), public.my_bin(), public.restore_board(uuid), public.purge_board(uuid), public.share_board(uuid), public.hidden_file(text) to authenticated;
 grant execute on function public.my_slack(), public.set_slack(boolean, boolean, boolean, boolean), public.disconnect_slack() to authenticated;

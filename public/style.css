@@ -282,8 +282,11 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .subs{display:flex;align-items:center;gap:8px;min-height:38px;padding:0 2px;font-size:15px;font-weight:500;color:var(--fg);cursor:pointer;white-space:nowrap}
 .subs[hidden]{display:none}
 .subs input{flex:none;width:18px;height:18px;min-height:0;margin:0;accent-color:var(--primary)}
-.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(224px,1fr);gap:16px;overflow-x:auto;position:relative;padding:0 var(--gutter) 20px}
-.col{background:var(--lane);border:2px solid transparent;border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:10px;min-height:min(600px,64vh);min-width:0;container-type:inline-size}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(224px,1fr);gap:16px;position:relative;padding:0 var(--gutter) 20px}
+/* With more columns than fit, the board scrolls both ways in a box of its own, as their titles
+   can only stick to whatever scrolls. 148px is what's above it on a wide screen. */
+.board.wide{overflow:auto;max-height:max(360px,calc(100dvh - 148px))}
+.col{--under:var(--lane);background:var(--under);border:2px solid transparent;border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:10px;min-height:min(600px,64vh);min-width:0;container-type:inline-size}
 .col.over{border-color:var(--primary)}
 .col h2[draggable=true]{cursor:grab}
 .col.left,.col.right{position:relative}
@@ -291,6 +294,11 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .col.left::before{left:-10px}.col.right::before{right:-10px}
 :is(.col,.lane)>.ctop{background:var(--card);border-radius:10px;box-shadow:var(--lift);padding:4px 4px 4px 10px;min-height:40px;gap:2px}
 :is(.col,.lane) h2{font-size:14px;display:flex;align-items:center;gap:7px;min-width:0}
+/* A column's title stays in view while its cards go under it. The shadow and the strip above
+   it are the column's colour, to hide them. */
+.board .col>.ctop{position:sticky;top:max(8px,env(safe-area-inset-top,0px));z-index:3;box-shadow:var(--lift),0 -10px var(--under)}
+.board .col>.ctop::before{content:"";position:absolute;inset:-10px 0 auto;height:10px;background:var(--under);transition:inherit}
+.card :is(button,input){scroll-margin-top:72px}
 /* A long name wraps, so it never pushes the count under the buttons */
 :is(.col,.lane) h2 .name{min-width:0;overflow-wrap:anywhere}
 .col h2::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;background:var(--dot) url("flag.svg") 55% center/9px no-repeat}
@@ -314,6 +322,10 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .card{background:var(--card);border:1px solid transparent;border-radius:12px;box-shadow:var(--lift);padding:12px 14px 0;display:flex;flex-direction:column;gap:6px;flex:none}
 @media (prefers-color-scheme:dark){.card,:is(.col,.lane)>.ctop{border:1px solid var(--line)}}
 .card[draggable="true"]{cursor:grab}
+/* Where a dragged card will go: a line in the gap above or below this one */
+.card:is(.above,.below){position:relative}
+.card.above::before,.card.below::after{content:"";position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--primary)}
+.card.above::before{top:-8px}.card.below::after{bottom:-8px}
 .meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:13px}
 .key{color:var(--muted);font-variant-numeric:tabular-nums}
 /* Priority gets louder as it matters more: one to three bars, then a solid tag. */
@@ -368,6 +380,7 @@ label>input,label>select,label>textarea{font-size:15px;font-weight:400;width:100
 .foot .avatar{margin-right:6px}
 .who{font-size:13px;color:var(--muted);margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .move{flex:none;width:30px;min-height:32px;padding:0;background:none;border:0;color:var(--muted);font-size:17px}
+@media (hover:none){.move:is([data-act=up],[data-act=down]){display:none}}   /* no room for four, and the ticket's menu has these */
 .step{flex:none;background:none;border:0;padding:0 10px;color:var(--muted)}
 
 .due{margin:0;font-size:13px;color:var(--muted)}
@@ -913,6 +926,15 @@ legend{padding:0;margin-bottom:5px}
 .plist :is(.key,.where){flex:none;font-size:13px;color:var(--muted)}
 .plist .clip{margin:0}
 .plist .avatar{flex:none;width:24px;height:24px}
+/* A card's sub-tasks, opened from the card. Each says which column it's in under its name. */
+.subopen{display:flex;align-items:center;gap:6px;width:calc(100% + 12px);max-width:none;min-height:32px;margin:0 -6px;padding:0 6px;background:none;border-color:transparent;text-align:left;font-size:13px;font-weight:500;color:var(--muted)}
+.subopen::before{content:"";flex:none;width:14px;height:14px;background:currentColor;mask:url("parts.svg") center/contain no-repeat;-webkit-mask:url("parts.svg") center/contain no-repeat}
+.subopen::after{content:"";flex:none;width:7px;height:7px;margin:-4px 3px 0 auto;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.subopen[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}
+.card .plist li{flex-wrap:wrap;gap:0 8px;min-height:0;padding:6px 0;cursor:default}
+.card .plist .title{font-size:14px}
+.card .plist .where{flex:1 0 100%;padding-left:17px;overflow-wrap:anywhere}
+@media (pointer:coarse),(max-width:600px){.subopen{min-height:44px}.card .plist .title{min-height:36px}}
 .pick>i:is(#edot,#cdot){flex:none;width:9px;height:9px;border-radius:50%;background:var(--dot)}
 
 /* Touch screens get bigger targets, and 16px fields so iPhones don't zoom in */
@@ -1004,7 +1026,7 @@ legend{padding:0;margin-bottom:5px}
   button:enabled:active,.btn:active{transform:translateY(1px)}
   .bcard:hover{box-shadow:0 4px 14px rgba(15,22,30,.1);transform:translateY(-2px)}
   .card:hover{box-shadow:0 2px 8px rgba(15,22,30,.1)}
-  .col.over{background:color-mix(in srgb,var(--primary) 8%,var(--lane))}
+  .col.over{--under:color-mix(in srgb,var(--primary) 8%,var(--lane))}
   dialog[open]{animation:k-fade .16s ease-out}   /* fade only: nothing inside should move while someone taps it */
   dialog[open]::backdrop{animation:k-fade .18s ease-out}
   .menu:popover-open,.banner{animation:k-fade .12s ease-out}   /* fade only: menus close if anything scrolls, so their buttons must not move */

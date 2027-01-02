@@ -1,4 +1,4 @@
-"""Shortcuts, saved filters, faded cards, covers, following, reactions and start dates.
+"""The order of tickets, shortcuts, saved filters, faded cards, covers, following, reactions and start dates.
 Needs playwright, like e2e.py. Run: python3 tests/browser/small.py"""
 import base64, functools, http.server, json, os, re, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -48,6 +48,76 @@ def tools(browser):
     def opened(pg, title): pg.locator('#board .title', has_text=title).first.click(); pg.wait_for_selector('#dlg[open]')
     def shut(pg): pg.click('#tclose'); pg.wait_for_selector('#dlg', state='hidden')
     return start, until, row, card, titles, focus, wide, opened, shut
+
+def order(start, until, row, card, titles, focus, wide, opened, shut):
+    # Five more in To do, so it starts as: Fresh job, Bob's own (both Urgent), then A to E
+    more = '[["A","High"],["B","Medium"],["C","Medium"],["D","Low"],["E","Low"]].forEach(([title,priority],i)=>__fake.tickets.push({...__fake.tickets[1],id:"o"+title,num:10+i,title,priority,label_ids:[],assignee_id:null}));'
+    tall = {'viewport': {'width': 1280, 'height': 1700}}   # scrolling part way through a drag would pick up another card
+    pg = start(more=more, **tall); todo = lambda: pg.locator('.col.col-todo .card .title').all_inner_texts()
+    def drop(name, on, low, page=None):
+        p = page or pg; p.wait_for_timeout(350); box = p.locator(on).bounding_box() if isinstance(on, str) else on.bounding_box()
+        (p.locator('.card', has=p.get_by_role('button', name=name, exact=True))).drag_to(p.locator(on) if isinstance(on, str) else on, target_position={'x': box['width'] / 2, 'y': box['height'] * (.9 if low else .1)}); p.wait_for_timeout(100)
+    the = lambda name: pg.locator('.card', has=pg.get_by_role('button', name=name, exact=True))
+    calls = lambda: pg.evaluate('__fake.calls.filter(c=>c[0]=="arrange").map(c=>c[1])'); undo = lambda: (pg.locator('#notice').get_by_role('button', name='Undo').last.click(), pg.wait_for_timeout(100))
+    said = lambda words: words in pg.inner_text('#notice')
+    first = ['Fresh job', "Bob's own", 'A', 'B', 'C', 'D', 'E']
+    check('order: by priority until someone arranges it', todo() == first and calls() == [])
+    drop('D', the('A'), False); check('order: a card stays where it is dropped', todo() == ['Fresh job', "Bob's own", 'D', 'A', 'B', 'C', 'E'] and said('moved up in To do'))
+    check('order: and nothing else about it changes', row(pg, 13)['status'] == 'todo' and row(pg, 13)['moved_at'] == '2027-05-02T09:00:00Z')
+    drop('A', the('C'), True); check('order: after that only the one moved is saved', todo() == ['Fresh job', "Bob's own", 'D', 'B', 'C', 'A', 'E'] and len(calls()) == 2 and calls()[1] == ['oA'])
+    undo(); check('order: Undo puts it back', todo() == ['Fresh job', "Bob's own", 'D', 'A', 'B', 'C', 'E'])
+    n = len(calls()); drop('B', the('A'), True); check('order: dropping one where it is does nothing', len(calls()) == n)
+    drop('B', '.col.col-todo .ctop', False); drop('D', the('E'), True); check('order: on the heading is the top, and under the last card is the bottom', todo() == ['B', 'Fresh job', "Bob's own", 'A', 'C', 'E', 'D'])
+    pg = start(more=more + '__fake.tickets.forEach((t,i)=>{if(t.status=="todo"&&!t.epic)t.rank=({oB:1,t2:2,t6:3,oA:4,oC:5,oE:6,oD:7})[t.id]??null});', **tall); check('order: it is kept', todo() == ['B', 'Fresh job', "Bob's own", 'A', 'C', 'E', 'D'])
+    drop('Old job', the('C'), False); check('order: one from another column goes where it is dropped', todo() == ['B', 'Fresh job', "Bob's own", 'A', 'Old job', 'C', 'E', 'D'] and row(pg, 1)['status'] == 'todo' and calls() == [['t1']] and said('moved to To do'))
+    undo(); check('order: and Undo takes it back', until(pg, '__fake.tickets[0].status=="doing"') and len(todo()) == 7)
+    drop('A', '.col.col-review', True); undo(); until(pg, '__fake.tickets.find(t=>t.id=="oA").status=="todo"'); pg.wait_for_timeout(150); check('order: Undo also remembers where it was in its old column', todo() == ['B', 'Fresh job', "Bob's own", 'A', 'C', 'E', 'D'])
+    pg.evaluate('__fake.tickets.push({...__fake.tickets[1],id:"n1",num:30,title:"New urgent",rank:null,updated_at:"2027-05-04T12:00:00Z"});__fake.ping()'); until(pg, 'document.querySelectorAll(".col-todo .card").length==8')
+    check('order: a new one goes in by priority', todo() == ['B', 'Fresh job', "Bob's own", 'New urgent', 'A', 'C', 'E', 'D'])
+    the('C').hover(); the('C').get_by_role('button', name='Move up').click(); pg.wait_for_timeout(100); check('order: the arrows move one step, and keep the keyboard there', todo()[4:6] == ['C', 'A'] and pg.evaluate('document.activeElement.dataset.act') == 'up')
+    pg.keyboard.press('Enter'); pg.wait_for_timeout(100); check('order: so it can be pressed again', todo()[3:6] == ['C', 'New urgent', 'A']); the('D').hover(); check('order: no further than the end', the('D').locator('[data-act=down]').is_disabled())
+    pg.select_option('#filter', 'Low'); check('order: filters keep it', todo() == ['E', 'D']); drop('D', the('E'), False); pg.select_option('#filter', ''); check('order: hidden ones stay beside the same cards', todo()[-3:] == ['A', 'D', 'E'])
+    for name in ('B', 'E'): the(name).hover(); the(name).locator('.tick input').check()
+    drop('B', the('A'), True); check('order: ticked ones go together', todo() == ['Fresh job', "Bob's own", 'C', 'New urgent', 'A', 'B', 'E', 'D'] and said('2 tickets moved in To do') and pg.locator('.tick input:checked').count() == 0)
+    undo(); check('order: and come back together', todo() == ['B', 'Fresh job', "Bob's own", 'C', 'New urgent', 'A', 'D', 'E'])
+    the('E').locator('.title').click(); pg.wait_for_selector('#dlg[open]'); pg.click('#ticket-dots'); check('order: the menu leaves out the end it is at', not pg.is_visible('#to-end')); pg.click('#to-top'); shut(pg); check('order: a ticket can go to the top from its menu', todo()[0] == 'E')
+    pg.evaluate('__fake.fail={op:"arrange",code:"X",message:"no"}'); the('A').hover(); the('A').locator('[data-act=up]').click(); pg.wait_for_timeout(150); pg.evaluate('__fake.fail=null')
+    check('order: says so if it is not saved, and goes back', said("wasn't saved") and until(pg, 'document.querySelectorAll(".col.col-todo .card .title")[4].textContent=="C"') and todo().index('A') > todo().index('C'))
+    pg = start(more=more); the('D').scroll_into_view_if_needed(); pg.wait_for_timeout(300); a, c = the('D').bounding_box(), the('A').bounding_box(); pg.mouse.move(a['x'] + 100, a['y'] + 50); pg.mouse.down(); pg.mouse.move(c['x'] + 90, c['y'] + 20, steps=5); pg.mouse.move(c['x'] + 100, c['y'] + 12, steps=3)
+    check('order: a line shows where it will go', 'above' in the('A').get_attribute('class') and pg.locator('.above,.below').count() == 1); pg.screenshot(path='shot-small-order.png'); pg.mouse.up(); check('order: and goes afterwards', pg.locator('.above,.below').count() == 0)
+    the('B').hover(); pg.wait_for_timeout(300); pg.screenshot(path='shot-small-order-arrows.png')
+    pg = start(more=more, viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); the('E').locator('.title').click(); pg.wait_for_selector('#dlg[open]'); pg.click('#ticket-dots'); pg.wait_for_timeout(250); pg.screenshot(path='shot-small-order-phone.png'); pg.click('#to-top'); shut(pg)
+    check('order: works on a phone', todo()[0] == 'E' and wide(pg))
+
+def titled(start, until, row, card, titles, focus, wide, opened, shut):
+    more = 'for(let i=0;i<14;i++)__fake.tickets.push({...__fake.tickets[1],id:"o"+i,num:10+i,title:"Job "+i,label_ids:[],assignee_id:null});'
+    top = lambda pg, n='todo': pg.locator('.col.col-%s > .ctop' % n).first.bounding_box()['y']
+    over = lambda pg, n='todo': pg.evaluate('(n=>{const r=document.querySelector(".col.col-"+n+">.ctop").getBoundingClientRect();return !!document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).closest(".ctop")&&!!document.elementFromPoint(r.left+24,r.bottom-8).closest(".ctop")})("%s")' % n)
+    pg = start(more=more); was = top(pg); pg.evaluate('scrollTo(0,900)'); pg.wait_for_timeout(100)
+    check('titles: stay at the top as the page scrolls', was > 100 and 0 <= top(pg) < 20 and 0 <= top(pg, 'done') < 20 and over(pg) and not pg.locator('.board.wide').count()); pg.screenshot(path='shot-small-titles.png')
+    for scheme in ('dark',): pg.emulate_media(color_scheme=scheme); pg.wait_for_timeout(400); pg.screenshot(path='shot-small-titles-dark.png')
+    pg = start(more='__fake.boards[0].column_order=[];' + more + '__fake.fill&&__fake.fill();["Five","Six","Seven"].forEach((name,i)=>__fake.columns.push({id:"00000000-0000-4000-7000-00000000099"+i,team_id:"team",board_id:__fake.boards[0].id,name,status:"doing",colour:"pink",created_at:"2027-04-02T09:00:00Z"}));')
+    check('titles: a board that is too wide scrolls in its own box', pg.locator('.board.wide').count() == 1 and wide(pg)); pg.evaluate('document.querySelector("#board").scrollTo(200,700)'); pg.wait_for_timeout(100); b = pg.locator('#board').bounding_box()['y']
+    check('titles: and they stay at the top of it', b <= top(pg) < b + 20 and over(pg, 'doing')); pg.screenshot(path='shot-small-titles-wide.png')
+    pg.evaluate('__fake.tickets[1].title="Renamed";__fake.tickets[1].updated_at="2027-05-04T12:00:00Z";__fake.ping()'); until(pg, 'document.querySelector("#board").textContent.includes("Renamed")'); check('titles: a change leaves the board where it was scrolled to', pg.evaluate('[document.querySelector("#board").scrollLeft,document.querySelector("#board").scrollTop].join()') == '200,700')
+    pg.set_viewport_size({'width': 2200, 'height': 900}); check('titles: and back to the page once it fits', until(pg, '!document.querySelector(".board.wide")'))
+    pg = start(more=more, viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); y = top(pg); pg.evaluate('scrollTo(0,%d)' % (y + 700)); pg.wait_for_timeout(100); check('titles: on a phone, the column being read keeps its title', 0 <= top(pg) < 20 and over(pg) and wide(pg)); pg.screenshot(path='shot-small-titles-phone.png')
+
+def accordion(start, until, row, card, titles, focus, wide, opened, shut):
+    more = '[["Sub one","doing"],["Sub two","done"],["Sub three","backlog"]].forEach(([title,status],i)=>__fake.tickets.push({...__fake.tickets[1],id:"s"+i,num:20+i,title,status,parent_id:"t2",label_ids:[],assignee_id:i?null:"u:b@x.com"}));'
+    for w in (1280, 390):
+        pg = start(more=more, viewport={'width': w, 'height': 1000}, **({'has_touch': True, 'is_mobile': True} if w < 600 else {})); c = pg.locator('.card[data-id=t2]'); more_ = c.locator('.subopen'); on = ' at %dpx' % w
+        check('sub-tasks: closed to start with, saying how many are done' + on, '1 of 3 sub-tasks done' in more_.inner_text() and c.locator('.plist').count() == 0 and pg.locator('.subopen').count() == 1)
+        more_.click(); rows = c.locator('.plist li'); check('sub-tasks: open on their card, unfinished first, with their column' + on, [r.inner_text().split('\n')[-1] for r in rows.all()] == ['TKT-20, In progress, Bob', 'TKT-22, Backlog', 'TKT-21, Done'] and more_.get_attribute('aria-expanded') == 'true')
+        check('sub-tasks: the keyboard stays there, and it fits' + on, pg.evaluate('document.activeElement.dataset.act') == 'subs' and wide(pg)); c.scroll_into_view_if_needed(); pg.wait_for_timeout(300); pg.screenshot(path='shot-small-subs-%d.png' % w)
+        check('sub-tasks: nothing on them moves them, and their own cards are still there' + on, rows.locator('.move,.step,input').count() == 0 and pg.locator('.card[data-id=s0]').count() == 1)
+        if w > 600:
+            was = pg.evaluate('JSON.stringify(__fake.tickets.map(t=>[t.id,t.column_id,t.rank]))'); rows.first.drag_to(pg.locator('.col.col-review')); pg.wait_for_timeout(150)
+            check('sub-tasks: dragging one moves nothing', pg.evaluate('JSON.stringify(__fake.tickets.map(t=>[t.id,t.column_id,t.rank]))') == was and not pg.locator('.col.over').count())
+            pg.check('#subs-box') if pg.locator('#subs-box').count() else pg.locator('.subs input').check(); check('sub-tasks: still listed when their own cards are hidden', rows.count() == 3 and pg.locator('.card[data-id=s0]').count() == 0)
+            c.locator('.key').first.drag_to(pg.locator('.col.col-review')); until(pg, '__fake.tickets[1].status=="review"'); check('sub-tasks: moving the card takes the list with it, and not them', pg.locator('.col.col-review .card[data-id=t2] .plist li').count() == 3 and row(pg, 20)['status'] == 'doing')
+        rows.first.locator('.title').click(); check('sub-tasks: one opens from the list' + on, pg.input_value('#title') == 'Sub one'); shut(pg)
+        more_.click(); check('sub-tasks: and they close again' + on, c.locator('.plist').count() == 0)
 
 def keys(start, until, row, card, titles, focus, wide, opened, shut):
     pg = start(); pg.evaluate('document.activeElement.blur()'); pg.keyboard.press('n')
@@ -150,7 +220,7 @@ def run(part):
         with sync_playwright() as p:
             browser = getattr(p, os.environ.get('BROWSER', 'chromium')).launch(); part(*tools(browser)); browser.close()
     except Exception as e: check('%s ran to the end: %s' % (part.__name__, str(e)[:600]), False)
-parts = [keys, faded, filters, follow, reactions, covers, dates, small]
+parts = [order, titled, accordion, keys, faded, filters, follow, reactions, covers, dates, small]
 with ThreadPoolExecutor(4) as pool: list(pool.map(run, [f for f in parts if f.__name__ in sys.argv[1:]] or parts))
 check('no errors on any page', not errors); print('\n'.join(errors[:5]))
 print('%d of %d passed' % (sum(results), len(results))); sys.exit(0 if all(results) else 1)

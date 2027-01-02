@@ -59,7 +59,7 @@ with sync_playwright() as p:
     pg = start(); titles = pg.locator('#board .title').all_inner_texts()
     check('board: epics are not cards, and are not counted', not any('Launch' in t or 'Refit' in t or 'Old epic' in t for t in titles) and len(titles) == 6 and pg.inner_text('#on-count') == '6')
     check('board: a card names its epic, beside its labels', card(pg, 'Order the till').locator('.in-epic').inner_text().replace('\n', '') == 'Epic:Launch the shop' and card(pg, 'Order the till').locator('.label').count() == 2 and card(pg, 'Loose job').locator('.in-epic').count() == 0)
-    check('board: and how many of its sub-tasks are done', card(pg, 'Order the till').locator('.parts').get_attribute('title') == '1 of 2 sub-tasks done')
+    check('board: and how many of its sub-tasks are done', '1 of 2 sub-tasks done' in card(pg, 'Order the till').locator('.subopen').inner_text())
     check('board: a sub-task says what it is part of, and has the same epic', card(pg, 'Test the till').locator('.partof').inner_text() == 'Sub-task of TKT-3 Order the till' and card(pg, 'Order the till').locator('.partof').count() == 0 and card(pg, 'Test the till').locator('.in-epic').count() == 1)
     pg.screenshot(path='shot-epics-board.png')
     pg.select_option('#efilter', label='Launch the shop'); check('filter: an epic shows its tickets and their sub-tasks', sorted(pg.locator('#board .title').all_inner_texts()) == ['Choose a till', 'Order the till', 'Paint signs', 'Ring the printer', 'Test the till'])
@@ -104,7 +104,7 @@ with sync_playwright() as p:
     menu(pg, '#part-add'); check('sub-tasks: the menu adds one', pg.evaluate('document.activeElement.id') == 'ptext'); pg.keyboard.type('Ask Bob'); pg.keyboard.press('Enter'); until(pg, 'document.querySelector("#plist li")'); pg.keyboard.type('Ask Sue'); pg.keyboard.press('Enter')
     check('sub-tasks: several can be typed in a row', until(pg, 'document.querySelector("#pcount").textContent==="0 of 2 done"') and named(pg, 'Ask Sue')['parent_id'] == 't8' and named(pg, 'Ask Bob')['status'] == 'todo')
     pg.keyboard.type('Not added'); pg.click('#tclose'); check('sub-tasks: closing with one half typed asks first', pg.is_visible('#sure')); pg.click('#sure-stay'); menu_ok = pg.input_value('#ptext') == 'Not added'
-    pg.fill('#title', 'Loose job 2'); pg.click('#save'); pg.wait_for_selector('#dlg', state='hidden'); check('sub-tasks: saving the ticket adds it', menu_ok and named(pg, 'Not added')['parent_id'] == 't8' and card(pg, 'Loose job 2').locator('.parts').get_attribute('title') == '0 of 3 sub-tasks done')
+    pg.fill('#title', 'Loose job 2'); pg.click('#save'); pg.wait_for_selector('#dlg', state='hidden'); check('sub-tasks: saving the ticket adds it', menu_ok and named(pg, 'Not added')['parent_id'] == 't8' and '0 of 3 sub-tasks done' in card(pg, 'Loose job 2').locator('.subopen').inner_text())
     opened(pg, 'Ask Bob'); check('sub-task: says what it is part of, and has no epic of its own to pick', pg.inner_text('#tpart') == 'TKT-8 Loose job 2' and not pg.is_visible('#tepic-row')); pg.screenshot(path='shot-epics-sub.png')
     pg.click('#ticket-dots'); check('sub-task: can not have its own', not pg.is_visible('#part-add') and pg.is_visible('#part-off')); pg.keyboard.press('Escape')
     pg.fill('#title', 'Ask Bob today'); pg.click('#tpart'); check('sub-task: changes are not lost by opening another', pg.inner_text('#dhead') != 'TKT-8' and 'Save or cancel' in pg.inner_text('#tmsg'))
@@ -123,7 +123,7 @@ with sync_playwright() as p:
     check('hide: sub-tasks are shown at first', not pg.is_checked('#subs') and 'Test the till' in seen() and pg.evaluate(subs) == 'Hide sub-tasks')
     card(pg, 'Test the till').locator('[data-act=pick]').check(force=True); card(pg, 'Loose job').locator('[data-act=pick]').check(force=True); pg.focus('#subs'); pg.keyboard.press('Space')
     check('hide: takes them off the board and out of its count, and says how many', seen() == ['Loose job', 'Order the till', 'Paint signs', 'Ring the printer'] and pg.inner_text('#on-count') == '4' and pg.evaluate(subs) == 'Hide sub-tasks (2)' and pg.evaluate('document.activeElement.id') == 'subs')
-    check('hide: their ticket still shows how far they have got', card(pg, 'Order the till').locator('.parts').count() == 1)
+    check('hide: their ticket still shows how far they have got', card(pg, 'Order the till').locator('.subopen').count() == 1)
     check('hide: a ticked one that is hidden is not moved', pg.inner_text('#pick-count') == '1 ticket selected'); pg.select_option('#pick-to', label='Review'); pg.click('#pick-go')
     check('hide: only the one showing moves', until(pg, '__fake.tickets.find(t=>t.num===8).status==="review"') and row(pg, 7)['status'] == 'todo'); pg.click('#pick-clear') if pg.is_visible('#pick-clear') else None
     pg.fill('#search', 'test the'); check('hide: a search says when it only found hidden ones', pg.locator('.card').count() == 0 and pg.evaluate(subs) == 'Hide sub-tasks (1)'); pg.fill('#search', '')

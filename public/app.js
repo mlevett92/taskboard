@@ -126,6 +126,7 @@ let planning = false;                  // showing its backlog rather than its co
 let dated = false;                     // showing its calendar instead
 let grouped = false;                   // or its epics
 const epicOpen = new Set();            // the epics showing their tickets
+const subsOpen = new Set();            // the cards showing their sub-tasks
 let calMonth = "";                     // the month on the calendar, such as "2027-05", or empty for this one
 const calOpen = new Set();             // the days showing all their tickets
 let labels = [];                       // that board's labels
@@ -151,7 +152,7 @@ let fromSlack = null;
   if (state.startsWith("slack-")) { fromSlack = { state, code: q.get("code") || "" }; history.replaceState(null, "", location.pathname + "#/account/team"); }
 }
 const TITLE = document.title;
-let editing = null, boardArmed = false, dragId = null, dragCol = null, loaded = false;
+let editing = null, boardArmed = false, dragId = null, dragIds = [], dragCol = null, loaded = false;
 let boardMode = "new";                 // "new" or "edit" in the board dialog
 let mode = "in";                       // "in", "up" or "forgot" on the log in form
 let navSeq = 0;
@@ -607,7 +608,7 @@ async function openBoard(id, part) {
   if (switched) { render(); return refresh(); }
   showPage("board-view");
   // Coming back to the same board, such as from another tab, keeps the search.
-  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; $("efilter").value = ""; calMonth = ""; calOpen.clear(); epicOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
+  if (!board || board.id !== id) { $("search").value = ""; $("filter").value = ""; $("pfilter").value = ""; $("efilter").value = ""; calMonth = ""; calOpen.clear(); epicOpen.clear(); subsOpen.clear(); board = boards.find(b => b.id === id) || { id, name: "" }; tickets = []; loaded = false; columns = []; columnOrder = []; setLabels([]); }
   paintBoardName();
   render(); loadFilters();
   const [found] = await Promise.all([loadBoards(id), loadTickets(id)]);
@@ -1074,7 +1075,7 @@ function attempt(id, fn) {
 function move(id, place) {
   const t = tickets.find(x => x.id === id), to = placeAt(place);
   if (!t || !canWrite() || placeOf(t) === to.id) return;
-  const at = goingTo(to), was = [{ id, place: placeOf(t) }];
+  const at = goingTo(to), was = [{ id, place: placeOf(t), order: orderIf(t) }];
   Object.assign(t, at, { status: to.status }, justMoved()); render();
   note(`${key(t)} moved to ${to.name}` + (to.status === "done" ? stillOpen(t) : ""), { undo: () => undoMove(was, to) });
   serial(id, async () => {
@@ -1102,8 +1103,8 @@ function moveTicked(place) {
   const to = placeAt(place), list = tickedNow().filter(t => placeOf(t) !== to.id);
   if (!canWrite()) return;
   const at = goingTo(to);
-  const from = list.map(t => ({ id: t.id, place: placeOf(t) }));
-  const was = list.map(t => ({ t, status: t.status, column_id: t.column_id, moved_at: t.moved_at })), before = list.map(t => queue[t.id]);
+  const from = list.map(t => ({ id: t.id, place: placeOf(t), order: orderIf(t) }));
+  const was = list.map(t => ({ t, status: t.status, column_id: t.column_id, moved_at: t.moved_at, rank: t.rank })), before = list.map(t => queue[t.id]);
   tickedNow().forEach(t => ticked.delete(t.id));
   list.forEach(t => Object.assign(t, at, { status: to.status }, justMoved())); render();
   if (!list.length) return;
@@ -1122,7 +1123,7 @@ function moveTicked(place) {
   list.forEach(t => { queue[t.id] = run; });   // later changes to these tickets wait for this one
   run.then(err => {
     if (!err) return;
-    was.forEach(({ t, status, column_id, moved_at }) => { Object.assign(t, { status, column_id, moved_at }); ticked.add(t.id); });   // still ticked, to try again
+    was.forEach(({ t, status, column_id, moved_at, rank }) => { Object.assign(t, { status, column_id, moved_at, rank }); ticked.add(t.id); });   // still ticked, to try again
     return failed(err);
   });
 }
@@ -1132,8 +1133,8 @@ function undoMove(was, to) {
   if (!board || !canWrite()) return;
   const back = was.map(w => ({ ...w, t: tickets.find(t => t.id === w.id) })).filter(w => w.t && placeOf(w.t) === to.id);
   if (!back.length) return note(was.length === 1 ? "That ticket has been moved again since, so it was left where it is." : "Those tickets have been moved again since, so they were left where they are.");
-  const before = back.map(w => queue[w.id]), groups = new Map();
-  back.forEach(w => { const from = placeAt(w.place); groups.set(from, [...(groups.get(from) || []), w.id]); Object.assign(w.t, goingTo(from), { status: from.status }, justMoved()); });
+  const before = back.map(w => queue[w.id]), groups = new Map(), froms = new Map(back.map(w => [w.place, placeAt(w.place)]));
+  back.forEach(w => { const from = froms.get(w.place); groups.set(from, [...(groups.get(from) || []), w.id]); Object.assign(w.t, goingTo(from), { status: from.status }, justMoved()); });
   render();
   $("moved").textContent = back.length === 1 ? `${key(back[0].t)} is back in ${placeAt(back[0].place).name}` : `${plural(back.length, "ticket")} put back`;
   const run = attempt("ticked:" + board.id, async () => {
@@ -1145,6 +1146,7 @@ function undoMove(was, to) {
   });
   back.forEach(w => { queue[w.id] = run; });
   run.then(err => { if (err) return failed(err); });
+  for (const from of groups.keys()) { const some = back.filter(w => w.order && placeAt(w.place).id === from.id); if (some.length) putBack(some.map(w => w.id), from.id, some[0].order); }
 }
 // Unfinished cards fade once they've been in the same column this many days, and say so.
 const STILL_DAYS = 14;
@@ -1152,9 +1154,98 @@ function stillFor(t) {
   const days = t.moved_at && !t.epic && !["backlog", "done"].includes(statusOf(t)) ? Math.floor((Date.now() - Date.parse(t.moved_at)) / 864e5) : 0;
   return days < STILL_DAYS ? "" : days < 60 ? plural(Math.floor(days / 7), "week") : plural(Math.floor(days / 30), "month");
 }
-const justMoved = () => ({ moved_at: new Date().toISOString() });   // as the database does, until the page hears from it
-// Where a dragged ticket is dropped. A ticked one takes the other ticked ones with it.
-const dropTicket = (id, place) => ticked.has(id) ? moveTicked(place) : move(id, place);
+const justMoved = () => ({ moved_at: new Date().toISOString(), rank: null });   // as the database does, until the page hears from it
+// Where a dragged ticket is dropped. A ticked one takes the other ticked ones with it. In a
+// column, `spot` is the ticket it was dropped `before` or `after`.
+function dropTicket(id, place, spot) {
+  const ids = goingWith(id), to = placeAt(place), here = tickets.filter(t => ids.includes(t.id)).every(t => placeOf(t) === to.id);
+  if (here && spot) { ids.forEach(x => ticked.delete(x)); return reorder(ids, to, spot); }
+  if (ticked.has(id)) moveTicked(place); else move(id, place);
+  if (spot) putAt(ids, to.id, spot);
+}
+const goingWith = id => ticked.has(id) ? tickedNow().map(t => t.id) : [id];
+
+// ------------------------------------------------------- order within a column
+// Tickets that people have put somewhere have a `rank`. Each of the others goes after the
+// last one that comes before it by priority, so a column nobody has arranged is in order of
+// priority, and a new urgent ticket still goes near the top of one that has been.
+function inOrder(list) {
+  const out = list.filter(t => t.rank != null).sort((a, b) => a.rank - b.rank || byPriority(a, b));
+  list.filter(t => t.rank == null).sort(byPriority).forEach(t => {
+    let i = out.length; while (i && byPriority(out[i - 1], t) > 0) i--;
+    out.splice(i, 0, t);
+  });
+  return out;
+}
+// Everything in a column, including what the search and filters are hiding.
+const inColumn = id => inOrder(tickets.filter(t => !t.epic && placeOf(t) === id));
+// The order of a ticket's column, to put it back with Undo. Only needed if it has been arranged.
+const orderIf = t => t.rank == null ? null : inColumn(placeOf(t)).map(x => x.id);
+// Fills the gaps (null) in a list of ranks, evenly between the ones either side.
+const GAP = 1024;
+function fillRanks(list) {
+  const out = [...list];
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] != null) continue;
+    let end = i; while (end < out.length && out[end] == null) end++;
+    const n = end - i + 1, low = i ? out[i - 1] : end < out.length ? out[end] - n * GAP : 0, high = end < out.length ? out[end] : low + n * GAP;
+    for (let k = i; k < end; k++) out[k] = low + (high - low) * (k - i + 1) / n;
+    i = end;
+  }
+  return out;
+}
+// Saves a column in the order of `list`, after the tickets in `moved` were put somewhere in it.
+// Usually only theirs change. The rest get a rank the first time, or if there's no room left
+// between two of them.
+function saveOrder(col, list, moved) {
+  let ranks = fillRanks(list.map(t => moved.includes(t.id) ? null : t.rank));
+  if (ranks.some((r, i) => i && r <= ranks[i - 1])) ranks = fillRanks(list.map(() => null));
+  const news = list.map((t, i) => [t, ranks[i]]).filter(([t, r]) => t.rank !== r), before = moved.map(id => queue[id]);
+  news.forEach(([t, r]) => { t.rank = r; }); render();
+  const ids = news.map(([t]) => t.id), values = news.map(([, r]) => r);
+  const run = attempt("ranks:" + col, async () => {
+    await Promise.all(before);
+    const { error } = await sb.rpc("arrange_tickets", { col, ids, ranks: values });
+    if (error) throw error;
+  });
+  moved.forEach(id => { queue[id] = run; });   // later changes to these tickets wait for this one
+  run.then(err => { if (err) return failed(err); });
+}
+// Puts tickets somewhere in the column they're in, staying in the order they were. Returns
+// false if they're there already.
+function putAt(ids, col, spot) {
+  const all = inColumn(col), mine = all.filter(t => ids.includes(t.id)), next = all.filter(t => !ids.includes(t.id));
+  const at = id => next.findIndex(t => t.id === id);
+  const i = at(spot.before) >= 0 ? at(spot.before) : at(spot.after) >= 0 ? at(spot.after) + 1 : next.length;
+  next.splice(i, 0, ...mine);
+  if (!canWrite() || !mine.length || next.every((t, n) => t === all[n])) return false;
+  saveOrder(col, next, mine.map(t => t.id));
+  return true;
+}
+function reorder(ids, to, spot) {
+  const was = inColumn(to.id).map(t => t.id), lead = ids[0];
+  if (!putAt(ids, to.id, spot)) return render();
+  const now = inColumn(to.id), left = new Map(now.filter(t => ids.includes(t.id)).map(t => [t.id, t.rank]));
+  const t = now.find(x => x.id === lead), up = now.indexOf(t) < was.indexOf(lead);
+  note(ids.length > 1 ? `${ids.length} tickets moved in ${to.name}` : `${key(t)} moved ${up ? "up" : "down"} in ${to.name}`, { undo: () => undoOrder(ids, to, was, left) });
+}
+// Puts tickets back after whichever ticket they used to follow. Ones added since stay put.
+function putBack(ids, col, order) {
+  const all = inColumn(col), next = all.filter(t => !ids.includes(t.id));
+  order.forEach((id, n) => {
+    const t = ids.includes(id) && all.find(x => x.id === id); if (!t) return;
+    let i = -1; for (let k = n - 1; k >= 0 && i < 0; k--) i = next.findIndex(x => x.id === order[k]);
+    next.splice(i + 1, 0, t);
+  });
+  saveOrder(col, next, ids);
+}
+function undoOrder(ids, to, was, left) {
+  if (!board || !canWrite()) return;
+  const back = tickets.filter(t => left.has(t.id) && placeOf(t) === to.id && t.rank === left.get(t.id)).map(t => t.id);
+  if (!back.length) return note(ids.length === 1 ? "That ticket has been moved again since, so it was left where it is." : "Those tickets have been moved again since, so they were left where they are.");
+  putBack(back, to.id, was);
+  $("moved").textContent = back.length === 1 ? `${key(tickets.find(t => t.id === back[0]))} is back where it was` : `${plural(back.length, "ticket")} put back`;
+}
 
 // ------------------------------------------------------------------ homepage
 const doingOn = id => (doing || []).filter(t => t.board_id === id).sort(byPriority);
@@ -1451,13 +1542,13 @@ function render() {
   // also shows when there's something in the backlog.
   const all = places(), order = phone.matches ? PHONE_ORDER.flatMap(k => all.filter(p => p.status === k)) : all.filter(p => p.id !== "backlog");
   const lastDone = all.filter(p => p.status === "done").pop();     // which has the menu for archiving
-  const waiting = work.filter(t => statusOf(t) === "backlog");
+  const waiting = work.filter(t => statusOf(t) === "backlog"), showing = new Set(work);
   $("on-board").href = "#/b/" + board.id; $("in-backlog").href = "#/b/" + board.id + "/backlog"; $("in-calendar").href = "#/b/" + board.id + "/calendar"; $("in-epics").href = "#/b/" + board.id + "/epics";
   const epics = epicsWith(shown);
   $("on-count").textContent = loaded ? work.length - waiting.length : ""; $("in-count").textContent = loaded ? waiting.length : ""; $("epic-count").textContent = loaded && epics.length ? epics.length : "";
   ["on-board", "in-backlog", "in-calendar", "in-epics"].forEach(id => $(id).removeAttribute("aria-current"));
   tabNow().setAttribute("aria-current", "page");
-  $("board").className = planning ? "mine" : dated ? "cal" : grouped ? "epics" : "board"; $("cal-bar").hidden = !dated;
+  $("board").className = planning ? "mine" : dated ? "cal" : grouped ? "epics" : "board" + ($("board").matches(".wide") ? " wide" : ""); $("cal-bar").hidden = !dated;
   const none = !loaded ? "" : filtered ? "No matches" : grouped ? "No epics yet. An epic groups the tickets for a bigger piece of work, and shows how much of it is done." : planning ? "Nothing in the backlog. Keep jobs for later here, then move them to the board when you're ready." : "No tickets";
   if (dated) $("board").replaceChildren(...calendar(shown, writable, filtered));
   else if (grouped) $("board").replaceChildren(...(epics.length ? epics.map(t => epicBox(t, shown, writable, filtered)) : [el("p", "hint", none)]));
@@ -1465,7 +1556,7 @@ function render() {
   else $("board").replaceChildren(...order.map(at => {
     const i = all.indexOf(at), k = at.status;
     const c = el("section", `col col-${k} ${flagTint(at)}`), h = el("h2"); h.append(el("span", "name", at.name));
-    const list = work.filter(t => placeOf(t) === at.id).sort(byPriority);
+    const list = inColumn(at.id).filter(t => showing.has(t));
     const n = el("span", "count", String(list.length)), top = el("div", "ctop"), add = el("button", "add"); h.append(n); if (writable && list.length) top.append(tickColumn(at, list)); top.append(h); c.append(top);
     n.dataset.word = list.length === 1 ? " ticket" : " tickets";     // shown by style.css where there's room
     add.type = "button"; add.title = "New ticket in " + at.name; add.setAttribute("aria-label", add.title); add.disabled = !writable; add.onclick = () => openEditor(null, at.id);
@@ -1473,28 +1564,34 @@ function render() {
     top.append(add);
     // Tickets are dropped in a column, and columns to its left or right. A column is
     // dragged by its heading. On phones they're stacked, so Board settings moves them.
-    const past = e => { const r = c.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }, clear = () => c.classList.remove("over", "left", "right");
+    const past = e => { const r = c.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }, clear = () => { c.classList.remove("over", "left", "right"); c.querySelectorAll(".above,.below").forEach(x => x.classList.remove("above", "below")); };
+    // Where a ticket would go: above the first card whose middle is below the pointer, or after them all.
+    const spotAt = e => {
+      const cards = [...c.querySelectorAll(".card")].filter(x => !dragIds.includes(x.dataset.id));
+      const next = cards.find(x => { const r = x.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }), last = cards[cards.length - 1];
+      return next ? { card: next, before: next.dataset.id } : last ? { card: last, after: last.dataset.id } : {};
+    };
     c.ondragover = e => {
       if (!dragId && !dragCol) return;
       e.preventDefault(); clear();
-      if (dragId) c.classList.add("over"); else if (dragCol !== at.id) c.classList.add(past(e) ? "right" : "left");
+      if (dragId) { const spot = spotAt(e); c.classList.add("over"); if (spot.card) spot.card.classList.add(spot.before ? "above" : "below"); } else if (dragCol !== at.id) c.classList.add(past(e) ? "right" : "left");
     };
     c.ondragleave = e => { if (!c.contains(e.relatedTarget)) clear(); };
     c.ondrop = e => {
       e.preventDefault(); clear();
-      const id = dragId, col = dragCol; dragId = dragCol = null;
-      if (id) return dropTicket(id, at.id);
+      const spot = spotAt(e), id = dragId, col = dragCol; dragId = dragCol = null;
+      if (id) return dropTicket(id, at.id, spot);
       if (col && col !== at.id) { const rest = order.map(p => p.id).filter(x => x !== col); moveColumn(col, rest.indexOf(at.id) + (past(e) ? 1 : 0)); }
     };
     h.draggable = writable && !phone.matches;
     if (h.draggable) h.title = "Drag to move this column";
     h.ondragstart = e => { dragCol = at.id; e.dataTransfer.setData("text/plain", at.name); e.dataTransfer.setDragImage(c, 20, 20); };
     h.ondragend = () => { dragCol = null; if (stale) refreshSoon(); };
-    list.forEach(t => {
+    list.forEach((t, nth) => {
       const card = el("article", "card"); card.draggable = writable; card.dataset.id = t.id;
       card.ondragstart = e => {
-        dragId = t.id; e.dataTransfer.setData("text/plain", t.id);
-        const n = ticked.has(t.id) ? tickedNow().length : 1;
+        dragId = t.id; dragIds = goingWith(t.id); e.dataTransfer.setData("text/plain", t.id);
+        const n = dragIds.length;
         if (n < 2) return;
         const pile = el("div", "pile", plural(n, "ticket")); document.body.append(pile);   // what follows the pointer
         e.dataTransfer.setDragImage(pile, 12, 12); setTimeout(() => pile.remove());
@@ -1513,12 +1610,19 @@ function render() {
         };
         if (prev) step(k === "done" && prev.status !== "done" ? "Reopen" : "Put back", prev, "");
         if (next) step(NEXT_STEP[at.name + " > " + next.name] || "Move to " + next.name, next, " next");
-      } else foot.append(el("span", "moves")), [[-1, "←"], [1, "→"]].forEach(([d, s]) => {
-        const b = el("button", "move", s), to = all[i + d]; b.dataset.act = d > 0 ? "next" : "back";
-        b.disabled = !to || !writable;
-        if (to) { b.title = "Move to " + to.name; b.setAttribute("aria-label", b.title); b.onclick = () => move(t.id, to.id); }
-        foot.lastChild.append(b);
-      });
+      } else {
+        const moves = el("span", "moves"); foot.append(moves);
+        const arrow = (s, act, words, go) => {
+          const b = el("button", "move", s); b.dataset.act = act; b.disabled = !go || !writable;
+          if (go) { b.title = words; b.setAttribute("aria-label", words); b.onclick = go; }
+          moves.append(b);
+        };
+        const prev = all[i - 1], next = all[i + 1], over = list[nth - 1], under = list[nth + 1];
+        arrow("←", "back", prev && "Move to " + prev.name, prev && (() => move(t.id, prev.id)));
+        arrow("↑", "up", "Move up", over && (() => reorder([t.id], at, { before: over.id })));
+        arrow("↓", "down", "Move down", under && (() => reorder([t.id], at, { after: under.id })));
+        arrow("→", "next", next && "Move to " + next.name, next && (() => move(t.id, next.id)));
+      }
       const meta = el("div", "meta"); {
         const num = el("span", "keyed"); if (writable) num.append(tickBox(t, paintPicked)[1]);
         num.append(el("span", "key", key(t))); meta.append(num);
@@ -1531,21 +1635,28 @@ function render() {
       const about = plain(t.description).replace(FROM.Trello, "").replace(ATTACHED, "").trim();
       if (about && (k === "doing" || !phone.matches)) card.append(el("p", "about", about));
       if (labelsOf(t).length || epicOf(t)) card.append(tagsOf(t));
-      if (datesText(t) || t.steps || partsOf(t).n) {
-        const line = el("div", "facts"); if (datesText(t)) line.append(dueLine(t)); if (partsOf(t).n) line.append(partsClip(t)); if (t.steps) line.append(ticksOf(t));
+      const clip = partsOf(t).n && !kids(t).length;     // all archived, so there are none to list
+      if (datesText(t) || t.steps || clip) {
+        const line = el("div", "facts"); if (datesText(t)) line.append(dueLine(t)); if (clip) line.append(partsClip(t)); if (t.steps) line.append(ticksOf(t));
         card.append(line);
       }
+      if (kids(t).length) card.append(...subList(t));
       const still = stillFor(t); if (still) { card.classList.add("still"); card.append(el("p", "unmoved", `Not moved for ${still}`)); }
       card.append(foot); c.append(card);
     });
     if (!list.length) c.append(el("p", "empty", none));
     return c;
   }));
-  paintPicked(); paintFilters();
+  paintPicked(); paintFilters(); fitBoard();
   glide(was);
   spot();
   loadCovers();
 }
+// Whether there are more columns than fit, which changes what scrolls (see .wide in style.css).
+function fitBoard() {
+  const b = $("board"); if (b.matches(".board")) b.classList.toggle("wide", !phone.matches && b.scrollWidth > b.clientWidth);
+}
+window.addEventListener("resize", fitBoard);
 // The name of whoever emailed a ticket, without the address after it.
 const mailedBy = t => (t.emailed_by || "").replace(/ \([^()]*\)$/, "");
 // How far a ticket's checklist has got, such as 3/5.
@@ -2887,6 +2998,8 @@ dotMenu("ticket-menu", "ticket-dots", () => {
   const done = placeAt($("status").value).status === "done";
   const t = byId.get(editing), n = t ? partsOf(t).n : 0, kind = making ? "epic" : "ticket";
   $("list-add").hidden = !$("checklist").hidden || !canWrite();
+  const col = t && !t.epic && statusOf(t) !== "backlog" && canWrite() ? inColumn(placeOf(t)) : [];
+  $("to-top").hidden = col.length < 2 || col[0] === t; $("to-end").hidden = col.length < 2 || col[col.length - 1] === t;
   $("part-add").hidden = !$("parts").hidden || !canWrite() || isSub(t); $("part-off").hidden = !canWrite() || !isSub(t);
   $("copy-one").textContent = "Duplicate " + kind; $("archive-one").textContent = "Archive " + kind;
   $("archive-why").textContent = `Set the status to ${making ? "Finished" : "Done"} to archive it.`;
@@ -3651,6 +3764,12 @@ function showAddStep(open) { $("sform").hidden = !open; $("sopen").hidden = open
 $("sopen").onclick = () => { showAddStep(true); $("stext").focus(); };
 // A ticket without a checklist doesn't show one until it's asked for here. Once shown it
 // stays until the ticket is closed, so nothing moves while someone is clicking.
+[["to-top", list => ({ before: list[0].id })], ["to-end", list => ({ after: list[list.length - 1].id })]].forEach(([id, spot]) => {
+  $(id).onclick = () => {
+    $("ticket-menu").hidePopover();
+    const t = tickets.find(x => x.id === editing), to = t && placeAt(placeOf(t)); if (t) reorder([t.id], to, spot(inColumn(to.id)));
+  };
+});
 $("list-add").onclick = () => { $("ticket-menu").hidePopover(); $("checklist").hidden = false; $("sopen").onclick(); };
 $("sform").addEventListener("focusout", e => {
   if (document.hasFocus() && !$("sform").contains(e.relatedTarget) && !$("stext").value.trim() && !stepAdding) showAddStep(false);
@@ -3758,6 +3877,23 @@ function partRow(t, go) {
   return li;
 }
 const tuckedRow = t => tucked.get(t.id) ? [el("li", "hint", `${plural(tucked.get(t.id), "archived " + (t.epic ? "ticket" : "sub-task"))}`)] : [];
+
+// A card's sub-tasks, listed on it once it's opened. They only open from here: each is moved
+// from its own card, so dragging one does nothing, rather than taking this card with it.
+function subList(t) {
+  const open = subsOpen.has(t.id), p = partsOf(t), more = el("button", "subopen", `${p.done} of ${partWord(t, p.n)} done`);
+  more.type = "button"; more.dataset.act = "subs"; more.setAttribute("aria-expanded", open); more.append(el("span", "sr", " in " + t.title));
+  more.onclick = () => { if (open) subsOpen.delete(t.id); else subsOpen.add(t.id); render(); };
+  if (!open) return [more];
+  const ul = el("ul", "plist"); ul.draggable = true; ul.ondragstart = e => { e.preventDefault(); e.stopPropagation(); };
+  ul.append(...inTurn(kids(t)).map(x => {
+    const place = placeAt(placeOf(x)), li = el("li", flagTint(place)), title = el("button", "title", x.title), who = nameOf(x);
+    title.type = "button"; title.dataset.act = "sub-" + x.id; title.onclick = () => openEditor(x); li.classList.toggle("finished", statusOf(x) === "done");
+    li.append(el("i"), title, el("span", "where", `${key(x)}, ${place.name}${who ? ", " + who : ""}`));
+    return li;
+  }), ...tuckedRow(t));
+  return [more, ul];
+}
 
 // What a ticket belongs to. People pick its epic, and a sub-task says which ticket it's
 // part of instead. One that's archived isn't on the page, so its name is fetched.
